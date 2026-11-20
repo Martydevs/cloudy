@@ -11,7 +11,7 @@ import {
   SONG_URL_MESSAGES,
 } from '#shared/constants/songs'
 import { PRAYER_IMAGE_RETENTION_DAYS, PRAYER_MAX_SELECTION } from '#shared/constants/prayers'
-import { CALENDAR_MESSAGES, USUAL_WORK_DAY_HINT, WORK_DAY_MAX_SLOTS } from '#shared/constants/calendar'
+import { CALENDAR_MESSAGES, USUAL_WORK_DAY_HINT, WORK_DAY_MAX_MEMBERS, WORK_DAY_MAX_SLOTS } from '#shared/constants/calendar'
 
 /** «1 elemento» / «4 elementos». */
 export function pluralize(n: number, singular: string, plural: string): string {
@@ -676,6 +676,17 @@ export const messages = {
     slotsLimit: `Máximo ${WORK_DAY_MAX_SLOTS} rangos por día`,
     inactiveMember: 'Persona inactiva',
     noMembers: 'Sin miembros asignados',
+    /** Textos del selector de miembros del formulario (`PeopleMultiSelect`). */
+    members: {
+      label: 'Miembros',
+      placeholder: 'Buscar por nombre',
+      selected: 'Miembros elegidos',
+      empty: 'Nadie coincide con la búsqueda.',
+      full: CALENDAR_MESSAGES.membersMax,
+      remove: (name: string) => `Quitar a ${name}`,
+      added: (name: string, count: number) => `Se agregó a ${name}. ${count} de ${WORK_DAY_MAX_MEMBERS}.`,
+      removed: (name: string, count: number) => `Se quitó a ${name}. ${count} de ${WORK_DAY_MAX_MEMBERS}.`,
+    },
     noMaterial: 'Sin material adjunto',
     created: (title: string) => `Se agendó «${title}»`,
     updated: (title: string) => `Se guardaron los cambios de «${title}»`,

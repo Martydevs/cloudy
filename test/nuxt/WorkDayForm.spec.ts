@@ -1,5 +1,5 @@
 // Formulario de un día de trabajo: tipo obligatorio y sin preselección (con la pista de miércoles y domingo, que no
-// elige nada), repetidor de rangos con errores por fila, auditorio y estado por defecto, miembros con filtro, material
+// elige nada), repetidor de rangos con errores por fila, auditorio y estado por defecto, miembros con selector, material
 // que se pide al abrir su pestaña y edición. Es contenido de página: al guardar vuelve al calendario (en el mes del día)
 // y, con cambios sin guardar, pregunta antes de salir (navegación interna) y avisa al cerrar o recargar la pestaña.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -58,6 +58,11 @@ const radios = (wrapper: Wrapper) => wrapper.findAll('input[type="radio"]')
 const times = (wrapper: Wrapper) => wrapper.findAll('input[type="time"]')
 const tab = (wrapper: Wrapper, label: string) => wrapper.findAll('[role="tab"]').find(t => t.text().trim() === label)!
 const checkbox = (wrapper: Wrapper, name: string) => wrapper.findAll('label').find(l => l.text().trim() === name)!.get('input[type="checkbox"]')
+const combo = (wrapper: Wrapper) => wrapper.get('input[role="combobox"]')
+/** Filas de la lista de miembros (la inicial del avatar va delante del nombre). */
+const memberRows = (wrapper: Wrapper) => wrapper.findAll('[role="option"]')
+const memberRow = (wrapper: Wrapper, name: string) => memberRows(wrapper).find(row => row.text().trim().endsWith(name))!
+const chosenMembers = (wrapper: Wrapper) => wrapper.findAll('[data-avatar]').map(button => button.attributes('aria-label'))
 const hint = (wrapper: Wrapper) => wrapper.get('fieldset [role="status"]').text()
 const posted = () => calls.find(call => call.method === 'POST' && call.url === '/api/calendario')?.body
 
@@ -136,18 +141,24 @@ describe('WorkDayForm — agendar', () => {
     wrapper.unmount()
   })
 
-  it('miembros: lista de casillas con filtro por nombre', async () => {
+  it('miembros: selector con búsqueda por nombre; lo elegido queda como avatares que se pueden quitar', async () => {
     const wrapper = await mount()
-    const list = () => wrapper.get('[aria-label="Personas del equipo"]').findAll('li').map(li => li.text().trim())
-    expect(list()).toEqual(['Ana', 'Luis', 'Pastor'])
-    await wrapper.get('input[type="search"]').setValue('  lu ')
-    expect(list()).toEqual(['Luis'])
-    await checkbox(wrapper, 'Luis').setValue(true)
-    await wrapper.get('input[type="search"]').setValue('zzz')
-    expect(wrapper.text()).toContain('Nadie coincide con la búsqueda.')
-    await wrapper.get('input[type="search"]').setValue('')
-    expect((checkbox(wrapper, 'Luis').element as HTMLInputElement).checked).toBe(true)
+    const list = () => memberRows(wrapper).map(row => row.text().trim())
+    expect(combo(wrapper).attributes('aria-label')).toBe('Miembros')
+    await combo(wrapper).trigger('focus')
+    expect(list()).toEqual(['AAna', 'LLuis', 'PPastor'])
+    await combo(wrapper).setValue('  lu ')
+    expect(list()).toEqual(['LLuis'])
+    await memberRow(wrapper, 'Luis').trigger('click')
+    expect(chosenMembers(wrapper)).toEqual(['Quitar a Luis'])
     expect(wrapper.text()).toContain('(1 de 30)')
+    await combo(wrapper).setValue('zzz')
+    expect(wrapper.text()).toContain('Nadie coincide con la búsqueda.')
+    await combo(wrapper).setValue('')
+    expect(memberRow(wrapper, 'Luis').attributes('aria-selected')).toBe('true')
+    await wrapper.get('[aria-label="Quitar a Luis"]').trigger('click')
+    expect(chosenMembers(wrapper)).toEqual([])
+    expect(wrapper.text()).toContain('(0 de 30)')
     wrapper.unmount()
   })
 
@@ -158,7 +169,7 @@ describe('WorkDayForm — agendar', () => {
     mockApi('GET', '/api/calendario/miembros', { items: members })
     await buttonsWithText(wrapper, 'Reintentar')[0]!.trigger('click')
     await flush(10)
-    expect(wrapper.find('[aria-label="Personas del equipo"]').exists()).toBe(true)
+    expect(wrapper.find('input[role="combobox"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -221,7 +232,8 @@ describe('WorkDayForm — agendar', () => {
     await buttonsWithText(wrapper, 'Agregar rango')[0]!.trigger('click')
     await times(wrapper)[2]!.setValue('09:00')
     await times(wrapper)[3]!.setValue('11:30')
-    await checkbox(wrapper, 'Ana').setValue(true)
+    await combo(wrapper).trigger('focus')
+    await memberRow(wrapper, 'Ana').trigger('click')
     await tab(wrapper, 'YouTube').trigger('click')
     await flush(10)
     await checkbox(wrapper, 'Entrada').setValue(true)
@@ -311,7 +323,7 @@ describe('WorkDayForm — agendar', () => {
     await fill(wrapper)
     await wrapper.get('form').trigger('submit')
     await flush(10)
-    expect(wrapper.get('[role="status"].sr-only').text()).toBe('Guardando…')
+    expect(wrapper.findAll('[role="status"].sr-only').map(status => status.text())).toContain('Guardando…')
     expect(buttonsWithText(wrapper, 'Cancelar')[0]!.attributes('disabled')).toBeDefined()
     await useRouter().push('/perfil')
     await wrapper.get('form').trigger('submit')
@@ -337,8 +349,10 @@ describe('WorkDayForm — editar', () => {
     expect(times(wrapper).map(input => (input.element as HTMLInputElement).value)).toEqual(['09:00', '11:00', '18:00', '20:00'])
     expect((field(wrapper, 'Auditorio').element as HTMLInputElement).value).toBe('Auditorio B')
     expect((field(wrapper, 'Estado').element as HTMLSelectElement).value).toBe('in_progress')
-    expect(wrapper.get('[aria-label="Personas del equipo"]').findAll('li').map(li => li.text().trim())).toEqual(['Ana', 'Luis', 'Pastor', 'Persona inactiva'])
-    expect((checkbox(wrapper, 'Persona inactiva').element as HTMLInputElement).checked).toBe(true)
+    expect(chosenMembers(wrapper)).toEqual(['Quitar a Ana', 'Quitar a Persona inactiva'])
+    await combo(wrapper).trigger('focus')
+    expect(memberRows(wrapper).map(row => row.text().trim())).toEqual(['AAna', 'LLuis', 'PPastor', 'PPersona inactiva'])
+    expect(memberRow(wrapper, 'Persona inactiva').attributes('aria-selected')).toBe('true')
     expect(wrapper.get('[aria-label="Material adjunto"]').findAll('button').map(b => b.text().trim())).toEqual(['Domingo', 'Entrada', 'Fotos del evento'])
     wrapper.unmount()
   })
@@ -347,7 +361,7 @@ describe('WorkDayForm — editar', () => {
     mockApi('PATCH', '/api/calendario/d1', workDayDetail({ title: 'Servicio de jóvenes' }))
     const wrapper = await mount({ day })
     await field(wrapper, 'Título del evento').setValue('Servicio de jóvenes')
-    await checkbox(wrapper, 'Persona inactiva').setValue(false)
+    await wrapper.get('[aria-label="Quitar a Persona inactiva"]').trigger('click')
     await wrapper.get('[aria-label="Quitar Entrada (YouTube)"]').trigger('click')
     // Doble envío seguido (doble clic): solo sale una petición.
     await buttonsWithText(wrapper, 'Guardar cambios')[0]!.trigger('click')

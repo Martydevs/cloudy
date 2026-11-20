@@ -112,7 +112,8 @@ difference where Nuxt expects it and keeps the dashboard layout free of per-page
 ### D11. The form is a page
 «Agendar día» and «Editar día» are routes (`/calendario/nuevo`, `/calendario/[id]/editar`, admins only through
 `definePageMeta` roles, dashboard layout) that render one component, `WorkDayForm.vue` (the former `WorkDayDialog.vue`
-without the `<dialog>`): same fields and rules, two columns from `lg` (data and time ranges; members and material).
+without the `<dialog>`): same fields and rules, two columns from `lg` (data and time ranges; members, chosen with the
+selector of D13, and material).
 `app/pages/calendario.vue` becomes `calendario/index.vue`, otherwise Nuxt would treat it as the parent route of the
 folder. Unsaved changes are guarded twice: a `router.beforeEach` registered while the form is mounted (the project's pattern, `usePrayerLeaveGuard`; it does not depend on being the `<RouterView>` component) asks through `useConfirm`, and `beforeunload` covers
 reload and tab close; both are off after a successful save. Saving navigates to `/calendario?fecha=<date of the day>`,
@@ -125,6 +126,30 @@ The calendar and the list share the same 80 % box and only one is shown: `?vista
 (scrolling inside the box), no parameter shows the calendar (also on phones, in the day view). The switch changes the
 query with `replace`, so the choice is linkable, survives a reload and renders on the server. `?fecha=AAAA-MM-DD`
 (validated; ignored otherwise) sets the visible date, and «Agendar día» links to `/calendario/nuevo?fecha=<visible date>`.
+
+### D13. Members are chosen with an in-house multi-select (`PeopleMultiSelect.vue`)
+The members' checkbox list becomes `app/components/ui/PeopleMultiSelect.vue`: a search field that opens a list (avatar
+with the initial + name per row), stays open while picking, and shows the chosen people above the field as a row of
+overlapped avatars; activating an avatar removes that person. It is generic (`v-model` of ids, `options`, `max` and its
+copy as props) but only the form uses it. The form keeps the fetch and its loading and error states.
+
+- **No new dependency** (principle II): the project had no combobox and this one is about 150 lines of Vue on top of
+  `UserAvatar`, VueUse `onClickOutside` and daisyUI classes. **Initials only**: accounts have no photo
+  (`CalendarMember` is `{ id, name, role }`).
+- **Accessibility pattern**: WAI-ARIA APG *Combobox with listbox popup*
+  (https://www.w3.org/WAI/ARIA/apg/patterns/combobox/, read 2026-11-19). The input is `role="combobox"` with
+  `aria-expanded`, `aria-controls`, `aria-autocomplete="list"` and `aria-activedescendant` (DOM focus never leaves the
+  input); the list is `role="listbox"` + `aria-multiselectable`, rows are `role="option"` + `aria-selected`. ↓/↑ move
+  the active row (opening the list if closed), Home/End go to the first/last row while a row is active, Enter toggles
+  it, Escape closes (and clears the text if already closed), Tab closes and moves on. Following the pattern's
+  "recipients" example, adding a person clears the typed text. At the limit the other rows are `aria-disabled`. Picks
+  and removals are announced in a visually hidden `role="status"`.
+- **Names are never hover-only**: a line under the field lists the chosen names, and the list shows them too. Two
+  people with the same initial are told apart there.
+- **Accepted trade-off (touch target)**: each avatar button is 44 × 44 px, but the overlap leaves about 28 px of
+  exposed width for all but the last one, below the 44 px rule of principle III. Mitigations: every person can also be
+  removed from the list (44 px rows), and the focused or hovered avatar rises above its neighbours. Fallback if the
+  360 px check fails: less overlap, or a maximum of N avatars plus a "+N" button that opens the list.
 
 ### Route budget
 `/calendario` adds only the page, the SSR list and small helpers to the initial JS. SVAR, its CSS and the theme travel in

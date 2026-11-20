@@ -19,6 +19,10 @@ form page (validation and focus, material tab, leave guard with mouse and Escape
 errors. **Still pending** because dev has no work days and nothing was written to it: saving and editing a real day,
 the calendar and the list with content, the detail dialog and the editor role.
 
+**Group 9 (2026-11-19):** typecheck and `test:coverage` (unit + nuxt: 170 files, 2714 tests; 97.7 / 93.8 / 95.3 /
+98.4) are green and `openspec validate --strict` passes. The e2e change of 9.3 is written and **not run**. Browser
+verification (9.6) is **pending**.
+
 ## 1. Spike and dependencies
 
 - [x] 1.1 Install the four pinned `@svar-ui/*` packages (run by the agent with the owner's approval).
@@ -89,6 +93,17 @@ the calendar and the list with content, the detail dialog and the editor role.
 - [ ] 8.8 Browser verification of the group (360 px and 1280 px or wider, both themes, four states, keyboard, console,
       calendar height ≈ 80 % and the 28 rem minimum).
 
-## 9. Final gate
+## 9. Members selector
 
-- [ ] 9.1 Full e2e, browser checks and `openspec validate calendario-dias-de-trabajo --strict`. **Pending.**
+- [x] 9.1 `app/components/ui/PeopleMultiSelect.vue` (design D13) and its component test
+      `test/nuxt/PeopleMultiSelect.spec.ts`.
+- [x] 9.2 `WorkDayForm.vue`: the right column uses the selector; the checkbox list, its filter and its state are removed.
+- [x] 9.3 Update `test/nuxt/WorkDayForm.spec.ts` and `test/e2e/calendar.spec.ts` (e2e written, **not run**).
+- [x] 9.4 Update `AGENTS.md` (Calendario).
+- [x] 9.5 Typecheck, `test:unit`, `test:nuxt`, `test:coverage`, `openspec validate calendario-dias-de-trabajo --strict`.
+- [ ] 9.6 Browser verification of the group (360 px and 1280 px or wider, both themes, loading/empty/error/content,
+      keyboard only, console), including the hit area of the overlapped avatars at 360 px.
+
+## 10. Final gate
+
+- [ ] 10.1 Full e2e, browser checks and `openspec validate calendario-dias-de-trabajo --strict`. **Pending.**

@@ -417,7 +417,14 @@ Never print or commit their values.
   guards unsaved changes with a `router.beforeEach` registered while mounted (like `usePrayerLeaveGuard`, `useConfirm`) plus `beforeunload`, both off after a
   successful save, and then navigates to `/calendario?fecha=<day's date>`; «Cancelar» just navigates and lets the guard ask. The edit page fetches the day with
   its own key (`work-day-edit-<id>`, `server: false`) and mounts the form only once it arrived (the form reads its initial values once). The day's detail is
-  still a lazy read-only dialog (`LazyWorkDayDetailDialog`); its «Editar» navigates. In component tests `mountSuspended` navigates to `/` unless given
+  still a lazy read-only dialog (`LazyWorkDayDetailDialog`); its «Editar» navigates. **Members selector**: the form picks
+  members with `app/components/ui/PeopleMultiSelect.vue` (in-house, no dependency; `v-model` of ids, `options`, `max`, copy from
+  `messages.calendar.members`): an APG combobox (`role="combobox"` input that keeps DOM focus + `aria-activedescendant`, list
+  `role="listbox"` `aria-multiselectable`, rows `role="option"`; ↓/↑/Home/End, Enter toggles, Escape closes then clears, adding clears the
+  typed text) that stays open while picking; chosen people are overlapped avatar buttons (`[data-avatar]`, «Quitar a <name>») above the
+  field, their names always in a text line under it, and every change is announced in a hidden `role="status"`. The overlap leaves
+  ~28 px of exposed width per avatar (accepted: the list's 44 px rows also remove). The form keeps the fetch and its loading/error states.
+  In component tests `mountSuspended` navigates to `/` unless given
   `route`, and a form left mounted with changes keeps its guard: always `unmount()`.
 - Toasts and modals: every dialog is a `<dialog>` opened with `showModal()` (top layer), so nothing outside it is painted above it, clickable or announced.
   `AppToast` (one per layout) therefore mounts the stack (`AppToastStack`, the markup and the live region) **inside the topmost open dialog** while one is open:

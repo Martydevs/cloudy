@@ -128,6 +128,36 @@ longer active as "Persona inactiva".
 - **WHEN** a member of a day is disabled or removed
 - **THEN** the day shows "Persona inactiva" in their place and the account is not offered for new days
 
+### Requirement: Members are chosen from a searchable list
+The system SHALL let the admin choose the members of a day from a list that opens under a search field, showing an
+avatar with the initial and the name of each person, SHALL keep the list open while several people are chosen, SHALL
+show the chosen people above the field as a row of avatars together with their names in text, and SHALL make every step
+possible with the keyboard alone.
+
+#### Scenario: Choosing several people
+- **WHEN** the admin opens the list and picks two people
+- **THEN** the list stays open, both rows are marked as chosen, their avatars appear above the field and their names are listed in text
+
+#### Scenario: Removing a person from the avatars
+- **WHEN** the admin activates the avatar of a chosen person
+- **THEN** that person is no longer chosen and the count of members goes down by one
+
+#### Scenario: Search with no match
+- **WHEN** the admin types a text that matches nobody
+- **THEN** the list says that nobody matches the search
+
+#### Scenario: Limit reached
+- **WHEN** 30 people are chosen
+- **THEN** the rest of the list cannot be picked, a text explains the limit and the chosen people can still be removed
+
+#### Scenario: Keyboard only
+- **WHEN** the admin focuses the field, moves through the list with the arrow keys and presses Enter
+- **THEN** the highlighted person is chosen (or removed, if it was chosen) without using a pointer, and Escape closes the list
+
+#### Scenario: Member who is no longer active
+- **WHEN** the admin edits a day with a member whose account is no longer active
+- **THEN** "Persona inactiva" appears among the chosen avatars and in the list, and can be removed
+
 ### Requirement: Kind and status are never conveyed by colour alone
 The system SHALL show the kind and the status of a day with text or an icon in addition to colour, in both themes, and
 every calendar event SHALL be operable with the keyboard.

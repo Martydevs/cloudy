@@ -103,7 +103,11 @@ describe('calendario · administrador', () => {
     await form.getByLabel('Inicio del rango 2').fill('18:00')
     await expect.poll(() => form.getByText('Este rango se cruza con otro').count()).toBe(0)
 
-    await form.getByRole('checkbox', { name: `E2E ${ADMIN}` }).check()
+    await form.getByRole('combobox', { name: 'Miembros' }).click()
+    await form.getByRole('option', { name: `E2E ${ADMIN}` }).click()
+    await expect.poll(() => form.getByRole('button', { name: `Quitar a E2E ${ADMIN}` }).isVisible()).toBe(true)
+    // La lista sigue abierta al elegir (selección múltiple) y taparía el material: Escape la cierra.
+    await page.keyboard.press('Escape')
     await form.getByRole('tab', { name: 'Canciones' }).click()
     await form.getByRole('checkbox', { name: collection }).check()
     await form.getByRole('tab', { name: 'Carpetas' }).click()

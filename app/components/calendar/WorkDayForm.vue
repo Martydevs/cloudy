@@ -5,7 +5,6 @@
 // material se pide al abrir su pestaña, no con el formulario. Al guardar vuelve al calendario, en el mes del día. Con
 // cambios sin guardar pide confirmación antes de salir (navegación interna) y el navegador avisa al cerrar o recargar.
 import {
-  CALENDAR_MESSAGES,
   DEFAULT_AUDITORIUM,
   WORK_DAY_KINDS,
   WORK_DAY_KIND_LABELS,
@@ -70,17 +69,14 @@ const { data: memberList, pending: membersPending, error: membersError, refresh:
   { server: false, key: 'calendar-members' },
 )
 const memberIds = ref<string[]>(props.day?.members.map(member => member.userId) ?? [])
-const memberFilter = ref('')
 const memberOptions = computed(() => {
   const active = (memberList.value?.items ?? []).map(member => ({ id: member.id, name: member.name }))
   const known = new Set(active.map(member => member.id))
   const assigned = (props.day?.members ?? [])
     .filter(member => !known.has(member.userId))
     .map(member => ({ id: member.userId, name: m.inactiveMember }))
-  const needle = memberFilter.value.trim().toLowerCase()
-  return [...active, ...assigned].filter(member => !needle || member.name.toLowerCase().includes(needle))
+  return [...active, ...assigned]
 })
-const membersFull = computed(() => memberIds.value.length >= WORK_DAY_MAX_MEMBERS)
 
 // ---- material (referencias a colecciones, listas y carpetas)
 interface MaterialOption { id: string, name: string }
@@ -393,26 +389,14 @@ if (import.meta.client) {
             <legend class="text-sm font-medium">Miembros <span class="font-normal text-base-content/70">({{ memberIds.length }} de {{ WORK_DAY_MAX_MEMBERS }})</span></legend>
             <SkeletonList v-if="!memberList && membersPending" :rows="2" />
             <ErrorState v-else-if="membersError && !memberList" :message="m.load.members" @retry="refreshMembers()" />
-            <template v-else>
-              <label :for="`${uid}-member-filter`" class="sr-only">Buscar miembros</label>
-              <input :id="`${uid}-member-filter`" v-model="memberFilter" type="search" class="input w-full" placeholder="Buscar por nombre">
-              <p v-if="memberOptions.length === 0" class="text-sm text-base-content/70">Nadie coincide con la búsqueda.</p>
-              <ul v-else class="grid max-h-52 lg:max-h-72 gap-x-4 overflow-y-auto sm:grid-cols-2" aria-label="Personas del equipo">
-                <li v-for="member in memberOptions" :key="member.id">
-                  <label class="flex min-h-11 cursor-pointer items-center gap-3">
-                    <input
-                      v-model="memberIds"
-                      type="checkbox"
-                      class="checkbox checkbox-primary"
-                      :value="member.id"
-                      :disabled="membersFull && !memberIds.includes(member.id)"
-                    >
-                    <span class="min-w-0 break-words">{{ member.name }}</span>
-                  </label>
-                </li>
-              </ul>
-              <p v-if="membersFull" class="text-sm text-base-content/70">{{ CALENDAR_MESSAGES.membersMax }}</p>
-            </template>
+            <PeopleMultiSelect
+              v-else
+              v-model="memberIds"
+              :options="memberOptions"
+              :max="WORK_DAY_MAX_MEMBERS"
+              :label="m.members.label"
+              :copy="m.members"
+            />
           </fieldset>
 
           <fieldset class="flex flex-col gap-2">
@@ -446,7 +430,7 @@ if (import.meta.client) {
               <SkeletonList v-if="lists[activeTab.type].status === 'loading'" :rows="2" />
               <ErrorState v-else-if="lists[activeTab.type].status === 'error'" :message="activeTab.loadFailed" @retry="loadTab(activeTab)" />
               <p v-else-if="lists[activeTab.type].items.length === 0" class="text-sm text-base-content/70">{{ activeTab.empty }}.</p>
-              <ul v-else class="flex max-h-52 lg:max-h-72 flex-col overflow-y-auto" :aria-label="activeTab.label">
+              <ul v-else class="flex max-h-52 flex-col overflow-y-auto lg:max-h-96" :aria-label="activeTab.label">
                 <li v-for="option in lists[activeTab.type].items" :key="option.id">
                   <label class="flex min-h-11 cursor-pointer items-center gap-3">
                     <input

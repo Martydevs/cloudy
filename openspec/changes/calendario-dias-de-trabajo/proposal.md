@@ -16,6 +16,8 @@ everybody sees the work days and the admins schedule them.
   carries the title, the switch and «Agendar día».
 - **Scheduling and editing are pages, not dialogs**: `/calendario/nuevo` and `/calendario/[id]/editar` (admins only)
   share one form component, which warns before leaving with unsaved changes. The day's detail stays a read-only dialog.
+  Members are chosen in a searchable multi-select list (avatar with the initial + name); the chosen people show above
+  it as overlapped avatars that remove the person when activated.
 - **Work days**: title, date, kind (normal or special), status (`Sin iniciar` / `En proceso` / `Finalizado`), one
   auditorium (default `Skykids Auditorium`), 1 to 6 non-overlapping time ranges, 0 to 30 members and attached material.
   The kind is **required and has no initial value**: nothing is assumed from the weekday; Wednesday and Sunday only show a
@@ -63,7 +65,8 @@ None.
   `shared/permissions.ts`, types in `shared/types/api.ts`.
 - **App**: `app/pages/calendario/index.vue`, `app/pages/calendario/nuevo.vue`, `app/pages/calendario/[id]/editar.vue`,
   `app/layouts/calendar.vue`, `app/components/app/AppShell.vue` (the dashboard frame, extracted so both layouts share
-  it), `app/components/calendar/*` (`WorkDayForm.vue` is the form), `app/composables/useWorkCalendar.ts`,
+  it), `app/components/calendar/*` (`WorkDayForm.vue` is the form), `app/components/ui/PeopleMultiSelect.vue` (the
+  members selector), `app/composables/useWorkCalendar.ts`,
   `app/utils/work-calendar.ts`, `app/assets/css/svar-calendar-cloudy.css`, `workDaySchema`, messages and the menu entry.
 - **Tests**: unit, component and e2e specs; architecture, endpoint-guard, route-access and performance specs extended.
 - **Docs**: `AGENTS.md` (product areas, stack, gotchas).
