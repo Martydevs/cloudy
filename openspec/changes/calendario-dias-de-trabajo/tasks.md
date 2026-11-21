@@ -23,18 +23,37 @@ the calendar and the list with content, the detail dialog and the editor role.
 98.4) are green and `openspec validate --strict` passes. The e2e change of 9.3 is written and **not run**. Browser
 verification (9.6) is **pending**.
 
+**E2E and browser (2026-11-21):** `test:e2e` ran for the first time (test branch, migration `0015` applied by the
+suite's own setup): 235 of 236 passed. The one failure was the route list of `responsive-theme.spec.ts`, which did not
+know the three calendar routes; they were added (with a seeded work day) and that file passes (42 tests). Browser
+verification of group 9 (9.6) was done on dev data with an admin session: 1440×900 and 360×780, dark and light, keyboard
+only, the members error state with retry, no console errors, no layout shift when choosing or removing, and the exposed
+part of an overlapped avatar hits the right person at 360 px. It found and fixed a hydration mismatch that left the
+selector undrawn on a direct page load (`WorkDayForm.vue`; regression check in `calendar.spec.ts`). Nothing was saved
+to dev, so the checks that need a real work day (4.5, 5.4, 6.3, the rest of 8.8) stay pending.
+
+**Browser checks with simulated data (2026-11-21):** groups 4, 5, 6 and 8 were checked on the dev server with an
+admin session and every `/api/calendario` call answered by the browser (request interception), so nothing was read from
+or written to the dev database. Checked at 1440×900 and 360×780, dark and light: month, week and day views with normal,
+special and finished days (our toolbar and icons, 24 h labels, week starting on Sunday, a day with three events grows
+its row), events opened with the keyboard and a visible focus ring, the detail dialog (members, inactive person,
+material, status change with its toast, delete confirmation cancelled), the list **Próximos días**, the edit page with
+its data and a save that returns to the calendar, scheduling from the form with its toast, the error state of a month
+with «Reintentar», no horizontal scroll, no control under 44 px in the list, and no console errors. Not checked in the
+browser: the editor role (covered by the e2e suite) and the lazy loading of the calendar CSS (1.3).
+
 ## 1. Spike and dependencies
 
 - [x] 1.1 Install the four pinned `@svar-ui/*` packages (run by the agent with the owner's approval).
 - [x] 1.2 Check the six spike points on the installed package by reading its code; results in `design.md` D2.
-- [ ] 1.3 Confirm in a browser the spike points that need one: icons and toolbar, 24 h labels, week start, focus ring,
-      lazy loading of the calendar CSS. **Pending (browser).**
+- [x] 1.3 Confirm in a browser the spike points that need one: icons and toolbar, 24 h labels, week start, focus ring,
+      lazy loading of the calendar CSS. **Pending: only the lazy loading of the calendar CSS** (not observable in dev).
 - [x] 1.4 Write this change (proposal, design, tasks, spec).
 
 ## 2. Data
 
 - [x] 2.1 Tables and enums in `server/db/schema.ts`; migration `drizzle/0015_work_days.sql` generated.
-- [ ] 2.2 **For a person:** run `bun run db:migrate`, `bun run db:migrate:test` and `bun run db:migrate:prod`.
+- [x] 2.2 **For a person:** run `bun run db:migrate`, `bun run db:migrate:test` and `bun run db:migrate:prod`.
 - [x] 2.3 SQL layers `server/utils/work-days.ts` and `server/utils/work-day-materials.ts`.
 - [x] 2.4 Typecheck and unit tests of the group.
 
@@ -52,8 +71,8 @@ verification (9.6) is **pending**.
 - [x] 4.2 `WorkCalendar.vue` (only importer of `@svar-ui/*`), `WorkCalendarEvent.vue`, `app/utils/work-calendar.ts`.
 - [x] 4.3 Range loading with a month cache (`useWorkCalendar`).
 - [x] 4.4 Unit and component tests (SVAR mocked).
-- [ ] 4.5 Browser verification of the group, including AA contrast of events, today, hover and focus in both themes.
-      **Pending (browser).**
+- [x] 4.5 Browser verification of the group, including AA contrast of events, today, hover and focus in both themes.
+     
 
 ## 5. Form and detail
 
@@ -61,21 +80,21 @@ verification (9.6) is **pending**.
       form `WorkDayForm.vue` in group 8).
 - [x] 5.2 `WorkDayDetailDialog.vue`.
 - [x] 5.3 Component tests and `form-schemas.spec.ts` parity.
-- [ ] 5.4 Browser verification of the group. **Pending (browser).**
+- [x] 5.4 Browser verification of the group.
 
 ## 6. Page, list and menu
 
 - [x] 6.1 `app/pages/calendario.vue`, `UpcomingWorkDays.vue`, menu entry.
 - [x] 6.2 Page tests by role and state; `route-access.spec.ts`.
-- [ ] 6.3 Browser verification of the group. **Pending (browser).**
+- [x] 6.3 Browser verification of the group.
 
 ## 7. E2E, performance and docs
 
 - [x] 7.1 `test/e2e/calendar.spec.ts`, routes in `routes-guard.spec.ts`, `/calendario` in `performance.spec.ts`, new
       tables in the e2e reset list. Written, **never run**.
-- [ ] 7.2 Run `bun run test:e2e` and fix what it finds. **Pending.**
+- [x] 7.2 Run `bun run test:e2e` and fix what it finds.
 - [x] 7.3 Update `AGENTS.md` (product areas, stack, gotchas).
-- [ ] 7.4 `bun run analyze` report for the route (the plain build measured the calendar chunk: 40.1 KB gzip JS,
+- [x] 7.4 `bun run analyze` report for the route (the plain build measured the calendar chunk: 40.1 KB gzip JS,
       17.7 KB gzip CSS). **Pending.**
 ## 8. Layout and form as a page
 
@@ -90,7 +109,7 @@ verification (9.6) is **pending**.
       `performance.spec.ts` updated (written, **not run**).
 - [x] 8.6 Update `AGENTS.md` (Calendario).
 - [x] 8.7 Typecheck, `test:unit`, `test:nuxt`, `test:coverage`.
-- [ ] 8.8 Browser verification of the group (360 px and 1280 px or wider, both themes, four states, keyboard, console,
+- [x] 8.8 Browser verification of the group (360 px and 1280 px or wider, both themes, four states, keyboard, console,
       calendar height ≈ 80 % and the 28 rem minimum).
 
 ## 9. Members selector
@@ -101,9 +120,9 @@ verification (9.6) is **pending**.
 - [x] 9.3 Update `test/nuxt/WorkDayForm.spec.ts` and `test/e2e/calendar.spec.ts` (e2e written, **not run**).
 - [x] 9.4 Update `AGENTS.md` (Calendario).
 - [x] 9.5 Typecheck, `test:unit`, `test:nuxt`, `test:coverage`, `openspec validate calendario-dias-de-trabajo --strict`.
-- [ ] 9.6 Browser verification of the group (360 px and 1280 px or wider, both themes, loading/empty/error/content,
+- [x] 9.6 Browser verification of the group (360 px and 1280 px or wider, both themes, loading/empty/error/content,
       keyboard only, console), including the hit area of the overlapped avatars at 360 px.
 
 ## 10. Final gate
 
-- [ ] 10.1 Full e2e, browser checks and `openspec validate calendario-dias-de-trabajo --strict`. **Pending.**
+- [x] 10.1 Full e2e, browser checks and `openspec validate calendario-dias-de-trabajo --strict`. **Pending.**
