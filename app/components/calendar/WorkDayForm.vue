@@ -4,6 +4,9 @@
 // muestra una pista. Los rangos de hora se validan con `validateSlots` (la misma regla del servidor) y cada lista de
 // material se pide al abrir su pestaña, no con el formulario. Al guardar vuelve al calendario, en el mes del día. Con
 // cambios sin guardar pide confirmación antes de salir (navegación interna) y el navegador avisa al cerrar o recargar.
+// El estado no se elige al agendar (un día nace «Sin iniciar»). Al editar se muestra: quien está asignado al día puede
+// pasarlo a «En proceso» (inicia todos los turnos sin iniciar); finalizar se hace turno por turno, con foto, en el detalle.
+// Cada rango conserva su `id` al guardar, para no perder su estado ni su foto.
 import {
   DEFAULT_AUDITORIUM,
   WORK_DAY_KINDS,
@@ -14,6 +17,7 @@ import {
   WORK_DAY_STATUSES,
   WORK_DAY_STATUS_LABELS,
 } from '#shared/constants/calendar'
+import { canSetWorkDayStatus } from '#shared/permissions'
 import type { CalendarMember, FolderTreeNode, SongCollection, WorkDayDetail, WorkDayKind, WorkDayMaterialType, WorkDayStatus, YoutubePlaylist } from '#shared/types/api'
 import { usualWorkDay, validateSlots } from '#shared/validation/calendar'
 import { workDaySchema } from '~/utils/form-schemas'
@@ -35,17 +39,17 @@ const { r$ } = useFormSchema({
   date: props.day?.date ?? props.initialDate,
   // Sin valor inicial: quien agenda lo elige siempre.
   kind: props.day?.kind ?? '',
-  status: props.day?.status ?? 'not_started',
   auditorium: props.day?.auditorium ?? DEFAULT_AUDITORIUM,
 }, workDaySchema)
-type FieldName = 'title' | 'date' | 'kind' | 'status' | 'auditorium'
+type FieldName = 'title' | 'date' | 'kind' | 'auditorium'
 const fieldError = (name: FieldName) => r$.$errors[name][0] ?? ''
 const usualDay = computed(() => usualWorkDay(r$.$value.date))
 
 // ---- rangos de hora
 let nextRow = 0
-const row = (start = '', end = '') => ({ key: nextRow++, start, end })
-const slots = ref(props.day ? props.day.slots.map(slot => row(slot.start, slot.end)) : [row()])
+/** `id`: el del rango ya guardado; así conserva su estado y su foto aunque cambien sus horas. */
+const row = (start = '', end = '', id?: string) => ({ key: nextRow++, start, end, id })
+const slots = ref(props.day ? props.day.slots.map(slot => row(slot.start, slot.end, slot.id)) : [row()])
 const submitted = ref(false)
 const slotCheck = computed(() => validateSlots(slots.value))
 /** El error de una fila se muestra al terminar de llenarla (o al enviar): nunca mientras está a medias. */
@@ -77,6 +81,15 @@ const memberOptions = computed(() => {
     .map(member => ({ id: member.userId, name: m.inactiveMember }))
   return [...active, ...assigned]
 })
+
+// ---- estado (solo al editar): lo cambia quien está asignado al día y lo sigue estando en el formulario
+const { profile } = useMe()
+const status = ref<WorkDayStatus>(props.day?.status ?? 'not_started')
+const canStatus = computed(() => !!props.day
+  && canSetWorkDayStatus(profile.value?.role, profile.value?.userId, props.day.members)
+  && memberIds.value.includes(profile.value?.userId ?? ''))
+/** «En proceso» siempre se puede elegir; «Sin iniciar» solo si el día sigue así; «Finalizado» nunca desde aquí. */
+const statusDisabled = (option: WorkDayStatus) => option === 'finished' || (option === 'not_started' && props.day?.status !== 'not_started')
 
 // ---- material (referencias a colecciones, listas y carpetas)
 interface MaterialOption { id: string, name: string }
@@ -167,6 +180,7 @@ function toggleMaterial(type: WorkDayMaterialType, option: MaterialOption) {
 // ---- cambios sin guardar
 const snapshot = () => JSON.stringify([
   r$.$value,
+  status.value,
   slots.value.map(({ start, end }) => [start, end]),
   [...memberIds.value].sort(),
   TABS.map(item => chosen[item.type].map(option => option.id).sort()),
@@ -191,7 +205,6 @@ async function submit() {
     title: data.title.trim(),
     date: data.date,
     kind: data.kind as WorkDayKind,
-    status: data.status as WorkDayStatus,
     auditorium: data.auditorium.trim(),
     slots: checked.slots,
     memberIds: memberIds.value,
@@ -203,6 +216,8 @@ async function submit() {
     saving.value = false
     return
   }
+  // Iniciar el día va aparte: es de quien está asignado, no de quien edita. Si falla, el aviso ya se mostró y el resto quedó guardado.
+  if (props.day && canStatus.value && status.value === 'in_progress' && props.day.status === 'not_started') await calendar.startDay(saved)
   // Ya está guardado: salir no pregunta. El calendario abre en el mes del día.
   done = true
   await navigateTo({ path: '/calendario', query: { fecha: saved.date } })
@@ -376,11 +391,12 @@ if (import.meta.client) {
             <p v-if="fieldError('auditorium')" :id="`${uid}-auditorium-error`" class="text-sm text-error">{{ fieldError('auditorium') }}</p>
           </div>
 
-          <div class="flex flex-col gap-1">
+          <div v-if="day" class="flex flex-col gap-1">
             <label :for="`${uid}-status`" class="text-sm font-medium">Estado</label>
-            <select :id="`${uid}-status`" v-model="r$.$value.status" class="select w-full">
-              <option v-for="status in WORK_DAY_STATUSES" :key="status" :value="status">{{ WORK_DAY_STATUS_LABELS[status] }}</option>
+            <select :id="`${uid}-status`" v-model="status" class="select w-full" :disabled="!canStatus" :aria-describedby="`${uid}-status-help`">
+              <option v-for="option in WORK_DAY_STATUSES" :key="option" :value="option" :disabled="statusDisabled(option)">{{ WORK_DAY_STATUS_LABELS[option] }}</option>
             </select>
+            <p :id="`${uid}-status-help`" class="text-sm text-base-content/70">{{ canStatus ? m.formStatus.assigned : m.formStatus.notAssigned }}</p>
           </div>
         </div>
 

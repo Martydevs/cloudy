@@ -7,7 +7,7 @@ import { mountSuspended } from '@nuxt/test-utils/runtime'
 import type { H3Event } from 'h3'
 import WorkDayForm from '~/components/calendar/WorkDayForm.vue'
 import { buttonsWithText, calls, failFromServer, failWith, flush, mockApi, resetCalls } from './helpers/api'
-import { setMe, toasts, workDayDetail } from './calendar-fixtures'
+import { setMe, toasts, workDayDetail, workSlot } from './calendar-fixtures'
 
 type Wrapper = Awaited<ReturnType<typeof mount>>
 
@@ -74,13 +74,13 @@ async function fill(wrapper: Wrapper) {
 }
 
 describe('WorkDayForm — agendar', () => {
-  it('abre con la fecha del calendario, sin tipo elegido, «Skykids Auditorium» y «Sin iniciar»', async () => {
+  it('abre con la fecha del calendario, sin tipo elegido y «Skykids Auditorium»; el estado no se elige al agendar', async () => {
     const wrapper = await mount()
     expect(wrapper.get('h1').text()).toBe('Agendar día')
     expect((field(wrapper, 'Fecha').element as HTMLInputElement).value).toBe('2026-11-20')
     expect(radios(wrapper).map(radio => (radio.element as HTMLInputElement).checked)).toEqual([false, false])
     expect((field(wrapper, 'Auditorio').element as HTMLInputElement).value).toBe('Skykids Auditorium')
-    expect((field(wrapper, 'Estado').element as HTMLSelectElement).value).toBe('not_started')
+    expect(wrapper.find('select').exists()).toBe(false)
     expect(times(wrapper)).toHaveLength(2)
     // El material no se pide con el formulario.
     expect(calls.some(call => ['/api/songs/collections', '/api/youtube/playlists', '/api/folders/tree'].includes(call.url))).toBe(false)
@@ -237,14 +237,12 @@ describe('WorkDayForm — agendar', () => {
     await tab(wrapper, 'YouTube').trigger('click')
     await flush(10)
     await checkbox(wrapper, 'Entrada').setValue(true)
-    await field(wrapper, 'Estado').setValue('in_progress')
     await wrapper.get('form').trigger('submit')
     await flush(15)
     expect(posted()).toEqual({
       title: 'Conferencia',
       date: '2026-11-20',
       kind: 'special',
-      status: 'in_progress',
       auditorium: 'Skykids Auditorium',
       // Ordenados por hora de inicio.
       slots: [{ start: '09:00', end: '11:30' }, { start: '18:00', end: '20:00' }],
@@ -339,7 +337,12 @@ describe('WorkDayForm — agendar', () => {
 })
 
 describe('WorkDayForm — editar', () => {
-  const day = workDayDetail({ kind: 'special', status: 'in_progress', auditorium: 'Auditorio B' })
+  const S1 = 'aaaaaaaa-1111-4111-8111-111111111111'
+  const S2 = 'bbbbbbbb-2222-4222-8222-222222222222'
+  const slots = (status: 'not_started' | 'in_progress' = 'in_progress') => [workSlot({ id: S1, status }), workSlot({ id: S2, start: '18:00', end: '20:00', status })]
+  const day = workDayDetail({ kind: 'special', status: 'in_progress', auditorium: 'Auditorio B', slots: slots() })
+  const status = (wrapper: Wrapper) => field(wrapper, 'Estado')
+  const patches = () => calls.filter(call => call.method === 'PATCH').map(call => call.url)
 
   it('llega con los datos del día, sus rangos, miembros (el inactivo como «Persona inactiva») y material', async () => {
     const wrapper = await mount({ day })
@@ -348,7 +351,10 @@ describe('WorkDayForm — editar', () => {
     expect(radios(wrapper).map(radio => (radio.element as HTMLInputElement).checked)).toEqual([false, true])
     expect(times(wrapper).map(input => (input.element as HTMLInputElement).value)).toEqual(['09:00', '11:00', '18:00', '20:00'])
     expect((field(wrapper, 'Auditorio').element as HTMLInputElement).value).toBe('Auditorio B')
-    expect((field(wrapper, 'Estado').element as HTMLSelectElement).value).toBe('in_progress')
+    // Quien edita (u9) no está asignado al día: ve el estado, pero no lo cambia.
+    expect((status(wrapper).element as HTMLSelectElement).value).toBe('in_progress')
+    expect(status(wrapper).attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('Solo quienes están asignados a este día pueden cambiar su estado.')
     expect(chosenMembers(wrapper)).toEqual(['Quitar a Ana', 'Quitar a Persona inactiva'])
     await combo(wrapper).trigger('focus')
     expect(memberRows(wrapper).map(row => row.text().trim())).toEqual(['AAna', 'LLuis', 'PPastor', 'PPersona inactiva'])
@@ -375,9 +381,9 @@ describe('WorkDayForm — editar', () => {
         title: 'Servicio de jóvenes',
         date: '2026-11-22',
         kind: 'special',
-        status: 'in_progress',
         auditorium: 'Auditorio B',
-        slots: [{ start: '09:00', end: '11:00' }, { start: '18:00', end: '20:00' }],
+        // Cada rango viaja con su id: así conserva su estado y su foto.
+        slots: [{ id: S1, start: '09:00', end: '11:00' }, { id: S2, start: '18:00', end: '20:00' }],
         memberIds: ['u1'],
         songCollectionIds: ['c1'],
         youtubePlaylistIds: [],
@@ -386,6 +392,49 @@ describe('WorkDayForm — editar', () => {
     })
     expect(toasts()).toContain('Se guardaron los cambios de «Servicio de jóvenes»')
     await backAtCalendar()
+    wrapper.unmount()
+  })
+
+  it('quien está asignado pasa el día a «En proceso»: tras guardar se inician sus turnos; «Finalizado» no se elige aquí', async () => {
+    setMe('admin', 'u1')
+    const pending = workDayDetail({ slots: slots('not_started') })
+    mockApi('PATCH', '/api/calendario/d1', pending)
+    mockApi('PATCH', '/api/calendario/d1/estado', { id: 'd1', status: 'in_progress' })
+    const wrapper = await mount({ day: pending })
+    expect(status(wrapper).attributes('disabled')).toBeUndefined()
+    expect(status(wrapper).findAll('option').map(option => [option.text(), option.attributes('disabled') !== undefined])).toEqual([
+      ['Sin iniciar', false], ['En proceso', false], ['Finalizado', true],
+    ])
+    await status(wrapper).setValue('in_progress')
+    await wrapper.get('form').trigger('submit')
+    await flush(20)
+    // Primero se guarda el día; iniciar va aparte y solo lleva el estado.
+    expect(patches()).toEqual(['/api/calendario/d1', '/api/calendario/d1/estado'])
+    expect(calls.find(call => call.url === '/api/calendario/d1/estado')!.body).toEqual({ status: 'in_progress' })
+    expect(calls.find(call => call.url === '/api/calendario/d1')!.body).not.toHaveProperty('status')
+    expect(toasts()).toContain('«Servicio dominical» ahora está: En proceso')
+    await backAtCalendar()
+    wrapper.unmount()
+  })
+
+  it('sin tocar el estado no se inicia nada; si la persona se quita de los miembros, el estado se bloquea', async () => {
+    setMe('admin', 'u1')
+    const pending = workDayDetail({ slots: slots('not_started') })
+    mockApi('PATCH', '/api/calendario/d1', pending)
+    const wrapper = await mount({ day: pending })
+    await wrapper.get('[aria-label="Quitar a Ana"]').trigger('click')
+    expect(status(wrapper).attributes('disabled')).toBeDefined()
+    await wrapper.get('form').trigger('submit')
+    await flush(20)
+    expect(patches()).toEqual(['/api/calendario/d1'])
+    await backAtCalendar()
+    wrapper.unmount()
+  })
+
+  it('en un día que ya empezó, «Sin iniciar» tampoco se puede elegir', async () => {
+    setMe('admin', 'u1')
+    const wrapper = await mount({ day })
+    expect(status(wrapper).findAll('option').map(option => option.attributes('disabled') !== undefined)).toEqual([true, false, true])
     wrapper.unmount()
   })
 

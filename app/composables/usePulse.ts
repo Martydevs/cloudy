@@ -7,7 +7,9 @@ export function usePulse() {
   const newSubmissions = useState<Pulse['newSubmissions']>('pulse-new', () => [])
   const cursor = useState<string | null>('pulse-cursor', () => null)
   const pendingUsers = useState('pulse-pending-users', () => 0)
-  return { pendingCount, newSubmissions, cursor, pendingUsers }
+  /** Días de trabajo de hoy que están «En proceso» (aviso «Día activo»). */
+  const activeWorkDays = useState<Pulse['activeWorkDays']>('pulse-active-days', () => [])
+  return { pendingCount, newSubmissions, cursor, pendingUsers, activeWorkDays }
 }
 
 // Solo en el cliente: el sondeo vive en el layout y las páginas piden un pulso extra tras una acción.
@@ -32,7 +34,7 @@ export function refreshPulse() {
 
 /** Arranca el sondeo; se llama una vez desde el layout del dashboard. */
 export function usePulsePolling() {
-  const { pendingCount, newSubmissions, cursor, pendingUsers } = usePulse()
+  const { pendingCount, newSubmissions, cursor, pendingUsers, activeWorkDays } = usePulse()
   const api = useApi()
   const toast = useToast()
   const visibility = useDocumentVisibility()
@@ -48,6 +50,7 @@ export function usePulsePolling() {
       const freshSubmissions = unannounced(pulse.newSubmissions)
       newSubmissions.value = freshSubmissions
       pendingUsers.value = pulse.pendingUsers ?? 0
+      activeWorkDays.value = pulse.activeWorkDays ?? []
       cursor.value = pulse.cursor
       // Aviso en vivo de cada envío nuevo (FR-018), con enlace a Solicitudes.
       for (const submission of freshSubmissions) {

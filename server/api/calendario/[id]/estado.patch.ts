@@ -1,12 +1,13 @@
-// Cambiar solo el estado de un día (un toque desde la lista o el detalle). Quien administra, el de cualquier
-// día; un editor, solo el de los días en los que está asignado (`setWorkDayStatus` lo comprueba en la misma escritura).
-import type { WorkDayStatus } from '#shared/types/api'
-import { workDayStatusInput } from '#shared/validation/calendar'
+// Iniciar el día: pone «En proceso» todos sus turnos que siguen sin iniciar (lo usa el formulario de edición). Solo quien
+// está asignado al día, también si administra (`startWorkDay` lo comprueba en la misma escritura). Finalizar no se hace
+// aquí: cada turno se finaliza con su foto (409 `evidence_required`).
+import { workSlotStatusInput } from '#shared/validation/calendar'
 
-export default defineEventHandler(async (event): Promise<{ id: string, status: WorkDayStatus }> => {
+export default defineEventHandler(async (event): Promise<{ id: string, status: 'in_progress' }> => {
   const { profile } = requireRole(event, 'editor')
   const id = paramId(event)
-  const { status } = await readValid(event, workDayStatusInput)
-  await setWorkDayStatus(id, status, profile)
+  const { status } = await readValid(event, workSlotStatusInput)
+  if (status !== 'in_progress') throw dayFinishRefused()
+  await startWorkDay(id, profile)
   return { id, status }
 })

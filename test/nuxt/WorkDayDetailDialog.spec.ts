@@ -1,10 +1,11 @@
-// Detalle de un día: solo lectura para el equipo (cuatro estados, material con enlaces a su página); el estado lo cambia
-// quien administra y el editor asignado al día; editar y eliminar (con confirmación), solo quien administra.
-import { beforeEach, describe, expect, it } from 'vitest'
+// Detalle de un día: solo lectura para el equipo (cuatro estados, material con enlaces a su página). Cada turno tiene su
+// estado: lo inicia y lo finaliza (con foto) solo quien está asignado al día, también si administra; editar y eliminar
+// (con confirmación), solo quien administra.
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import WorkDayDetailDialog from '~/components/calendar/WorkDayDetailDialog.vue'
 import { buttonsWithText, calls, failFromServer, failWith, flush, mockApi, resetCalls } from './helpers/api'
-import { setMe, toasts, workDayDetail } from './calendar-fixtures'
+import { setMe, toasts, workDayDetail, workSlot } from './calendar-fixtures'
 
 beforeEach(() => {
   clearNuxtData()
@@ -32,7 +33,8 @@ describe('WorkDayDetailDialog', () => {
     expect(wrapper.get('h2').text()).toBe('Servicio dominical')
     expect(wrapper.text()).toContain('domingo, 22 de noviembre de 2026')
     expect(wrapper.text()).toContain('Skykids Auditorium')
-    expect(wrapper.get('[aria-label="Rangos de hora"]').findAll('li').map(li => li.text())).toEqual(['09:00–11:00', '18:00–20:00'])
+    const slots = wrapper.get('[aria-label="Turnos del día"]').findAll('li')
+    expect(slots.map(li => li.text())).toEqual(['09:00–11:00 Sin iniciar Iniciar', '18:00–20:00 Sin iniciar Iniciar'])
     expect(wrapper.text()).toContain('Normal')
     expect(wrapper.text()).toContain('Sin iniciar')
     expect(wrapper.get('[aria-label="Miembros asignados"]').findAll('li').map(li => li.text())).toEqual(['Ana', 'Persona inactiva'])
@@ -67,42 +69,86 @@ describe('WorkDayDetailDialog', () => {
     wrapper.unmount()
   })
 
-  it('el editor asignado al día cambia su estado, pero no edita ni elimina', async () => {
-    mockApi('PATCH', '/api/calendario/d1/estado', { id: 'd1', status: 'in_progress' })
+  it('quien está asignado inicia un turno, pero no edita ni elimina', async () => {
+    mockApi('PATCH', '/api/calendario/d1/rangos/s1/estado', { id: 'd1', slotId: 's1', status: 'in_progress' })
     const wrapper = await mount()
     await flush(10)
     expect(wrapper.text()).not.toContain(HINT)
     expect(buttonsWithText(wrapper, 'Editar')).toHaveLength(0)
     expect(buttonsWithText(wrapper, 'Eliminar')).toHaveLength(0)
-    const select = wrapper.get('select')
-    expect(wrapper.get(`label[for="${select.attributes('id')}"]`).text()).toBe('Estado')
-    mockApi('GET', '/api/calendario/d1', workDayDetail({ status: 'in_progress' }))
-    await select.setValue('in_progress')
+    mockApi('GET', '/api/calendario/d1', workDayDetail({ status: 'in_progress', slots: [workSlot({ status: 'in_progress' }), workSlot({ id: 's2', start: '18:00', end: '20:00' })] }))
+    await wrapper.get('button[aria-label="Iniciar el turno 09:00–11:00"]').trigger('click')
     await flush(10)
-    expect(calls.find(call => call.method === 'PATCH')).toEqual({ method: 'PATCH', url: '/api/calendario/d1/estado', body: { status: 'in_progress' } })
-    expect(toasts()).toContain('«Servicio dominical» ahora está: En proceso')
-    expect((wrapper.get('select').element as HTMLSelectElement).value).toBe('in_progress')
+    expect(calls.find(call => call.method === 'PATCH')).toEqual({ method: 'PATCH', url: '/api/calendario/d1/rangos/s1/estado', body: { status: 'in_progress' } })
+    expect(toasts()).toContain('El turno 09:00–11:00 ahora está: En proceso')
+    // El turno iniciado ofrece finalizarlo; el otro sigue por iniciar.
+    expect(wrapper.find('button[aria-label="Finalizar el turno 09:00–11:00"]').exists()).toBe(true)
+    expect(wrapper.find('button[aria-label="Iniciar el turno 18:00–20:00"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
-  it('si al guardar ya no está asignado (403), avisa con el texto del servidor y, al refrescar, el control desaparece', async () => {
-    mockApi('PATCH', '/api/calendario/d1/estado', failFromServer(403, 'Forbidden', 'Solo quienes están asignados al día pueden cambiar su estado.'))
+  it('«Finalizar turno» no cambia nada por sí solo: abre el panel de la foto de ese turno', async () => {
+    mockApi('GET', '/api/calendario/d1', workDayDetail({ status: 'in_progress', slots: [workSlot({ status: 'in_progress' }), workSlot({ id: 's2', start: '18:00', end: '20:00', status: 'in_progress' })] }))
+    const wrapper = await mount()
+    await flush(10)
+    await wrapper.get('button[aria-label="Finalizar el turno 09:00–11:00"]').trigger('click')
+    await flush(20)
+    expect(calls.some(call => call.method === 'PATCH')).toBe(false)
+    // El panel se carga diferido.
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Finalizar el turno 09:00–11:00'))
+    expect(buttonsWithText(wrapper, 'Finalizar con evidencia')[0]!.attributes('disabled')).toBeDefined()
+    // Mientras el panel está abierto no se abre el de otro turno.
+    expect(wrapper.get('button[aria-label="Finalizar el turno 18:00–20:00"]').attributes('disabled')).toBeDefined()
+    await buttonsWithText(wrapper, 'Cancelar')[0]!.trigger('click')
+    await flush()
+    expect(wrapper.find('button[aria-label="Finalizar el turno 09:00–11:00"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('un turno finalizado enlaza a su foto; sin foto dice si es anterior al requisito o si ya no está disponible', async () => {
+    mockApi('GET', '/api/calendario/d1', workDayDetail({
+      status: 'finished',
+      slots: [
+        workSlot({ status: 'finished', endedAt: '2026-11-22T17:00:00.000Z', evidence: { fileId: 'file-1', fileName: 'turno-0900-1100.jpg' } }),
+        workSlot({ id: 's2', start: '12:00', end: '13:00', status: 'finished' }),
+        workSlot({ id: 's3', start: '18:00', end: '20:00', status: 'finished', endedAt: '2026-11-22T02:00:00.000Z' }),
+      ],
+    }))
+    const wrapper = await mount()
+    await flush(10)
+    const slots = wrapper.get('[aria-label="Turnos del día"]').findAll('li')
+    const link = slots[0]!.get('a')
+    expect(link.attributes('href')).toBe('/api/files/file-1/content')
+    expect(link.attributes('aria-label')).toBe('Ver la evidencia del turno 09:00–11:00')
+    expect(link.get('img').attributes('src')).toBe('/api/files/file-1/thumbnail')
+    // Sin miniatura (o si falla) queda el icono, en la misma caja.
+    await link.get('img').trigger('error')
+    expect(link.find('img').exists()).toBe(false)
+    expect(slots[1]!.text()).toContain('Sin evidencia (anterior al requisito)')
+    expect(slots[2]!.text()).toContain('Evidencia no disponible')
+    expect(wrapper.findAll('button').some(button => /Iniciar|Finalizar/.test(button.text()))).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('si al iniciar ya no está asignado (403), avisa con el texto del servidor y, al refrescar, los botones desaparecen', async () => {
+    mockApi('PATCH', '/api/calendario/d1/rangos/s1/estado', failFromServer(403, 'Forbidden', 'Solo quienes están asignados al día pueden cambiar su estado.'))
     const wrapper = await mount()
     await flush(10)
     mockApi('GET', '/api/calendario/d1', workDayDetail({ members: [] }))
-    await wrapper.get('select').setValue('finished')
+    await wrapper.get('button[aria-label="Iniciar el turno 09:00–11:00"]').trigger('click')
     await flush(10)
     expect(toasts()).toContain('Solo quienes están asignados al día pueden cambiar su estado.')
-    expect(wrapper.find('select').exists()).toBe(false)
+    await vi.waitFor(() => expect(buttonsWithText(wrapper, 'Iniciar')).toHaveLength(0))
     expect(wrapper.text()).toContain(HINT)
     wrapper.unmount()
   })
 
-  it('el editor que no está asignado solo ve: sin estado, editar ni eliminar, y se le explica por qué', async () => {
+  it('el editor que no está asignado solo ve: el estado de cada turno sin botones, sin editar ni eliminar, y se le explica por qué', async () => {
     setMe('editor', 'u5')
     const wrapper = await mount()
     await flush(10)
-    expect(wrapper.find('select').exists()).toBe(false)
+    expect(buttonsWithText(wrapper, 'Iniciar')).toHaveLength(0)
+    expect(wrapper.get('[aria-label="Turnos del día"]').text()).toContain('Sin iniciar')
     expect(wrapper.text()).toContain(HINT)
     expect(buttonsWithText(wrapper, 'Editar')).toHaveLength(0)
     expect(buttonsWithText(wrapper, 'Eliminar')).toHaveLength(0)
@@ -131,21 +177,22 @@ describe('WorkDayDetailDialog', () => {
     failed.unmount()
   })
 
-  it('quien administra cambia el estado desde el detalle', async () => {
-    mockApi('PATCH', '/api/calendario/d1/estado', { id: 'd1', status: 'finished' })
+  it('quien administra sin estar asignado edita y elimina, pero no cambia el estado; asignado, sí', async () => {
     const wrapper = await mount(true)
     await flush(10)
-    expect(wrapper.text()).not.toContain(HINT)
-    const select = wrapper.get('select')
-    expect((select.element as HTMLSelectElement).value).toBe('not_started')
-    expect(select.findAll('option').map(option => option.text())).toEqual(['Sin iniciar', 'En proceso', 'Finalizado'])
-    mockApi('GET', '/api/calendario/d1', workDayDetail({ status: 'finished' }))
-    await select.setValue('finished')
-    await flush(10)
-    expect(calls.find(call => call.method === 'PATCH')).toEqual({ method: 'PATCH', url: '/api/calendario/d1/estado', body: { status: 'finished' } })
-    expect(toasts()).toContain('«Servicio dominical» ahora está: Finalizado')
-    expect(wrapper.text()).toContain('Finalizado')
+    expect(wrapper.text()).toContain(HINT)
+    expect(buttonsWithText(wrapper, 'Iniciar')).toHaveLength(0)
+    expect(buttonsWithText(wrapper, 'Editar')).toHaveLength(1)
+    expect(buttonsWithText(wrapper, 'Eliminar')).toHaveLength(1)
     wrapper.unmount()
+
+    clearNuxtData()
+    mockApi('GET', '/api/calendario/d1', workDayDetail({ members: [{ userId: 'u9', name: 'Pastor', active: true }] }))
+    const assigned = await mount(true)
+    await flush(10)
+    expect(assigned.text()).not.toContain(HINT)
+    expect(buttonsWithText(assigned, 'Iniciar')).toHaveLength(2)
+    assigned.unmount()
   })
 
   it('Editar entrega el día cargado al formulario', async () => {

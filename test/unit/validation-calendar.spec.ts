@@ -12,8 +12,11 @@ import {
   usualWorkDay,
   validateSlots,
   workDayFieldsInput,
+  deriveWorkDayStatus,
+  evidenceFileName,
+  evidenceFolderName,
   workDayInput,
-  workDayStatusInput,
+  workSlotStatusInput,
 } from '../../shared/validation/calendar'
 import { UUID, UUID2 } from './helpers/nitro'
 
@@ -120,7 +123,6 @@ describe('workDayInput', () => {
         title: 'Servicio dominical',
         date: '2026-11-22',
         kind: 'normal',
-        status: undefined,
         auditorium: DEFAULT_AUDITORIUM,
         slots: [{ start: '09:00', end: '11:00' }],
         memberIds: [],
@@ -146,10 +148,10 @@ describe('workDayInput', () => {
     expect(errorsOf(day({ auditorium: 'a'.repeat(81) }))).toEqual({ auditorium: maxMessage(80) })
   })
 
-  it('fecha, estado y rangos inválidos', () => {
+  it('fecha y rangos inválidos; el estado no forma parte del día (un día nace «Sin iniciar»)', () => {
     expect(errorsOf(day({ date: '2026-02-30' }))).toEqual({ date: CALENDAR_MESSAGES.date })
-    expect(errorsOf(day({ status: 'pausado' }))).toEqual({ status: 'Estado no válido' })
-    expect(workDayInput(day({ status: 'finished' }))).toMatchObject({ ok: true, data: { status: 'finished' } })
+    const withStatus = workDayInput(day({ status: 'finished' }))
+    expect(withStatus.ok && 'status' in withStatus.data).toBe(false)
     expect(errorsOf(day({ slots: [] }))).toEqual({ slots: CALENDAR_MESSAGES.slotsMin })
     expect(errorsOf(day({ slots: [{ start: '10:00', end: '09:00' }] }))).toEqual({ slots: CALENDAR_MESSAGES.slotOrder })
   })
@@ -172,16 +174,57 @@ describe('workDayInput', () => {
   })
 })
 
-describe('workDayFieldsInput y workDayStatusInput', () => {
-  it('los campos del formulario exigen estado', () => {
-    expect(workDayFieldsInput({ title: 'A', date: '2026-11-22', kind: 'normal', status: 'not_started', auditorium: 'B' })).toMatchObject({ ok: true })
-    expect(workDayFieldsInput({ title: 'A', date: '2026-11-22', kind: 'normal', status: '', auditorium: 'B' })).toMatchObject({ ok: false, errors: { status: 'Estado no válido' } })
+describe('workDayFieldsInput y workSlotStatusInput', () => {
+  it('los campos del formulario no llevan estado', () => {
+    expect(workDayFieldsInput({ title: 'A', date: '2026-11-22', kind: 'normal', auditorium: 'B' })).toEqual({ ok: true, data: { title: 'A', date: '2026-11-22', kind: 'normal', auditorium: 'B' } })
   })
 
-  it('el cambio de estado solo admite los tres estados', () => {
-    for (const status of ['not_started', 'in_progress', 'finished']) expect(workDayStatusInput({ status })).toEqual({ ok: true, data: { status } })
-    expect(workDayStatusInput({ status: 'done' })).toMatchObject({ ok: false })
-    expect(workDayStatusInput({})).toMatchObject({ ok: false })
+  it('un turno solo pasa a «En proceso» o «Finalizado»; la foto es un uuid opcional', () => {
+    expect(workSlotStatusInput({ status: 'in_progress' })).toEqual({ ok: true, data: { status: 'in_progress', fileId: undefined } })
+    expect(workSlotStatusInput({ status: 'finished', fileId: UUID })).toEqual({ ok: true, data: { status: 'finished', fileId: UUID } })
+    expect(workSlotStatusInput({ status: 'not_started' })).toMatchObject({ ok: false, errors: { status: 'Estado no válido' } })
+    expect(workSlotStatusInput({ status: 'finished', fileId: 'foto' })).toMatchObject({ ok: false, errors: { fileId: 'Foto no válida' } })
+    expect(workSlotStatusInput({})).toMatchObject({ ok: false })
+  })
+})
+
+describe('rangos con id', () => {
+  it('validateSlots conserva el id de un rango (si es un uuid) al ordenar; sin id, el rango es nuevo', () => {
+    expect(validateSlots([{ start: '18:00', end: '20:00' }, { id: UUID, start: '09:00', end: '11:00' }, { id: 'x', start: '12:00', end: '13:00' }])).toEqual({
+      ok: true,
+      slots: [{ id: UUID, start: '09:00', end: '11:00' }, { start: '12:00', end: '13:00' }, { start: '18:00', end: '20:00' }],
+    })
+  })
+})
+
+describe('deriveWorkDayStatus', () => {
+  it('todos finalizados → finalizado; alguno empezado → en proceso; ninguno → sin iniciar', () => {
+    expect(deriveWorkDayStatus(['finished', 'finished'])).toBe('finished')
+    expect(deriveWorkDayStatus(['finished', 'not_started'])).toBe('in_progress')
+    expect(deriveWorkDayStatus(['in_progress', 'not_started'])).toBe('in_progress')
+    expect(deriveWorkDayStatus(['not_started', 'not_started'])).toBe('not_started')
+    expect(deriveWorkDayStatus([])).toBe('not_started')
+  })
+})
+
+describe('carpeta y foto de evidencia', () => {
+  const slots = [{ start: '18:00', end: '20:30' }, { start: '09:00', end: '11:00' }]
+
+  it('la carpeta se llama «título fecha HHMM-HHMM», del primer inicio al último fin y sin dos puntos', () => {
+    expect(evidenceFolderName('Servicio dominical', '2026-11-22', slots)).toBe('Servicio dominical 2026-11-22 0900-2030')
+    expect(evidenceFolderName('Servicio', '2026-11-22', [{ start: '09:00:00', end: '11:00:00' }])).toBe('Servicio 2026-11-22 0900-1100')
+  })
+
+  it('limpia los caracteres que una carpeta no admite y recorta el título para que quepa con su sufijo', () => {
+    expect(evidenceFolderName('Boda: Ana / Luis  "2026"', '2026-11-22', slots)).toBe('Boda- Ana - Luis -2026- 2026-11-22 0900-2030')
+    const long = evidenceFolderName('a'.repeat(120), '2026-11-22', slots)
+    expect(long.length).toBeLessThanOrEqual(120 - 6)
+    expect(long.endsWith(' 2026-11-22 0900-2030')).toBe(true)
+    expect(evidenceFolderName('   ', '2026-11-22', [])).toBe('Evento 2026-11-22 0000-0000')
+  })
+
+  it('la foto lleva la hora de su turno', () => {
+    expect(evidenceFileName({ start: '09:00', end: '11:00' })).toBe('turno-0900-1100.jpg')
   })
 })
 

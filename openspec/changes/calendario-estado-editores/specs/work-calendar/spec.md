@@ -1,5 +1,8 @@
 # Work calendar
 
+> Superseded in part by the change `calendario-evidencia-de-turnos`: status is now per shift, finishing needs a photo,
+> the list has no status button and admins change status only when they are assigned to the day.
+
 ## ADDED Requirements
 
 ### Requirement: Assigned editors change the status of their work day

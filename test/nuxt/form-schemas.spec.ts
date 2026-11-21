@@ -76,7 +76,7 @@ const register = (changes: State = {}): State => ({ name: 'Ana', email: 'ana@igl
 const change = (changes: State = {}): State => ({ currentPassword: 'vieja', password: '12345678', confirm: '12345678', ...changes })
 const reset = (changes: State = {}): State => ({ password: '12345678', confirm: '12345678', ...changes })
 
-const workDay = (changes: State = {}): State => ({ title: 'Servicio dominical', date: '2026-11-22', kind: 'normal', status: 'not_started', auditorium: 'Skykids Auditorium', ...changes })
+const workDay = (changes: State = {}): State => ({ title: 'Servicio dominical', date: '2026-11-22', kind: 'normal', auditorium: 'Skykids Auditorium', ...changes })
 
 const cases: Case[] = [
   {
@@ -188,7 +188,7 @@ const cases: Case[] = [
     schema: workDaySchema,
     samples: [
       workDay(),
-      workDay({ kind: 'special', status: 'finished' }),
+      workDay({ kind: 'special' }),
       workDay({ kind: '' }),
       workDay({ kind: 'fiesta' }),
       workDay({ title: '', date: '', kind: '', auditorium: '' }),
@@ -199,7 +199,6 @@ const cases: Case[] = [
       workDay({ auditorium: L(81) }),
       workDay({ date: '2026-02-30' }),
       workDay({ date: '22/11/2026' }),
-      workDay({ status: 'pausado' }),
     ],
   },
   {

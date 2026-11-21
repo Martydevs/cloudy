@@ -1,14 +1,16 @@
 // Calendario de días de trabajo (`/calendario`): un administrador agenda un día especial con dos rangos, miembros y
-// material en la página /calendario/nuevo, lo edita en /calendario/<id>/editar, cambia su estado y lo borra; el editor ve
-// el calendario y el detalle pero no agenda (las páginas del formulario lo llevan a «Acceso denegado» y la API le
-// responde 403) y solo cambia el estado de los días en los que está asignado (lista y detalle; en los demás, 403); sin sesión redirige a login; el calendario ocupa todo el ancho y el 80 % del alto, y se alterna con la
-// lista; a 360 px no hay scroll horizontal y los controles miden al menos 44 px; los eventos normal y especial se
-// distinguen en ambos temas; y el material cuya colección se borra deja de aparecer.
+// material en la página /calendario/nuevo, lo edita en /calendario/<id>/editar (y, si está asignado, lo inicia desde ahí)
+// y lo borra; el editor ve el calendario y el detalle pero no agenda (las páginas del formulario lo llevan a «Acceso
+// denegado» y la API le responde 403). El estado va por turno y solo lo cambia quien está asignado al día (también si
+// administra): inicia un turno, lo finaliza con una foto que queda en la carpeta del evento en el drive, y mientras el
+// día está en proceso todo el equipo ve el aviso «Día activo». Sin sesión redirige a login; el calendario ocupa todo el
+// ancho y el 80 % del alto, y se alterna con la lista; a 360 px no hay scroll horizontal y los controles miden al menos
+// 44 px; los eventos normal y especial se distinguen en ambos temas; y el material cuya colección se borra deja de aparecer.
 // Todos los datos llevan el `runId` y viven en la rama de pruebas.
 import { createPage, setup } from '@nuxt/test-utils/e2e'
 import type { Page } from 'playwright-core'
 import { describe, expect, it } from 'vitest'
-import { E2E_URL, email, profileUserId, runId, seedFolder, signedInAs, testSql, viewports, waitForHydration } from './setup/fixtures'
+import { E2E_URL, email, fixture, profileUserId, runId, seedFolder, signedInAs, testSql, viewports, waitForHydration } from './setup/fixtures'
 
 await setup({ host: E2E_URL, browser: true })
 
@@ -131,7 +133,7 @@ describe('calendario · administrador', () => {
     await page.close()
   })
 
-  it('lo edita desde el detalle y cambia su estado con un toque', async () => {
+  it('lo edita desde el detalle y, como está asignado al día, lo pasa a «En proceso» desde el formulario', async () => {
     const page = await pageAs('admin', ADMIN)
     await openList(page)
     await upcoming(page).getByRole('button', { name: new RegExp(`^Ver ${title}`) }).click()
@@ -141,15 +143,20 @@ describe('calendario · administrador', () => {
     const form = main(page)
     await expect.poll(() => form.getByRole('heading', { name: 'Editar día', level: 1 }).isVisible()).toBe(true)
     await form.getByLabel('Título del evento').fill(edited)
+    const before = await sql`SELECT s.id FROM work_day_slots s JOIN work_days d ON d.id = s.work_day_id WHERE d.title = ${title} ORDER BY s.start_time`
+    // «Finalizado» no se elige aquí: cada turno se finaliza con su foto.
+    expect(await form.getByLabel('Estado').locator('option', { hasText: 'Finalizado' }).isDisabled()).toBe(true)
+    await form.getByLabel('Estado').selectOption('in_progress')
     await form.getByRole('button', { name: 'Guardar cambios' }).click()
     await expect.poll(() => toast(page, `Se guardaron los cambios de «${edited}»`).isVisible()).toBe(true)
-    await page.waitForURL(url => url.pathname === '/calendario')
-    await openList(page)
-
-    await upcoming(page).getByRole('button', { name: new RegExp(`^Iniciar ${edited}`) }).click()
     await expect.poll(() => toast(page, `«${edited}» ahora está: En proceso`).isVisible()).toBe(true)
+    await page.waitForURL(url => url.pathname === '/calendario')
     const [row] = await sql`SELECT status FROM work_days WHERE title = ${edited}`
     expect(row!.status).toBe('in_progress')
+    // Editar conserva los rangos (mismos ids) y los dos quedaron en proceso.
+    const after = await sql`SELECT s.id, s.status FROM work_day_slots s JOIN work_days d ON d.id = s.work_day_id WHERE d.title = ${edited} ORDER BY s.start_time`
+    expect(after.map(slot => slot.id)).toEqual(before.map(slot => slot.id))
+    expect(after.map(slot => slot.status)).toEqual(['in_progress', 'in_progress'])
     await page.close()
   })
 
@@ -208,17 +215,20 @@ describe('calendario · editor y accesos', () => {
     await expect.poll(() => dialog(page).getByRole('heading', { name: title }).isVisible()).toBe(true)
     expect(await dialog(page).getByRole('button', { name: 'Editar' }).count()).toBe(0)
     expect(await dialog(page).getByRole('button', { name: 'Eliminar' }).count()).toBe(0)
-    // No está asignado a este día: no hay control de estado y se le explica por qué.
-    expect(await dialog(page).getByLabel('Estado').count()).toBe(0)
+    // No está asignado a este día: ve el estado del turno, sin botones, y se le explica por qué.
+    expect(await dialog(page).getByRole('list', { name: 'Turnos del día' }).innerText()).toContain('Sin iniciar')
+    expect(await dialog(page).getByRole('button', { name: /^(Iniciar|Finalizar) el turno/ }).count()).toBe(0)
     expect(await dialog(page).getByText('Solo quienes están asignados a este día pueden cambiar su estado.').isVisible()).toBe(true)
-    expect(await upcoming(page).getByRole('button', { name: new RegExp(`^Iniciar ${title}`) }).count()).toBe(0)
 
     const body = { title: 'No debería', date: await dateIn(2), kind: 'normal', auditorium: 'A', slots: [{ start: '09:00', end: '10:00' }] }
     expect((await page.request.post(`${E2E_URL}/api/calendario`, { data: body })).status()).toBe(403)
     expect((await page.request.patch(`${E2E_URL}/api/calendario/${id}`, { data: body })).status()).toBe(403)
-    const status = await page.request.patch(`${E2E_URL}/api/calendario/${id}/estado`, { data: { status: 'finished' } })
+    const status = await page.request.patch(`${E2E_URL}/api/calendario/${id}/estado`, { data: { status: 'in_progress' } })
     expect(status.status()).toBe(403)
     expect((await status.json()).data).toEqual({ code: 'not_assigned' })
+    const slotId = (await sql`SELECT id FROM work_day_slots WHERE work_day_id = ${id}`)[0]!.id as string
+    expect((await page.request.patch(`${E2E_URL}/api/calendario/${id}/rangos/${slotId}/estado`, { data: { status: 'in_progress' } })).status()).toBe(403)
+    expect((await page.request.post(`${E2E_URL}/api/calendario/${id}/rangos/${slotId}/evidencia`)).status()).toBe(403)
     expect((await sql`SELECT status FROM work_days WHERE id = ${id}`)[0]!.status).toBe('not_started')
     expect((await page.request.delete(`${E2E_URL}/api/calendario/${id}`)).status()).toBe(403)
     expect((await page.request.get(`${E2E_URL}/api/calendario/miembros`)).status()).toBe(403)
@@ -232,40 +242,97 @@ describe('calendario · editor y accesos', () => {
     await page.close()
   })
 
-  it('el editor asignado a un día cambia su estado desde la lista y desde el detalle, pero no lo edita ni lo borra', async () => {
+  it('el editor asignado inicia un turno y lo finaliza con una foto que queda en la carpeta del evento; todo el equipo ve el aviso «Día activo»; quien administra sin estar asignado no cambia el estado, y editar conserva el turno y su foto', async () => {
     const admin = await pageAs('admin', ADMIN)
     const owner = await profileUserId(email(ADMIN))
-    await admin.close()
     const page = await pageAs('editor', EDITOR)
     const me = await profileUserId(email(EDITOR))
     const title = `Asignado ${runId()}`
-    const id = await seedWorkDay(owner, { title, date: await dateIn(1), start: '12:00', end: '13:00' })
+    const date = await dateIn(0)
+    const id = await seedWorkDay(owner, { title, date, start: '12:00', end: '13:00' })
     await seedMember(id, me)
+    const slotId = (await sql`SELECT id FROM work_day_slots WHERE work_day_id = ${id}`)[0]!.id as string
+    const banner = (target: Page) => target.getByRole('link', { name: `Ver ${title} en el calendario` })
+    const slotUrl = `${E2E_URL}/api/calendario/${id}/rangos/${slotId}/estado`
 
-    // Un toque en la lista: Sin iniciar → En proceso.
+    // La lista ya no cambia el estado: solo lo muestra.
     await openList(page)
-    await upcoming(page).getByRole('button', { name: new RegExp(`^Iniciar ${title}`) }).click()
-    await expect.poll(() => toast(page, `«${title}» ahora está: En proceso`).isVisible()).toBe(true)
-    await expect.poll(async () => (await sql`SELECT status FROM work_days WHERE id = ${id}`)[0]!.status).toBe('in_progress')
-    await expect.poll(() => upcoming(page).getByRole('button', { name: new RegExp(`^Finalizar ${title}`) }).count()).toBe(1)
+    expect(await upcoming(page).getByRole('button', { name: /^(Iniciar|Finalizar)/ }).count()).toBe(0)
+    expect(await banner(page).count()).toBe(0)
 
-    // Desde el detalle: el select «Estado», sin «Editar» ni «Eliminar».
+    // Desde el detalle: iniciar el turno, sin «Editar» ni «Eliminar».
     await upcoming(page).getByRole('button', { name: new RegExp(`^Ver ${title}`) }).click()
     await expect.poll(() => dialog(page).getByRole('heading', { name: title }).isVisible()).toBe(true)
     expect(await dialog(page).getByRole('button', { name: 'Editar' }).count()).toBe(0)
     expect(await dialog(page).getByRole('button', { name: 'Eliminar' }).count()).toBe(0)
     expect(await dialog(page).getByText('Solo quienes están asignados a este día pueden cambiar su estado.').count()).toBe(0)
-    await dialog(page).getByLabel('Estado').selectOption('finished')
-    await expect.poll(() => page.getByText(`«${title}» ahora está: Finalizado`, { exact: true }).count()).toBeGreaterThan(0)
-    await expect.poll(async () => (await sql`SELECT status FROM work_days WHERE id = ${id}`)[0]!.status).toBe('finished')
-    await expect.poll(() => dialog(page).getByLabel('Estado').inputValue()).toBe('finished')
+    await dialog(page).getByRole('button', { name: 'Iniciar el turno 12:00–13:00' }).click()
+    await expect.poll(() => page.getByText('El turno 12:00–13:00 ahora está: En proceso', { exact: true }).count()).toBeGreaterThan(0)
+    await expect.poll(async () => (await sql`SELECT status FROM work_days WHERE id = ${id}`)[0]!.status).toBe('in_progress')
 
-    // Sigue sin poder editarlo ni borrarlo.
+    // El aviso «Día activo» aparece solo (pulso), también a quien no está asignado y en otra página.
+    await admin.goto(`${E2E_URL}/archivos`)
+    await waitForHydration(admin)
+    await expect.poll(() => banner(admin).isVisible(), { timeout: 15_000 }).toBe(true)
+    expect(await banner(admin).innerText()).toContain('0 de 1 turno finalizado')
+    expect(await banner(admin).getAttribute('href')).toBe(`/calendario?fecha=${date}`)
+
+    // Finalizar sin foto no se puede: ni en la interfaz ni por la API.
+    await dialog(page).getByRole('button', { name: 'Finalizar el turno 12:00–13:00' }).click()
+    const finish = dialog(page).getByRole('button', { name: 'Finalizar con evidencia' })
+    await expect.poll(() => finish.isVisible()).toBe(true)
+    expect(await finish.isDisabled()).toBe(true)
+    const noPhoto = await page.request.patch(slotUrl, { data: { status: 'finished' } })
+    expect(noPhoto.status()).toBe(409)
+    expect((await noPhoto.json()).data).toEqual({ code: 'evidence_required' })
+    // Una foto cualquiera del drive tampoco sirve: tiene que estar en la carpeta del evento.
+    expect((await page.request.patch(`${E2E_URL}/api/calendario/${id}/estado`, { data: { status: 'finished' } })).status()).toBe(409)
+
+    // Con la foto (de la galería): se sube a la carpeta del evento y el turno queda finalizado.
+    await dialog(page).getByLabel('Elegir de la galería').setInputFiles(fixture('foto.jpg'))
+    await expect.poll(() => finish.isDisabled()).toBe(false)
+    await finish.click()
+    await expect.poll(() => page.getByText('El turno 12:00–13:00 ahora está: Finalizado', { exact: true }).count(), { timeout: 30_000 }).toBeGreaterThan(0)
+    const [evidence] = await sql`
+      SELECT s.status, s.ended_by, s.ended_at IS NOT NULL AS ended, f.name AS file, f.upload_status, f.thumb_key IS NOT NULL AS thumb, o.name AS folder, o.parent_id, d.status AS day
+      FROM work_day_slots s
+      JOIN work_days d ON d.id = s.work_day_id
+      JOIN files f ON f.id = s.evidence_file_id
+      JOIN folders o ON o.id = f.folder_id AND o.id = d.evidence_folder_id
+      WHERE s.id = ${slotId}`
+    expect(evidence).toEqual({
+      status: 'finished', ended_by: me, ended: true, file: 'turno-1200-1300.jpg', upload_status: 'ready', thumb: true,
+      folder: `${title} ${date} 1200-1300`, parent_id: null, day: 'finished',
+    })
+    // El detalle enlaza a la foto y ya no ofrece botones.
+    await expect.poll(() => dialog(page).getByRole('link', { name: 'Ver la evidencia del turno 12:00–13:00' }).isVisible()).toBe(true)
+    expect(await dialog(page).getByRole('button', { name: /^(Iniciar|Finalizar) el turno/ }).count()).toBe(0)
+    // Con todos los turnos finalizados, el aviso desaparece.
+    await expect.poll(() => banner(admin).count(), { timeout: 15_000 }).toBe(0)
+
+    // Quien administra pero no está asignado: ve, edita, y no cambia el estado.
+    const refused = await admin.request.patch(slotUrl, { data: { status: 'in_progress' } })
+    expect(refused.status()).toBe(403)
+    expect((await refused.json()).data).toEqual({ code: 'not_assigned' })
+    await admin.goto(`${E2E_URL}/calendario/${id}/editar`)
+    const form = main(admin)
+    await expect.poll(() => form.getByRole('heading', { name: 'Editar día', level: 1 }).isVisible()).toBe(true)
+    expect(await form.getByLabel('Estado').isDisabled()).toBe(true)
+    expect(await form.getByLabel('Estado').inputValue()).toBe('finished')
+    // Cambia la hora del turno y guarda: el turno sigue finalizado y con su foto.
+    await form.getByLabel('Fin del rango 1').fill('13:30')
+    await form.getByRole('button', { name: 'Guardar cambios' }).click()
+    await admin.waitForURL(url => url.pathname === '/calendario')
+    const [kept] = await sql`SELECT id, status, to_char(end_time, 'HH24:MI') AS "end", evidence_file_id IS NOT NULL AS photo FROM work_day_slots WHERE work_day_id = ${id}`
+    expect(kept).toEqual({ id: slotId, status: 'finished', end: '13:30', photo: true })
+
+    // El editor asignado sigue sin poder editarlo ni borrarlo.
     const body = { title: 'No debería', date: await dateIn(2), kind: 'normal', auditorium: 'A', slots: [{ start: '09:00', end: '10:00' }] }
     expect((await page.request.patch(`${E2E_URL}/api/calendario/${id}`, { data: body })).status()).toBe(403)
     expect((await page.request.delete(`${E2E_URL}/api/calendario/${id}`)).status()).toBe(403)
     // Un día que ya no existe: 404, no 403.
-    expect((await page.request.patch(`${E2E_URL}/api/calendario/00000000-0000-4000-8000-000000000000/estado`, { data: { status: 'finished' } })).status()).toBe(404)
+    expect((await page.request.patch(`${E2E_URL}/api/calendario/00000000-0000-4000-8000-000000000000/estado`, { data: { status: 'in_progress' } })).status()).toBe(404)
+    await admin.close()
     await page.close()
   })
 

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-// Detalle de un día de trabajo: solo lectura para todo el equipo; quien administra además edita y elimina. El estado lo
-// cambia quien administra y también el editor asignado al día (`canSetWorkDayStatus`; el servidor lo vuelve a comprobar).
+// Detalle de un día de trabajo: solo lectura para todo el equipo; quien administra además edita y elimina. Cada turno
+// (rango de hora) tiene su estado: lo inicia y lo finaliza (con una foto de evidencia, `WorkSlotEvidence`) solo quien está
+// asignado al día, también si administra (`canSetWorkDayStatus`; el servidor lo vuelve a comprobar).
 // El material llega resuelto (nombres actuales) y enlaza a su página. Se carga diferido (`LazyWorkDayDetailDialog`).
 // Título y auditorio son texto plano.
-import { WORK_DAY_STATUSES, WORK_DAY_STATUS_LABELS } from '#shared/constants/calendar'
+import { WORK_DAY_STATUS_LABELS } from '#shared/constants/calendar'
 import { canSetWorkDayStatus } from '#shared/permissions'
-import type { WorkDayDetail, WorkDayMaterial, WorkDayStatus } from '#shared/types/api'
+import type { WorkDayDetail, WorkDayMaterial, WorkDaySlot } from '#shared/types/api'
 
 const props = withDefaults(defineProps<{ dayId: string, canManage?: boolean }>(), { canManage: false })
 const emit = defineEmits<{ close: [], edit: [day: WorkDayDetail] }>()
@@ -14,8 +15,9 @@ const m = messages.calendar
 const calendar = useWorkCalendar()
 const dialog = useTemplateRef<HTMLDialogElement>('dialog')
 const titleId = useId()
-const statusId = useId()
 const busy = ref(false)
+/** Fotos sin miniatura (o que falló al cargar): se muestra el icono. */
+const noThumb = ref<string[]>([])
 
 const url = computed(() => `/api/calendario/${props.dayId}`)
 const { data: day, pending, error, refresh } = useApiFetch<WorkDayDetail>(url, { server: false, key: `work-day-${props.dayId}` })
@@ -34,13 +36,22 @@ function itemLink(material: WorkDayMaterial, id: string): string {
   return material.type === 'song_collection' ? `/canciones/${id}` : `/youtube/${id}`
 }
 
-async function changeStatus(event: Event) {
+/** El turno que se está finalizando (panel de la foto abierto). */
+const finishingId = ref<string | null>(null)
+/** La foto se está subiendo: el diálogo no se cierra a medias. */
+const uploading = ref(false)
+
+async function startSlot(slot: WorkDaySlot) {
   if (!day.value) return
-  const status = (event.target as HTMLSelectElement).value as WorkDayStatus
   busy.value = true
-  await calendar.setStatus(day.value, status)
+  await calendar.setSlotStatus(day.value, slot, 'in_progress')
   await refresh()
   busy.value = false
+}
+
+async function finished() {
+  finishingId.value = null
+  await refresh()
 }
 
 async function remove() {
@@ -56,6 +67,7 @@ onMounted(() => {
 })
 
 function close() {
+  if (uploading.value) return
   dialog.value?.close()
   emit('close')
 }
@@ -88,15 +100,80 @@ function close() {
               <dt class="text-sm text-base-content/70">Auditorio</dt>
               <dd class="break-words font-medium">{{ day.auditorium }}</dd>
             </div>
-            <div class="sm:col-span-2">
-              <dt class="text-sm text-base-content/70">Horario</dt>
-              <dd>
-                <ul class="flex flex-wrap gap-2" aria-label="Rangos de hora">
-                  <li v-for="slot in day.slots" :key="slot.id" class="badge badge-ghost font-medium">{{ formatSlot(slot) }}</li>
-                </ul>
-              </dd>
-            </div>
           </dl>
+
+          <section class="flex flex-col gap-2">
+            <h3 class="font-semibold">Turnos</h3>
+            <ul class="flex flex-col gap-3" aria-label="Turnos del día">
+              <li v-for="slot in day.slots" :key="slot.id" class="flex flex-col gap-3 rounded-box border border-base-300 p-3">
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <span class="font-medium">{{ formatSlot(slot) }}</span>
+                  <span class="badge" :class="WORK_DAY_STATUS_BADGE[slot.status]">
+                    <Icon :name="WORK_DAY_STATUS_ICON[slot.status]" class="size-3.5" aria-hidden="true" />
+                    {{ WORK_DAY_STATUS_LABELS[slot.status] }}
+                  </span>
+                  <span class="flex-1" />
+                  <template v-if="canStatus && finishingId !== slot.id">
+                    <button
+                      v-if="slot.status === 'not_started'"
+                      type="button"
+                      class="btn w-full sm:w-auto"
+                      :disabled="busy"
+                      :aria-label="`Iniciar el turno ${formatSlot(slot)}`"
+                      @click="startSlot(slot)"
+                    >
+                      <Icon name="lucide:play" class="size-4" aria-hidden="true" />
+                      Iniciar
+                    </button>
+                    <button
+                      v-else-if="slot.status === 'in_progress'"
+                      type="button"
+                      class="btn btn-primary w-full sm:w-auto"
+                      :disabled="busy || finishingId !== null"
+                      :aria-label="`Finalizar el turno ${formatSlot(slot)}`"
+                      @click="finishingId = slot.id"
+                    >
+                      <Icon name="lucide:camera" class="size-4" aria-hidden="true" />
+                      Finalizar turno
+                    </button>
+                  </template>
+                </div>
+                <template v-if="slot.status === 'finished'">
+                  <!-- Enlace con la miniatura en una caja fija: que cargue (o no exista) no mueve nada. -->
+                  <a
+                    v-if="slot.evidence"
+                    :href="`/api/files/${slot.evidence.fileId}/content`"
+                    target="_blank"
+                    rel="noopener"
+                    class="link link-hover flex min-h-11 items-center gap-3"
+                    :aria-label="m.evidence.viewOf(formatSlot(slot))"
+                  >
+                    <span class="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-field border border-base-300 bg-base-200">
+                      <img
+                        v-if="!noThumb.includes(slot.evidence.fileId)"
+                        :src="`/api/files/${slot.evidence.fileId}/thumbnail`"
+                        alt=""
+                        loading="lazy"
+                        class="size-full object-cover"
+                        @error="noThumb.push(slot.evidence.fileId)"
+                      >
+                      <Icon v-else name="lucide:image" class="size-6 text-base-content/50" aria-hidden="true" />
+                    </span>
+                    {{ m.evidence.view }}
+                  </a>
+                  <p v-else class="text-sm text-base-content/70">{{ slot.endedAt ? m.evidence.unavailable : m.evidence.legacy }}</p>
+                </template>
+                <LazyWorkSlotEvidence
+                  v-if="finishingId === slot.id"
+                  :day-id="day.id"
+                  :slot="slot"
+                  @busy="value => (uploading = value)"
+                  @cancel="finishingId = null"
+                  @done="finished"
+                />
+              </li>
+            </ul>
+          </section>
 
           <section class="flex flex-col gap-2">
             <h3 class="font-semibold">Miembros</h3>
@@ -144,13 +221,7 @@ function close() {
             Agendado por {{ day.createdBy.active ? day.createdBy.name : m.inactiveMember }}
           </p>
 
-          <div v-if="canStatus || canManage" class="flex flex-col gap-3 border-t border-base-300 pt-4 sm:flex-row sm:items-end">
-            <div v-if="canStatus" class="flex flex-1 flex-col gap-1">
-              <label :for="statusId" class="text-sm font-medium">Estado</label>
-              <select :id="statusId" class="select w-full" :value="day.status" :disabled="busy" @change="changeStatus">
-                <option v-for="status in WORK_DAY_STATUSES" :key="status" :value="status">{{ WORK_DAY_STATUS_LABELS[status] }}</option>
-              </select>
-            </div>
+          <div v-if="canManage" class="flex flex-col gap-3 border-t border-base-300 pt-4 sm:flex-row sm:justify-end">
             <button v-if="canManage" type="button" class="btn" :disabled="busy" @click="emit('edit', day)">
               <Icon name="lucide:pencil" class="size-4" aria-hidden="true" />
               Editar

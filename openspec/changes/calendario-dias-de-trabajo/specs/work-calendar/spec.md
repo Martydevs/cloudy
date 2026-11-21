@@ -70,8 +70,8 @@ successful save or when nothing changed.
 
 ### Requirement: Only admins manage work days
 The system SHALL allow only admins to create, edit and delete work days, to assign members and to attach material, and
-SHALL enforce it on the server. Who changes the status of a day is defined by the change `calendario-estado-editores`
-(admins, and the editors assigned to that day).
+SHALL enforce it on the server. Who changes the status is defined by the change `calendario-evidencia-de-turnos`
+(status is per shift and only the members assigned to the day change it, admins included).
 
 #### Scenario: Editor calls a write endpoint
 - **WHEN** an editor sends a create, edit or delete request

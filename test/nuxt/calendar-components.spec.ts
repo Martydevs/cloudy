@@ -1,4 +1,4 @@
-// Lista «Próximos días» (cuatro estados, alternativa accesible al calendario, estado con un toque para quien administra),
+// Lista «Próximos días» (cuatro estados, alternativa accesible al calendario, el estado y los turnos finalizados como texto),
 // las insignias de tipo y estado y el contenido de un evento del calendario.
 import { describe, expect, it } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
@@ -7,7 +7,7 @@ import WorkCalendarEvent from '~/components/calendar/WorkCalendarEvent.vue'
 import WorkDayBadges from '~/components/calendar/WorkDayBadges.vue'
 import { OPEN_WORK_DAY, toCalendarEvents } from '~/utils/work-calendar'
 import { buttonsWithText } from './helpers/api'
-import { workDay } from './calendar-fixtures'
+import { workDay, workSlot } from './calendar-fixtures'
 
 describe('UpcomingWorkDays', () => {
   it('cargando: esqueleto', async () => {
@@ -48,36 +48,24 @@ describe('UpcomingWorkDays', () => {
     expect(second!.text()).toContain('En proceso')
     expect(second!.text()).toContain('Sin miembros asignados')
     expect(second!.text()).not.toContain('adjunto')
-    // Sin permiso sobre ningún día no hay botones de estado.
-    expect(buttonsWithText(wrapper, 'Iniciar')).toHaveLength(0)
+    expect(first!.text()).toContain('0 de 2 turnos finalizados')
 
     await first!.get('button').trigger('click')
     expect(wrapper.emitted('open')![0]).toEqual([days[0]])
   })
 
-  it('el botón de estado sale solo en los días que la persona puede cambiar (el editor, los suyos)', async () => {
-    const days = [workDay(), workDay({ id: 'd2', title: 'Conferencia', members: [] }), workDay({ id: 'd3', status: 'in_progress', members: [] })]
-    const canChangeStatus = (day: { members: { userId: string }[] }) => day.members.some(member => member.userId === 'u1')
-    const wrapper = await mountSuspended(UpcomingWorkDays, { props: { days, canChangeStatus } })
-    expect(buttonsWithText(wrapper, 'Iniciar').map(button => button.attributes('aria-label'))).toEqual(['Iniciar Servicio dominical (ahora: Sin iniciar)'])
-    expect(buttonsWithText(wrapper, 'Finalizar')).toHaveLength(0)
-    await buttonsWithText(wrapper, 'Iniciar')[0]!.trigger('click')
-    expect(wrapper.emitted('status')![0]).toEqual([days[0], 'in_progress'])
-  })
-
-  it('quien administra avanza el estado con un toque: Iniciar → Finalizar, y un día finalizado ya no ofrece nada', async () => {
-    const days = [workDay(), workDay({ id: 'd2', status: 'in_progress' }), workDay({ id: 'd3', status: 'finished' })]
-    const wrapper = await mountSuspended(UpcomingWorkDays, { props: { days, canManage: true, canChangeStatus: () => true, busyId: 'd2' } })
-    const start = buttonsWithText(wrapper, 'Iniciar')
-    const finish = buttonsWithText(wrapper, 'Finalizar')
-    expect(start).toHaveLength(1)
-    expect(finish).toHaveLength(1)
-    expect(start[0]!.attributes('aria-label')).toBe('Iniciar Servicio dominical (ahora: Sin iniciar)')
-    await start[0]!.trigger('click')
-    expect(wrapper.emitted('status')![0]).toEqual([days[0], 'in_progress'])
-    // El que se está guardando queda deshabilitado.
-    expect(finish[0]!.attributes('disabled')).toBeDefined()
-    expect(wrapper.findAll('li')[2]!.findAll('button')).toHaveLength(1)
+  it('el estado solo se lee: cuenta los turnos finalizados y no ofrece botones para cambiarlo (se hace en el detalle, con foto)', async () => {
+    const days = [
+      workDay({ status: 'in_progress', slots: [workSlot({ status: 'finished' }), workSlot({ id: 's2', start: '18:00', end: '20:00', status: 'in_progress' })] }),
+      workDay({ id: 'd2', title: 'Ensayo', slots: [workSlot({ id: 's3' })] }),
+    ]
+    const wrapper = await mountSuspended(UpcomingWorkDays, { props: { days, canManage: true } })
+    const [first, second] = wrapper.findAll('li')
+    expect(first!.text()).toContain('1 de 2 turnos finalizados')
+    expect(second!.text()).toContain('0 de 1 turno finalizado')
+    // Un solo botón por día: el que abre su detalle.
+    expect(first!.findAll('button')).toHaveLength(1)
+    expect(wrapper.findAll('button').some(button => /Iniciar|Finalizar/.test(button.text()))).toBe(false)
   })
 })
 

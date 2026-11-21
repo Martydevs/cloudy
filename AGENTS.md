@@ -12,7 +12,7 @@ configuration must point here instead of copying these rules.
 users and roles (admin / editor), YouTube downloads and playlists, Canciones (Letras.com lyrics turned into `.pptx` slides) and
 Peticiones (approved guest prayer-request photos whose text a model reads, an editor corrects and verifies, and an OpenRouter preset
 then draws onto a template; editors can also add a request themselves from the page, approved on upload) and Calendario (the team's work days:
-admins schedule them with time ranges, members and attached material; editors read and change the status of the days they are assigned to). How each area behaves in detail, and the decisions that shaped it, are recorded in "Known gotchas" below.
+admins schedule them with time ranges, members and attached material; each time range is a shift with its own status, which only the people assigned to the day change, and finishing a shift needs a photo that is kept in a drive folder; every dashboard page shows the day that is in progress). How each area behaves in detail, and the decisions that shaped it, are recorded in "Known gotchas" below.
 The old background image-text extraction (`files.text_*`) was removed (migration `0011`); Peticiones reads photos on demand into its own table.
 
 ## Stack
@@ -388,13 +388,33 @@ Never print or commit their values.
   `work_day_members` + `work_day_materials` (migration `0015`). `kind` has **no default** and the form starts with no kind chosen: nothing is assumed
   from the weekday (Wednesday/Sunday only show a hint, `usualWorkDay`). Dates (`AAAA-MM-DD`) and hours (`HH:MM`) are wall-clock, with no zone; the only
   zone is `CALENDAR_TIME_ZONE` (`America/Monterrey`), which decides what "today" is so the SSR (UTC on Vercel) and the browser ask for the same
-  «Próximos días» range (`todayInCalendarZone`). Only admins write (`calendar.manage`); editors read, and an editor
-  **assigned to a day** (`work_day_members`) also changes its status, from the detail dialog and the list button: the rule is `canSetWorkDayStatus`
-  (`shared/permissions.ts`, per day, so not in the `can()` matrix) and `setWorkDayStatus` enforces it inside the same `UPDATE` (`EXISTS` on the member
-  row; nothing written → 404 if the day is gone, else **403** `not_assigned`). All SQL lives in `server/utils/work-days.ts` and
+  «Próximos días» range (`todayInCalendarZone`). Only admins write (`calendar.manage`); editors read.
+  **Status is per shift** (change `calendario-evidencia-de-turnos`, migration `0016`): every range has `status`, `ended_at`, `ended_by` and
+  `evidence_file_id`; `work_days.status` is still a stored column but **derived** (all shifts finished → finished; some started → in progress; else not
+  started) by `dayStatusQuery`, the last statement of every batch that touches shifts. **Only a person assigned to the day** (`work_day_members`)
+  changes status, **admins included** (an admin who is not assigned gets 403): the rule is `canSetWorkDayStatus` (`shared/permissions.ts`, per day, so
+  not in the `can()` matrix) and the server enforces it inside the same `UPDATE` (`EXISTS` on the member row; nothing written → one read tells 404 from
+  **403** `not_assigned`). `PATCH /api/calendario/:id/rangos/:slotId/estado { status: 'in_progress' | 'finished', fileId? }` (`setWorkSlotStatus`):
+  `finished` needs the photo (**409** `evidence_required`), which must be a ready, visible image in the day's evidence folder, uploaded by the caller and
+  not used by another shift (**409** `evidence_invalid`, checked in the same `UPDATE`); going back to `in_progress` keeps the photo.
+  `PATCH /api/calendario/:id/estado { status: 'in_progress' }` (`startWorkDay`) starts every not-started shift (the edit form uses it); `finished` there is
+  409 `evidence_required`. **Evidence**: `POST /api/calendario/:id/rangos/:slotId/evidencia` (assigned only, `ensureEvidenceFolder`) creates, once per day,
+  a normal drive folder in the root named `<title> AAAA-MM-DD HHMM-HHMM` (`evidenceFolderName`: first start to last end, no colon, title sanitised and cut,
+  ` (2)` on a taken name), stores it in `work_days.evidence_folder_id` (`ON DELETE SET NULL`; a trashed folder is replaced by a new one) and answers
+  `{ folderId, fileName }` (`turno-HHMM-HHMM.jpg`); the browser then uploads with the normal `/api/uploads` flow (`WorkSlotEvidence.vue`, lazy: camera
+  input with `capture="environment"` + gallery input, HEIC → JPEG, retry without re-uploading a photo that already arrived). No evidence table, no new
+  bucket prefix. Reads join `files` only while the photo is visible: a finished shift with `evidence: null` shows «Evidencia no disponible», or «Sin
+  evidencia (anterior al requisito)» when `endedAt` is null (shifts backfilled by `0016`). The UI changes status only in the detail dialog (per shift:
+  «Iniciar», «Finalizar turno»); the list only shows the status and «x de y turnos finalizados». `POST /api/calendario` takes no status (a day is born
+  «Sin iniciar»): the create form has no status field and the edit form shows it, enabled only for an assigned person (only «En proceso» can be picked).
+  **Día activo**: `GET /api/realtime/pulse` also returns `activeWorkDays` (today in `CALENDAR_TIME_ZONE` with `status = 'in_progress'`, plus finished and
+  total shifts; `activeWorkDaysQuery`, in the pulse's same batch, no names or photos) for every editor and admin; `usePulse` keeps it in
+  `useState('pulse-active-days')` and `ActiveWorkDayBanner.vue` (in `AppShell`, under the top bar) lists it on every dashboard page. It appears after the
+  first pulse, so with an active day the content moves down once (accepted). All SQL lives in `server/utils/work-days.ts` and
   `server/utils/work-day-materials.ts` (`architecture.spec.ts`): one `db.batch` per read (range = 3 queries, detail = 8) and, per write, one batch of
   checks and one of writes, so a day is never half written; an inactive member or missing material answers **409** (`member_unavailable` /
-  `material_unavailable`, `data.ids`). `PATCH` replaces everything (slot ids change). Material is a **reference** (song collection, YouTube playlist or
+  `material_unavailable`, `data.ids`). `PATCH` replaces members and material but **keeps ranges by id** (`slots[].id`, sent by the form): a kept range keeps its status and photo, one without a
+  known id is inserted as not started, a missing one is deleted; no drive file is ever deleted by it. Material is a **reference** (song collection, YouTube playlist or
   folder) with `ON DELETE CASCADE`; a folder in the trash is hidden and not counted. Past days are kept (no cron step).
   **SVAR**: `WorkCalendar.vue` is the only importer of `@svar-ui/*` and of its CSS (`@svar-ui/vue-calendar/all.css`, then
   `app/assets/css/svar-calendar-cloudy.css`, never in `nuxt.config.ts`), loaded as `<LazyWorkCalendar>` inside `<ClientOnly>` behind a skeleton that fills the same

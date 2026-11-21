@@ -444,6 +444,8 @@ export const workDays = pgTable('work_days', {
   /** 1–80 car. */
   auditorium: text('auditorium').notNull().default('Skykids Auditorium'),
   createdBy: text('created_by').notNull().references(() => profiles.userId),
+  /** Carpeta del drive con las fotos de evidencia del día; se crea al finalizar el primer turno. */
+  evidenceFolderId: uuid('evidence_folder_id').references(() => folders.id, { onDelete: 'set null' }),
   ...timestamps,
 }, t => [
   // Consulta por rango del calendario y de «Próximos días», en orden estable.
@@ -458,6 +460,13 @@ export const workDaySlots = pgTable('work_day_slots', {
   workDayId: uuid('work_day_id').notNull().references(() => workDays.id, { onDelete: 'cascade' }),
   startTime: time('start_time').notNull(),
   endTime: time('end_time').notNull(),
+  /** Estado del turno. El del día (`work_days.status`) se deriva de sus turnos en el mismo lote que cada cambio. */
+  status: workDayStatus('status').notNull().default('not_started'),
+  /** Cuándo y quién lo finalizó; vacío en los turnos finalizados antes de exigir evidencia. */
+  endedAt: timestamp('ended_at', { withTimezone: true }),
+  endedBy: text('ended_by').references(() => profiles.userId),
+  /** Foto de evidencia: un archivo normal del drive. */
+  evidenceFileId: uuid('evidence_file_id').references(() => files.id, { onDelete: 'set null' }),
 }, t => [
   index('work_day_slots_day_idx').on(t.workDayId, t.startTime),
   check('work_day_slots_order', sql`${t.endTime} > ${t.startTime}`),

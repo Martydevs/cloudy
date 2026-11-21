@@ -87,8 +87,9 @@ describe('GET /api/realtime/pulse', () => {
   const fresh = [{ id: 's2', sender_name: 'Luis', created_at: '2026-10-14T10:05:00.000Z', completed_at: '2026-10-14T10:06:00.000Z', file_count: 2 }]
   // Cola por pulso: conteo de pendientes, nuevos desde el cursor, usuarios pendientes y, al final, el perfil de
   // quien sondea: va en el mismo batch y el doble resuelve los `execute` al construirlos y el `select` al esperarlo.
-  const pulse = (count: number, rows: unknown[], users: number, profile: unknown[] = [profileRow()]) =>
-    [{ rows: [{ count }] }, { rows }, { rows: [{ count: users }] }, profile]
+  // Detrás del perfil, los días de trabajo de hoy que están en proceso (aviso «Día activo»).
+  const pulse = (count: number, rows: unknown[], users: number, profile: unknown[] = [profileRow()], active: unknown[] = []) =>
+    [{ rows: [{ count }] }, { rows }, { rows: [{ count: users }] }, profile, active]
   // El middleware deja solo la sesión en el pulso (perfil diferido): `auth` sin resolver.
   const pulseEvent = (url = '/api/realtime/pulse', user: { id: string, email: string, name: string } | null = authAs().user) => {
     const event = makeEvent({ auth: undefined, url })
@@ -143,14 +144,29 @@ describe('GET /api/realtime/pulse', () => {
     expect(await handler(pulseEvent())).toMatchObject({ pendingUsers: 0 })
   })
 
+  it('trae los días de hoy que están en proceso, con sus turnos contados, para cualquier persona del equipo', async () => {
+    vi.useFakeTimers({ now: new Date('2026-11-22T03:00:00.000Z'), toFake: ['Date'] })
+    const active = [{ id: 'd1', title: 'Servicio', auditorium: 'Skykids Auditorium', date: '2026-11-21', finishedSlots: '1', totalSlots: 3 }]
+    const fake = installNitro(pulse(0, [], 0, [profileRow()], active))
+    const handler = await loadHandler('api/realtime/pulse.get.ts')
+    expect(await handler(pulseEvent())).toMatchObject({
+      activeWorkDays: [{ id: 'd1', title: 'Servicio', auditorium: 'Skykids Auditorium', date: '2026-11-21', finishedSlots: 1, totalSlots: 3 }],
+    })
+    // «Hoy» es el de la iglesia (America/Monterrey): a las 03:00 UTC del 22 allí sigue siendo 21.
+    const where = sqlText(fake.calls.filter(c => c.method === 'where').at(-1)!.args[0])
+    expect(where).toContain('2026-11-21')
+    expect(where).toContain('in_progress')
+    vi.useRealTimers()
+  })
+
   it('un solo viaje a Neon: el perfil va en el batch de los conteos', async () => {
     const fake = installNitro(pulse(0, [], 0))
     const handler = await loadHandler('api/realtime/pulse.get.ts')
     const event = pulseEvent()
     await handler(event)
     expect(fake.db.batch).toHaveBeenCalledTimes(1)
-    expect(fake.db.batch.mock.calls[0]![0]).toHaveLength(4)
-    expect(fake.calls.filter(c => c.method === 'select')).toHaveLength(1)
+    expect(fake.db.batch.mock.calls[0]![0]).toHaveLength(5)
+    expect(fake.calls.filter(c => c.method === 'select')).toHaveLength(2)
     expect(event.context.auth?.profile.userId).toBe('u1')
   })
 

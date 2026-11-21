@@ -9,11 +9,13 @@ import {
   WORK_DAY_MAX_MATERIALS,
   WORK_DAY_MAX_MEMBERS,
   WORK_DAY_MAX_SLOTS,
-  WORK_DAY_STATUSES,
+  WORK_SLOT_TARGET_STATUSES,
   WORK_DAY_TITLE_MAX,
 } from '../constants/calendar'
 import type { Field, Validator } from './core'
+import { FOLDER_NAME_MAX } from './files'
 import { object, oneOf, optional, str, uuid } from './core'
+import type { WorkDayStatus } from '../constants/calendar'
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/
@@ -59,7 +61,8 @@ export function parseTime(value: unknown): string | null {
   return typeof value === 'string' && TIME_RE.test(value.trim()) ? value.trim().slice(0, 5) : null
 }
 
-export interface SlotInput { start: string, end: string }
+/** `id`: el del rango que ya existe (al editar), para conservar su estado y su foto; sin él, el rango es nuevo. */
+export interface SlotInput { id?: string, start: string, end: string }
 
 export type SlotsResult =
   | { ok: true, slots: SlotInput[] }
@@ -82,7 +85,10 @@ export function validateSlots(input: unknown): SlotsResult {
     const end = parseTime(source.end)
     if (!start || !end) rows[index] = CALENDAR_MESSAGES.time
     else if (start >= end) rows[index] = CALENDAR_MESSAGES.slotOrder
-    else parsed.push({ index, start, end })
+    else {
+      const id = uuid()(source.id)
+      parsed.push({ index, start, end, ...(id.ok ? { id: id.value } : {}) })
+    }
   }
 
   const sorted = [...parsed].sort((a, b) => a.start.localeCompare(b.start) || a.index - b.index)
@@ -96,7 +102,7 @@ export function validateSlots(input: unknown): SlotsResult {
 
   const failed = Object.keys(rows).map(Number).sort((a, b) => a - b)
   if (failed.length > 0) return { ok: false, error: rows[failed[0]!]!, rows }
-  return { ok: true, slots: sorted.map(({ start, end }) => ({ start, end })) }
+  return { ok: true, slots: sorted.map(({ index: _index, ...slot }) => slot) }
 }
 
 const slots: Field<SlotInput[]> = (input) => {
@@ -122,16 +128,17 @@ function idList(item: Field<string>, max: number, tooMany: string): Field<string
 export const workDayTitle = () => str({ max: WORK_DAY_TITLE_MAX })
 export const workDayAuditorium = () => str({ max: WORK_DAY_AUDITORIUM_MAX })
 export const workDayKind = () => oneOf(WORK_DAY_KINDS, CALENDAR_MESSAGES.kindRequired)
-export const workDayStatus = () => oneOf(WORK_DAY_STATUSES, 'Estado no válido')
 
 const materialIds = () => idList(uuid(), WORK_DAY_MAX_MATERIALS, CALENDAR_MESSAGES.materialsMax)
 
-/** Crear o editar un día: `PATCH` reemplaza todo, por eso comparten forma. `status` vacío = «Sin iniciar». */
+/**
+ * Crear o editar un día: comparten forma. El estado no se envía: un día nace «Sin iniciar» y después se deriva de sus
+ * turnos. Al editar, cada rango lleva su `id` para conservar su estado y su foto.
+ */
 export const workDayInput = object({
   title: workDayTitle(),
   date: isoDate(),
   kind: workDayKind(),
-  status: optional(workDayStatus()),
   auditorium: workDayAuditorium(),
   slots,
   // Los ids de las cuentas vienen de Neon Auth: texto, no necesariamente uuid.
@@ -148,11 +155,41 @@ export const workDayFieldsInput = object({
   title: workDayTitle(),
   date: isoDate(),
   kind: workDayKind(),
-  status: workDayStatus(),
   auditorium: workDayAuditorium(),
 })
 
-export const workDayStatusInput = object({ status: workDayStatus() })
+/** Cambiar el estado de un turno (o iniciar el día entero): `fileId` es la foto de evidencia, obligatoria al finalizar. */
+export const workSlotStatusInput = object({
+  status: oneOf(WORK_SLOT_TARGET_STATUSES, 'Estado no válido'),
+  fileId: optional(uuid('Foto no válida')),
+})
+
+/** El estado de un día sale de sus turnos: todos finalizados → finalizado; alguno empezado → en proceso. */
+export function deriveWorkDayStatus(slots: readonly WorkDayStatus[]): WorkDayStatus {
+  if (slots.length > 0 && slots.every(status => status === 'finished')) return 'finished'
+  return slots.some(status => status !== 'not_started') ? 'in_progress' : 'not_started'
+}
+
+const compact = (time: string) => time.slice(0, 5).replace(':', '')
+/** Espacio que se deja al final del nombre para el sufijo ` (2)` de un nombre repetido. */
+const SUFFIX_ROOM = 6
+
+/**
+ * Nombre de la carpeta de evidencia de un día: `<título> AAAA-MM-DD HHMM-HHMM` (del primer inicio al último fin, sin
+ * dos puntos: no se admiten en nombres de carpeta). El título se limpia y se recorta para que todo quepa.
+ */
+export function evidenceFolderName(title: string, date: string, slots: readonly { start: string, end: string }[]): string {
+  const start = slots.map(slot => slot.start).sort()[0] ?? '00:00'
+  const end = slots.map(slot => slot.end).sort().at(-1) ?? '00:00'
+  const tail = ` ${date} ${compact(start)}-${compact(end)}`
+  const clean = title.replace(/[/\\:*?"<>|\u0000-\u001F]/g, '-').replace(/\s+/g, ' ').trim()
+  return (clean.slice(0, FOLDER_NAME_MAX - SUFFIX_ROOM - tail.length).trim() || 'Evento') + tail
+}
+
+/** Nombre de la foto de evidencia de un turno: `turno-HHMM-HHMM.jpg`. */
+export function evidenceFileName(slot: { start: string, end: string }): string {
+  return `turno-${compact(slot.start)}-${compact(slot.end)}.jpg`
+}
 
 /** `?from&to`: dos fechas en orden que cubren como mucho `CALENDAR_MAX_RANGE_DAYS` días (ambas incluidas). */
 export const calendarRangeQuery = object({ from: isoDate(), to: isoDate() }, (raw) => {

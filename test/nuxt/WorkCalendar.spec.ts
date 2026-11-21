@@ -6,7 +6,7 @@ import { mountSuspended } from '@nuxt/test-utils/runtime'
 import WorkCalendar from '~/components/calendar/WorkCalendar.vue'
 import { localDate, toCalendarEvents, toIsoDate } from '~/utils/work-calendar'
 import type { CalendarView } from '~/utils/work-calendar'
-import { workDay } from './calendar-fixtures'
+import { workDay, workSlot } from './calendar-fixtures'
 
 const svar = vi.hoisted(() => ({
   props: null as Record<string, unknown> | null,
@@ -59,8 +59,8 @@ vi.mock('@svar-ui/vue-core', async () => {
 
 const days = [
   workDay(),
-  workDay({ id: 'd2', title: 'Conferencia', date: '2026-11-21', kind: 'special', status: 'in_progress', slots: [{ id: 's3', start: '05:30', end: '08:00' }] }),
-  workDay({ id: 'd3', title: 'Ensayo', date: '2026-11-18', kind: 'normal', status: 'finished', slots: [{ id: 's4', start: '19:00', end: '21:00' }] }),
+  workDay({ id: 'd2', title: 'Conferencia', date: '2026-11-21', kind: 'special', status: 'in_progress', slots: [workSlot({ id: 's3', start: '05:30', end: '08:00' })] }),
+  workDay({ id: 'd3', title: 'Ensayo', date: '2026-11-18', kind: 'normal', status: 'finished', slots: [workSlot({ id: 's4', start: '19:00', end: '21:00' })] }),
 ]
 
 async function mount(view: CalendarView = 'month', date = localDate('2026-11-18'), events = toCalendarEvents(days)) {

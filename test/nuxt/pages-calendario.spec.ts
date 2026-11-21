@@ -1,14 +1,14 @@
 // Página /calendario por rol y con sus estados: el conmutador Calendario / Lista (`?vista=`), la lista «Próximos días»
 // (carga, vacío, error con reintento, contenido), el calendario diferido (SVAR simulado: happy-dom no reemplaza a un
 // navegador) con su carga por meses, su caché y `?fecha=`, y el diálogo de detalle. Los editores solo ven; los
-// administradores cambian el estado y van a las páginas de agendar y editar.
+// administradores van a las páginas de agendar y editar; el estado se cambia por turno, desde el detalle.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import { getQuery } from 'h3'
 import type { H3Event } from 'h3'
 import CalendarioPage from '~/pages/calendario/index.vue'
 import { buttonsWithText, calls, failWith, flush, mockApi, resetCalls } from './helpers/api'
-import { setMe, toasts, workDay, workDayDetail } from './calendar-fixtures'
+import { setMe, toasts, workDay, workDayDetail, workSlot } from './calendar-fixtures'
 
 vi.mock('@svar-ui/vue-calendar', async () => {
   const { defineComponent, h } = await import('vue')
@@ -77,9 +77,9 @@ beforeEach(() => {
   // Un editor que no está asignado a ningún día de muestra (sus miembros son u1 y u7).
   setMe('editor', 'u5')
   byMonth = {
-    'upcoming': { items: [workDay(), workDay({ id: 'd2', title: 'Conferencia', date: '2026-12-05', kind: 'special', slots: [{ id: 's3', start: '10:00', end: '12:00' }] })] },
+    'upcoming': { items: [workDay(), workDay({ id: 'd2', title: 'Conferencia', date: '2026-12-05', kind: 'special', slots: [workSlot({ id: 's3', start: '10:00', end: '12:00' })] })] },
     '2026-11': { items: [workDay()] },
-    '2026-12': { items: [workDay({ id: 'd2', title: 'Conferencia', date: '2026-12-05', kind: 'special', slots: [{ id: 's3', start: '10:00', end: '12:00' }] })] },
+    '2026-12': { items: [workDay({ id: 'd2', title: 'Conferencia', date: '2026-12-05', kind: 'special', slots: [workSlot({ id: 's3', start: '10:00', end: '12:00' })] })] },
   }
   mockApi('GET', '/api/me', () => useMe().me.value)
   mockApi('GET', '/api/calendario', calendarApi)
@@ -114,8 +114,6 @@ describe('/calendario', () => {
     expect(wrapper.findAll('h2').map(h => h.text())).toEqual(['Próximos días'])
     expect(wrapper.get('ul[aria-label="Próximos días"]').findAll(':scope > li')).toHaveLength(2)
     expect(wrapper.find('[data-svar]').exists()).toBe(false)
-    // El editor no avanza el estado de días en los que no está asignado.
-    expect(buttonsWithText(wrapper, 'Iniciar')).toHaveLength(0)
 
     await switchButton(wrapper, 'Calendario').trigger('click')
     await waitFor(() => wrapper.find('[data-svar]').exists())
@@ -224,21 +222,11 @@ describe('/calendario', () => {
     wrapper.unmount()
   })
 
-  it('el editor asignado avanza el estado de su día desde la lista, y solo de ese', async () => {
+  it('la lista no cambia el estado: ni el editor asignado tiene botones, solo el resumen de turnos', async () => {
     setMe('editor', 'u1')
-    const other = workDay({ id: 'd2', title: 'Conferencia', date: '2026-12-05', kind: 'special', members: [{ userId: 'u7', name: 'Usuario', active: true }] })
-    byMonth.upcoming = { items: [workDay(), other] }
-    mockApi('PATCH', '/api/calendario/d1/estado', { id: 'd1', status: 'in_progress' })
     const wrapper = await mount(LIST)
-    const start = buttonsWithText(wrapper, 'Iniciar')
-    expect(start.map(button => button.attributes('aria-label'))).toEqual(['Iniciar Servicio dominical (ahora: Sin iniciar)'])
-    byMonth.upcoming = { items: [workDay({ status: 'in_progress' }), other] }
-    await start[0]!.trigger('click')
-    await flush(20)
-    expect(calls.find(call => call.method === 'PATCH')).toEqual({ method: 'PATCH', url: '/api/calendario/d1/estado', body: { status: 'in_progress' } })
-    expect(toasts()).toContain('«Servicio dominical» ahora está: En proceso')
-    expect(buttonsWithText(wrapper, 'Finalizar')).toHaveLength(1)
-    expect(buttonsWithText(wrapper, 'Iniciar')).toHaveLength(0)
+    expect(wrapper.findAll('button').some(button => /^(Iniciar|Finalizar)/.test(button.text().trim()))).toBe(false)
+    expect(wrapper.text()).toContain('0 de 2 turnos finalizados')
     // Sigue sin poder agendar.
     expect(scheduleLinks(wrapper)).toHaveLength(0)
     wrapper.unmount()
@@ -274,28 +262,20 @@ describe('/calendario — administrador', () => {
     wrapper.unmount()
   })
 
-  it('cambia el estado con un toque desde la lista y refresca la lista y los meses conocidos', async () => {
-    mockApi('PATCH', '/api/calendario/d1/estado', { id: 'd1', status: 'in_progress' })
+  it('al cambiar un turno desde el detalle se refrescan la lista y los meses conocidos', async () => {
+    mockApi('GET', '/api/calendario/d1', workDayDetail({ members: [{ userId: 'u9', name: 'Pastor', active: true }] }))
+    mockApi('PATCH', '/api/calendario/d1/rangos/s1/estado', { id: 'd1', slotId: 's1', status: 'in_progress' })
     const wrapper = await mount(LIST)
+    await wrapper.get('button[aria-label^="Ver Servicio dominical"]').trigger('click')
+    await waitFor(() => wrapper.find('dialog button[aria-label="Iniciar el turno 09:00–11:00"]').exists())
     ranges.length = 0
     byMonth.upcoming = { items: [workDay({ status: 'in_progress' })] }
-    await buttonsWithText(wrapper, 'Iniciar')[0]!.trigger('click')
+    await wrapper.get('dialog button[aria-label="Iniciar el turno 09:00–11:00"]').trigger('click')
     await flush(20)
-    expect(calls.find(call => call.method === 'PATCH')).toEqual({ method: 'PATCH', url: '/api/calendario/d1/estado', body: { status: 'in_progress' } })
-    expect(toasts()).toContain('«Servicio dominical» ahora está: En proceso')
+    expect(calls.find(call => call.method === 'PATCH')).toEqual({ method: 'PATCH', url: '/api/calendario/d1/rangos/s1/estado', body: { status: 'in_progress' } })
+    expect(toasts()).toContain('El turno 09:00–11:00 ahora está: En proceso')
     expect(ranges).toContainEqual({ from: '2026-11-18', to: '2026-12-17' })
     expect(monthRanges().sort()).toEqual(['2026-10-01…2026-10-31', '2026-11-01…2026-11-30', '2026-12-01…2026-12-31'])
-    expect(buttonsWithText(wrapper, 'Finalizar')).toHaveLength(1)
-    wrapper.unmount()
-  })
-
-  it('si el cambio de estado falla, avisa y la lista queda igual', async () => {
-    mockApi('PATCH', '/api/calendario/d1/estado', failWith(500))
-    const wrapper = await mount(LIST)
-    await buttonsWithText(wrapper, 'Iniciar')[0]!.trigger('click')
-    await flush(20)
-    expect(toasts()).toContain('No pudimos cambiar el estado. Inténtalo de nuevo.')
-    expect(buttonsWithText(wrapper, 'Iniciar')).toHaveLength(2)
     wrapper.unmount()
   })
 

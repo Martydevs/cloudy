@@ -94,6 +94,8 @@ watch(phoneOpen, async (open) => {
       <AppTopbar @toggle-menu="mobileOpen = !mobileOpen" />
       <!-- Justo bajo la barra: los avisos se centran sobre esta columna, no sobre el viewport. -->
       <AppToast />
+      <!-- Aviso «Día activo»: lo llena el pulso; sin días en proceso no ocupa espacio. -->
+      <ActiveWorkDayBanner />
       <!-- Con la bandeja abierta, relleno inferior del alto real de la bandeja (`--youtube-tray-h`) para que no tape el último contenido. -->
       <main
         id="contenido"

@@ -3,7 +3,8 @@
 // un mes ya visto es instantáneo (la carga dinámica del componente de calendario es de pago: esta es la nuestra). Tras
 // cada cambio se vuelven a pedir los meses conocidos y la lista, para que todas las vistas digan lo mismo.
 import { UPCOMING_WORK_DAYS, WORK_DAY_STATUS_LABELS } from '#shared/constants/calendar'
-import type { WorkDay, WorkDayDetail, WorkDayList, WorkDayStatus } from '#shared/types/api'
+import type { WorkSlotTargetStatus } from '#shared/constants/calendar'
+import type { WorkDay, WorkDayDetail, WorkDayList, WorkDaySlot } from '#shared/types/api'
 import type { WorkDayInput } from '#shared/validation/calendar'
 import { addDays, todayInCalendarZone } from '#shared/validation/calendar'
 
@@ -70,9 +71,9 @@ export function useWorkCalendar() {
     return Promise.all(Object.keys(months.value).map(key => loadMonth(key, true)))
   }
 
-  /** Después de crear, editar, cambiar el estado o borrar. */
+  /** Después de crear, editar, cambiar el estado o borrar. El pulso extra pone al día el aviso «Día activo». */
   async function refresh(): Promise<void> {
-    await Promise.all([refreshNuxtData(UPCOMING_KEY), revalidate()])
+    await Promise.all([refreshNuxtData(UPCOMING_KEY), revalidate(), refreshPulse()])
   }
 
   /** Crea (sin `id`) o reemplaza un día. `null` si falló (el aviso ya se mostró). */
@@ -89,10 +90,34 @@ export function useWorkCalendar() {
     }
   }
 
-  async function setStatus(day: Pick<WorkDay, 'id' | 'title'>, status: WorkDayStatus): Promise<boolean> {
+  /**
+   * Cambia el estado de un turno; finalizarlo lleva el id de su foto de evidencia. `quiet`: sin aviso de error (quien
+   * llama lo muestra en su propio panel). Devuelve el error, o `null` si salió bien.
+   */
+  async function setSlotStatus(
+    day: Pick<WorkDay, 'id'>,
+    slot: Pick<WorkDaySlot, 'id' | 'start' | 'end'>,
+    status: WorkSlotTargetStatus,
+    fileId?: string,
+    quiet = false,
+  ): Promise<unknown | null> {
     try {
-      await api(`/api/calendario/${day.id}/estado`, { method: 'PATCH', body: { status } })
-      toast.success(m.statusChanged(day.title, WORK_DAY_STATUS_LABELS[status]))
+      await api(`/api/calendario/${day.id}/rangos/${slot.id}/estado`, { method: 'PATCH', body: { status, ...(fileId ? { fileId } : {}) } })
+      toast.success(m.slotStatusChanged(formatSlot(slot), WORK_DAY_STATUS_LABELS[status]))
+      await refresh()
+      return null
+    }
+    catch (error) {
+      if (!quiet) toast.error(serverMessage(error, m.statusFailed))
+      return error
+    }
+  }
+
+  /** Pone «En proceso» todos los turnos sin iniciar del día. */
+  async function startDay(day: Pick<WorkDay, 'id' | 'title'>): Promise<boolean> {
+    try {
+      await api(`/api/calendario/${day.id}/estado`, { method: 'PATCH', body: { status: 'in_progress' } })
+      toast.success(m.dayStarted(day.title))
       await refresh()
       return true
     }
@@ -120,5 +145,5 @@ export function useWorkCalendar() {
     }
   }
 
-  return { months, days, monthOf, show, loadMonth, revalidate, refresh, save, setStatus, remove }
+  return { months, days, monthOf, show, loadMonth, revalidate, refresh, save, setSlotStatus, startDay, remove }
 }

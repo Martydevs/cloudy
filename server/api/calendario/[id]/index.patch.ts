@@ -1,4 +1,5 @@
-// Editar un día de trabajo (solo administradores): reemplaza sus datos, rangos, miembros y adjuntos en un solo lote.
+// Editar un día de trabajo (solo administradores): guarda sus datos y reemplaza miembros y adjuntos en un solo lote. Los
+// rangos que llegan con su `id` conservan su estado y su foto de evidencia.
 import type { WorkDayDetail } from '#shared/types/api'
 import { workDayInput } from '#shared/validation/calendar'
 

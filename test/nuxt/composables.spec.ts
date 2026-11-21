@@ -530,7 +530,9 @@ describe('useAuthClient', () => {
 describe('usePulsePolling', () => {
   it('pide un pulso al montar, guarda el contador y avanza el cursor', async () => {
     let n = 0
-    mockApi('GET', '/api/realtime/pulse', () => ({ cursor: `2026-10-14T10:00:0${++n}.000Z`, pendingCount: n, newSubmissions: [] }))
+    const active = { id: 'd1', title: 'Servicio', auditorium: 'Skykids Auditorium', date: '2026-10-14', finishedSlots: 0, totalSlots: 2 }
+    // El primer pulso trae un día en proceso; el segundo ya no (y un servidor viejo sin el campo cuenta como vacío).
+    mockApi('GET', '/api/realtime/pulse', () => ({ cursor: `2026-10-14T10:00:0${++n}.000Z`, pendingCount: n, newSubmissions: [], ...(n === 1 ? { activeWorkDays: [active] } : {}) }))
     const Probe = defineComponent({
       setup() {
         const { poll } = usePulsePolling()
@@ -539,12 +541,14 @@ describe('usePulsePolling', () => {
     })
     const wrapper = await mountSuspended(Probe)
     await flush(10)
-    const { pendingCount, cursor } = usePulse()
+    const { pendingCount, cursor, activeWorkDays } = usePulse()
     expect(pendingCount.value).toBe(1)
     expect(cursor.value).toBe('2026-10-14T10:00:01.000Z')
+    expect(activeWorkDays.value).toEqual([active])
     await wrapper.get('button').trigger('click')
     await flush(10)
     expect(pendingCount.value).toBe(2)
+    expect(activeWorkDays.value).toEqual([])
 
     // Un pulso fallido no rompe nada.
     mockApi('GET', '/api/realtime/pulse', failWith(500))

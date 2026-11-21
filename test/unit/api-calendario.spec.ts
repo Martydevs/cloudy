@@ -19,14 +19,17 @@ const dayRow = (changes: Record<string, unknown> = {}) => ({
   id: UUID, title: 'Servicio dominical', workDate: '2026-11-22', kind: 'normal', status: 'not_started', auditorium: DEFAULT_AUDITORIUM, materialCount: 2, ...changes,
 })
 const detailRow = (changes: Record<string, unknown> = {}) => dayRow({ createdBy: 'u9', createdAt: created, updatedAt: created, authorName: 'Pastor', authorStatus: 'active', ...changes })
-const slotRow = (changes: Record<string, unknown> = {}) => ({ id: 's1', workDayId: UUID, startTime: '09:00:00', endTime: '11:00:00', ...changes })
+const slotRow = (changes: Record<string, unknown> = {}) => ({
+  id: 's1', workDayId: UUID, startTime: '09:00:00', endTime: '11:00:00', status: 'not_started', endedAt: null, evidenceFileId: null, evidenceFileName: null, ...changes,
+})
+/** Un turno como lo entrega la API. */
+const slot = (changes: Record<string, unknown> = {}) => ({ id: 's1', start: '09:00', end: '11:00', status: 'not_started', endedAt: null, evidence: null, ...changes })
 const memberRow = (changes: Record<string, unknown> = {}) => ({ workDayId: UUID, userId: 'u1', name: 'Ana', status: 'active', ...changes })
 
 const body = (changes: Record<string, unknown> = {}) => ({
   title: 'Conferencia de jóvenes',
   date: '2026-11-21',
   kind: 'special',
-  status: 'not_started',
   auditorium: DEFAULT_AUDITORIUM,
   slots: [{ start: '18:00', end: '20:00' }, { start: '09:00', end: '12:00' }],
   memberIds: ['u1', 'u2'],
@@ -36,9 +39,9 @@ const body = (changes: Record<string, unknown> = {}) => ({
   ...changes,
 })
 
-/** Respuestas de la comprobación previa: cuentas activas, el día (al editar), sus miembros y lo que existe del material. */
-const checks = ({ active = ['u1', 'u2'], day = [] as unknown[], current = [] as string[], collections = [UUID2], playlists = [] as string[], folders = [UUID3] } = {}) => [
-  active.map(id => ({ id })), day, current.map(id => ({ id })), collections.map(id => ({ id })), playlists.map(id => ({ id })), folders.map(id => ({ id })),
+/** Respuestas de la comprobación previa: cuentas activas, el día (al editar), sus miembros, sus rangos y lo que existe del material. */
+const checks = ({ active = ['u1', 'u2'], day = [] as unknown[], current = [] as string[], slots = [] as string[], collections = [UUID2], playlists = [] as string[], folders = [UUID3] } = {}) => [
+  active.map(id => ({ id })), day, current.map(id => ({ id })), slots.map(id => ({ id })), collections.map(id => ({ id })), playlists.map(id => ({ id })), folders.map(id => ({ id })),
 ]
 /** Respuestas del detalle que devuelven crear y editar. */
 const detail = (row = detailRow()) => [[row], [slotRow()], [memberRow()], [], [], [], [], []]
@@ -58,7 +61,9 @@ describe('consultas', () => {
     expect(statements).toHaveLength(3)
     expect(statements[0]).toContain('m.work_day_id = "work_days"."id"')
     expect(statements[0]).toContain('order by "work_days"."work_date" asc, "work_days"."id" asc')
-    expect(statements[1]).toContain('"work_days"."work_date" >= $1')
+    // La foto de cada turno llega por unión externa y solo si sigue visible en el drive (`$1` = 'ready').
+    expect(statements[1]).toContain('left join "files" on ("files"."id" = "work_day_slots"."evidence_file_id" and ("files"."deleted_at" is null and "files"."upload_status" = $1))')
+    expect(statements[1]).toContain('"work_days"."work_date" >= $2')
   })
 
   it('las lecturas del material van agrupadas por tipo y ocultan las carpetas en la papelera', () => {
@@ -120,7 +125,12 @@ describe('GET /api/calendario', () => {
   it('devuelve los días del rango con rangos, miembros y cantidad de adjuntos en un solo db.batch de 3 consultas', async () => {
     const fake = installNitro([
       [dayRow(), dayRow({ id: DAY2, title: 'Ensayo', workDate: '2026-11-25', kind: 'special', status: 'in_progress', materialCount: null })],
-      [slotRow(), slotRow({ id: 's2', startTime: '18:00:00', endTime: '20:30:00' }), slotRow({ id: 's3', workDayId: DAY2 })],
+      [
+        slotRow(),
+        slotRow({ id: 's2', startTime: '18:00:00', endTime: '20:30:00', status: 'finished', endedAt: created, evidenceFileId: UUID3, evidenceFileName: 'turno-1800-2030.jpg' }),
+        // Finalizado con una foto que ya no está visible en el drive: la unión externa no trae el archivo.
+        slotRow({ id: 's3', workDayId: DAY2, status: 'finished', endedAt: created }),
+      ],
       [memberRow(), memberRow({ userId: 'u2', name: null, status: 'disabled' })],
     ])
     const handler = await loadHandler('api/calendario/index.get.ts')
@@ -129,13 +139,16 @@ describe('GET /api/calendario', () => {
       items: [
         {
           id: UUID, title: 'Servicio dominical', date: '2026-11-22', kind: 'normal', status: 'not_started', auditorium: DEFAULT_AUDITORIUM,
-          slots: [{ id: 's1', start: '09:00', end: '11:00' }, { id: 's2', start: '18:00', end: '20:30' }],
+          slots: [
+            slot(),
+            slot({ id: 's2', start: '18:00', end: '20:30', status: 'finished', endedAt: created.toISOString(), evidence: { fileId: UUID3, fileName: 'turno-1800-2030.jpg' } }),
+          ],
           members: [{ userId: 'u1', name: 'Ana', active: true }, { userId: 'u2', name: 'Usuario', active: false }],
           materialCount: 2,
         },
         {
           id: DAY2, title: 'Ensayo', date: '2026-11-25', kind: 'special', status: 'in_progress', auditorium: DEFAULT_AUDITORIUM,
-          slots: [{ id: 's3', start: '09:00', end: '11:00' }], members: [], materialCount: 0,
+          slots: [slot({ id: 's3', status: 'finished', endedAt: created.toISOString() })], members: [], materialCount: 0,
         },
       ],
     })
@@ -173,7 +186,7 @@ describe('GET /api/calendario/:id', () => {
     const event = makeEvent({ params: { id: UUID } })
     expect(await handler(event)).toEqual({
       id: UUID, title: 'Servicio dominical', date: '2026-11-22', kind: 'normal', status: 'not_started', auditorium: DEFAULT_AUDITORIUM,
-      slots: [{ id: 's1', start: '09:00', end: '11:00' }],
+      slots: [slot()],
       members: [{ userId: 'u1', name: 'Ana', active: true }],
       materialCount: 2,
       materials: [
@@ -220,7 +233,7 @@ describe('POST /api/calendario', () => {
     const values = fake.calls.filter(call => call.method === 'values').map(call => call.args[0]) as Record<string, unknown>[]
     const id = (values[0] as { id: string }).id
     expect(values[0]).toEqual({
-      id, title: 'Conferencia de jóvenes', workDate: '2026-11-21', kind: 'special', status: 'not_started', auditorium: DEFAULT_AUDITORIUM,
+      id, title: 'Conferencia de jóvenes', workDate: '2026-11-21', kind: 'special', auditorium: DEFAULT_AUDITORIUM,
       createdBy: 'u9', createdAt: created, updatedAt: created,
     })
     expect(values[1]).toEqual([
@@ -234,12 +247,12 @@ describe('POST /api/calendario', () => {
     ])
   })
 
-  it('sin miembros ni material el lote solo lleva el día y sus rangos; sin estado queda «Sin iniciar»', async () => {
+  it('sin miembros ni material el lote solo lleva el día y sus rangos; un estado en el cuerpo se ignora (nace «Sin iniciar»)', async () => {
     const fake = installNitro([...checks({ active: [], collections: [], folders: [] }), [], [], ...detail()])
     const handler = await loadHandler('api/calendario/index.post.ts')
-    await handler(makeEvent({ auth: admin, body: body({ status: undefined, memberIds: [], songCollectionIds: [], folderIds: [] }) }))
+    await handler(makeEvent({ auth: admin, body: body({ status: 'finished', memberIds: [], songCollectionIds: [], folderIds: [] }) }))
     expect((fake.db.batch.mock.calls[1]![0] as unknown[]).length).toBe(2)
-    expect(fake.calls.find(call => call.method === 'values')!.args[0]).toMatchObject({ status: 'not_started' })
+    expect(fake.calls.find(call => call.method === 'values')!.args[0]).not.toHaveProperty('status')
   })
 
   it('422 sin tipo, aunque la fecha sea domingo: no se guarda nada por suposición', async () => {
@@ -293,28 +306,43 @@ describe('PATCH /api/calendario/:id', () => {
     await expectGuarded(handler, { method: 'PATCH', params: { id: UUID }, body: body() }, 'admin')
   })
 
-  it('reemplaza datos, rangos, miembros y adjuntos en un solo db.batch', async () => {
+  it('guarda los datos y reemplaza miembros y adjuntos en un solo db.batch; al final vuelve a derivar el estado del día', async () => {
     vi.useFakeTimers({ now: created, toFake: ['Date'] })
-    const fake = installNitro([...checks({ day: [{ id: UUID }] }), [], [], [], [], [], [], [], ...detail()])
+    const fake = installNitro([...checks({ day: [{ id: UUID }] }), [], [], [], [], [], [], [], [], ...detail()])
     const handler = await loadHandler('api/calendario/[id]/index.patch.ts')
     expect(await handler(makeEvent(options({ status: 'finished' })))).toMatchObject({ id: UUID })
-    // Actualizar + 3 borrados + 3 inserciones.
-    expect((fake.db.batch.mock.calls[1]![0] as unknown[]).length).toBe(7)
-    expect(fake.calls.find(call => call.method === 'set')!.args[0]).toEqual({
-      title: 'Conferencia de jóvenes', workDate: '2026-11-21', kind: 'special', status: 'finished', auditorium: DEFAULT_AUDITORIUM, updatedAt: created,
-    })
+    // Actualizar + 3 borrados + 3 inserciones + derivar el estado.
+    expect((fake.db.batch.mock.calls[1]![0] as unknown[]).length).toBe(8)
+    const sets = fake.calls.filter(call => call.method === 'set').map(call => call.args[0] as Record<string, unknown>)
+    // El estado del cuerpo se ignora: no se escribe con los datos.
+    expect(sets[0]).toEqual({ title: 'Conferencia de jóvenes', workDate: '2026-11-21', kind: 'special', auditorium: DEFAULT_AUDITORIUM, updatedAt: created })
+    const derived = sqlText(sets.at(-1)!.status)
+    expect(derived).toContain(`bool_and(s.status = 'finished')`)
+    expect(derived).toContain('s.work_day_id = "work_days"."id"')
     expect(fake.calls.filter(call => call.method === 'delete')).toHaveLength(3)
   })
 
-  it('sin estado en el cuerpo conserva el que tenía', async () => {
-    const fake = installNitro([...checks({ day: [{ id: UUID }] }), [], [], [], [], [], [], [], ...detail()])
+  it('los rangos que llegan con su id se conservan (solo cambian sus horas); los demás nacen y los que faltan se borran', async () => {
+    const S1 = 'aaaaaaaa-1111-4111-8111-111111111111'
+    const S2 = 'bbbbbbbb-2222-4222-8222-222222222222'
+    const STALE = 'cccccccc-3333-4333-8333-333333333333'
+    // El día tiene S1 y S2. Llegan S1 (con otra hora), uno con un id que ya no es del día y uno nuevo.
+    const fake = installNitro([...checks({ day: [{ id: UUID }], slots: [S1, S2] }), [], [], [], [], [], [], [], [], [], ...detail()])
     const handler = await loadHandler('api/calendario/[id]/index.patch.ts')
-    await handler(makeEvent(options({ status: undefined })))
-    expect(fake.calls.find(call => call.method === 'set')!.args[0]).not.toHaveProperty('status')
+    await handler(makeEvent(options({ slots: [{ id: S1, start: '08:00', end: '10:00' }, { id: STALE, start: '11:00', end: '12:00' }, { start: '18:00', end: '20:00' }] })))
+    expect((fake.db.batch.mock.calls[1]![0] as unknown[]).length).toBe(9)
+    const sets = fake.calls.filter(call => call.method === 'set').map(call => call.args[0])
+    // El rango conservado: ni estado ni foto se tocan.
+    expect(sets[1]).toEqual({ startTime: '08:00', endTime: '10:00' })
+    const wheres = fake.calls.filter(call => call.method === 'where').map(call => sqlText(call.args[0]))
+    // Se borran los que no siguen (S2), nunca el conservado.
+    expect(wheres.some(text => text.includes('not in') && text.includes(S1) && !text.includes(S2))).toBe(true)
+    const inserted = fake.calls.filter(call => call.method === 'values').map(call => call.args[0])[0]
+    expect(inserted).toEqual([{ workDayId: UUID, startTime: '11:00', endTime: '12:00' }, { workDayId: UUID, startTime: '18:00', endTime: '20:00' }])
   })
 
   it('alguien ya asignado puede seguir aunque su cuenta se haya desactivado; alguien nuevo inactivo, no', async () => {
-    installNitro([...checks({ active: ['u1'], day: [{ id: UUID }], current: ['u2'] }), [], [], [], [], [], [], [], ...detail()])
+    installNitro([...checks({ active: ['u1'], day: [{ id: UUID }], current: ['u2'] }), [], [], [], [], [], [], [], [], ...detail()])
     const handler = await loadHandler('api/calendario/[id]/index.patch.ts')
     await expect(Promise.resolve(handler(makeEvent(options())))).resolves.toMatchObject({ id: UUID })
 
@@ -333,56 +361,171 @@ describe('PATCH /api/calendario/:id', () => {
   })
 })
 
-describe('PATCH /api/calendario/:id/estado', () => {
-  const editor = authAs({ userId: 'u1', role: 'editor' })
-  const patch = (auth: typeof admin, status = 'in_progress') => makeEvent({ auth, method: 'PATCH', params: { id: UUID }, body: { status } })
-  const where = (fake: ReturnType<typeof installNitro>) => sqlText(fake.calls.find(call => call.method === 'where')!.args[0])
+const SLOT = 'aaaaaaaa-1111-4111-8111-111111111111'
+const FILE = 'ffffffff-4444-4444-8444-444444444444'
+const editor = authAs({ userId: 'u1', name: 'Ana', role: 'editor' })
+/** Lectura que explica por qué no se escribió nada: el día, el turno y la asignación. */
+const refusal = ({ day = true, slot = true, member = true } = {}) => [day ? [{ id: UUID }] : [], slot ? [{ id: SLOT }] : [], member ? [{ id: 'u1' }] : []]
+const wheres = (fake: ReturnType<typeof installNitro>) => fake.calls.filter(call => call.method === 'where').map(call => sqlText(call.args[0]))
 
-  it('quien administra cambia solo el estado, de cualquier día (sin condición de miembro)', async () => {
-    vi.useFakeTimers({ now: created, toFake: ['Date'] })
-    const fake = installNitro([[{ id: UUID }]])
+describe('PATCH /api/calendario/:id/estado (iniciar el día)', () => {
+  const patch = (auth: typeof admin, status = 'in_progress') => makeEvent({ auth, method: 'PATCH', params: { id: UUID }, body: { status } })
+
+  it('quien está asignado inicia todos los turnos sin iniciar; la condición de miembro va en el mismo UPDATE y el día se deriva en el lote', async () => {
+    const fake = installNitro([[{ id: SLOT }], []])
     const handler = await loadHandler('api/calendario/[id]/estado.patch.ts')
-    expect(await handler(patch(admin))).toEqual({ id: UUID, status: 'in_progress' })
-    expect(fake.calls.find(call => call.method === 'set')!.args[0]).toEqual({ status: 'in_progress', updatedAt: created })
-    expect(where(fake)).not.toContain('work_day_members')
+    expect(await handler(patch(editor))).toEqual({ id: UUID, status: 'in_progress' })
+    expect(fake.db.batch).toHaveBeenCalledTimes(1)
+    expect((fake.db.batch.mock.calls[0]![0] as unknown[]).length).toBe(2)
+    expect(fake.calls.find(call => call.method === 'set')!.args[0]).toEqual({ status: 'in_progress' })
+    const text = wheres(fake)[0]!
+    expect(text).toContain('exists (select 1 from work_day_members m where m.work_day_id =')
+    expect(text).toContain('not_started')
+    expect(fake.calls.filter(call => call.method === 'select')).toHaveLength(0)
     await expectGuarded(handler, { method: 'PATCH', params: { id: UUID }, body: { status: 'in_progress' } })
   })
 
-  it('el editor asignado lo cambia: la condición de miembro va en el mismo UPDATE', async () => {
-    vi.useFakeTimers({ now: created, toFake: ['Date'] })
-    const fake = installNitro([[{ id: UUID }]])
+  it('sin turnos por iniciar no pasa nada si la persona está asignada', async () => {
+    installNitro([[], [], ...refusal()])
     const handler = await loadHandler('api/calendario/[id]/estado.patch.ts')
-    expect(await handler(patch(editor, 'finished'))).toEqual({ id: UUID, status: 'finished' })
-    expect(fake.calls.find(call => call.method === 'set')!.args[0]).toEqual({ status: 'finished', updatedAt: created })
-    const text = where(fake)
-    expect(text).toContain('exists (select 1 from "work_day_members" where "work_day_members"."work_day_id" = $2 and "work_day_members"."user_id" = $3)')
-    expect(text).toContain(JSON.stringify([UUID, UUID, 'u1']))
-    // Una sola consulta: no hay lectura previa ni posterior.
-    expect(fake.calls.filter(call => call.method === 'select')).toHaveLength(0)
+    expect(await handler(patch(editor))).toEqual({ id: UUID, status: 'in_progress' })
   })
 
-  it('403 not_assigned si el editor no está asignado: no se escribió nada y el día sigue existiendo', async () => {
-    const fake = installNitro([[], [{ id: UUID }]])
+  it('403 not_assigned para quien no está asignado, también si administra', async () => {
+    installNitro([[], [], ...refusal({ member: false })])
     const handler = await loadHandler('api/calendario/[id]/estado.patch.ts')
-    const error = await expectStatus(Promise.resolve(handler(patch(editor))), 403)
+    const error = await expectStatus(Promise.resolve(handler(patch(admin))), 403)
     expect(error.message).toBe(CALENDAR_MESSAGES.notAssigned)
     expect(error.data).toEqual({ code: 'not_assigned' })
-    expect(fake.calls.filter(call => call.method === 'update')).toHaveLength(1)
-    expect(fake.calls.filter(call => call.method === 'select')).toHaveLength(1)
   })
 
-  it('404 para el editor si el día ya no existe', async () => {
-    installNitro([[], []])
+  it('404 si el día ya no existe', async () => {
+    installNitro([[], [], ...refusal({ day: false, slot: false, member: false })])
     const handler = await loadHandler('api/calendario/[id]/estado.patch.ts')
     const error = await expectStatus(Promise.resolve(handler(patch(editor))), 404)
     expect(error.message).toBe(CALENDAR_MESSAGES.notFound)
   })
 
-  it('422 con un estado desconocido y 404 si el día ya no existe', async () => {
-    installNitro([[]])
+  it('finalizar el día entero se rechaza (409 evidence_required) sin tocar la base; 422 con un estado desconocido o «Sin iniciar»', async () => {
+    const fake = installNitro()
     const handler = await loadHandler('api/calendario/[id]/estado.patch.ts')
-    await expectStatus(Promise.resolve(handler(makeEvent({ auth: admin, method: 'PATCH', params: { id: UUID }, body: { status: 'listo' } }))), 422)
-    await expectStatus(Promise.resolve(handler(makeEvent({ auth: admin, method: 'PATCH', params: { id: UUID }, body: { status: 'finished' } }))), 404)
+    const error = await expectStatus(Promise.resolve(handler(patch(editor, 'finished'))), 409)
+    expect(error.data).toEqual({ code: 'evidence_required' })
+    await expectStatus(Promise.resolve(handler(patch(editor, 'listo'))), 422)
+    await expectStatus(Promise.resolve(handler(patch(editor, 'not_started'))), 422)
+    expect(fake.calls).toHaveLength(0)
+  })
+})
+
+describe('PATCH /api/calendario/:id/rangos/:slotId/estado', () => {
+  const patch = (auth: typeof admin, body: Record<string, unknown>) => makeEvent({ auth, method: 'PATCH', params: { id: UUID, slotId: SLOT }, body })
+
+  it('quien está asignado inicia un turno: una escritura con la condición de miembro, y el día se deriva en el mismo lote', async () => {
+    const fake = installNitro([[{ id: SLOT }], []])
+    const handler = await loadHandler('api/calendario/[id]/rangos/[slotId]/estado.patch.ts')
+    expect(await handler(patch(editor, { status: 'in_progress' }))).toEqual({ id: UUID, slotId: SLOT, status: 'in_progress' })
+    // Volver a «En proceso» no toca la foto: se conserva hasta que otra la reemplace.
+    expect(fake.calls.find(call => call.method === 'set')!.args[0]).toEqual({ status: 'in_progress', endedAt: null, endedBy: null })
+    expect((fake.db.batch.mock.calls[0]![0] as unknown[]).length).toBe(2)
+    expect(wheres(fake)[0]).toContain('work_day_members m')
+    expect(fake.calls.filter(call => call.method === 'select')).toHaveLength(0)
+    await expectGuarded(handler, { method: 'PATCH', params: { id: UUID, slotId: SLOT }, body: { status: 'in_progress' } })
+  })
+
+  it('finalizar guarda quién, cuándo y la foto; la foto se comprueba en la misma escritura', async () => {
+    vi.useFakeTimers({ now: created, toFake: ['Date'] })
+    const fake = installNitro([[{ id: SLOT }], []])
+    const handler = await loadHandler('api/calendario/[id]/rangos/[slotId]/estado.patch.ts')
+    expect(await handler(patch(editor, { status: 'finished', fileId: FILE }))).toEqual({ id: UUID, slotId: SLOT, status: 'finished' })
+    expect(fake.calls.find(call => call.method === 'set')!.args[0]).toEqual({ status: 'finished', endedAt: created, endedBy: 'u1', evidenceFileId: FILE })
+    const text = wheres(fake)[0]!
+    // Una imagen lista y visible, en la carpeta de evidencia del día, subida por quien finaliza y sin usar en otro turno.
+    expect(text).toContain('d.evidence_folder_id = f.folder_id')
+    expect(text).toContain(`f.upload_status = 'ready' and f.deleted_at is null and f.category = 'image' and f.uploaded_by =`)
+    expect(text).toContain('not exists (select 1 from work_day_slots o where o.evidence_file_id =')
+    expect(text).toContain(FILE)
+  })
+
+  it('409 evidence_required al finalizar sin foto, sin tocar la base', async () => {
+    const fake = installNitro()
+    const handler = await loadHandler('api/calendario/[id]/rangos/[slotId]/estado.patch.ts')
+    const error = await expectStatus(Promise.resolve(handler(patch(editor, { status: 'finished' }))), 409)
+    expect(error.message).toBe(CALENDAR_MESSAGES.evidenceRequired)
+    expect(error.data).toEqual({ code: 'evidence_required' })
+    expect(fake.calls).toHaveLength(0)
+  })
+
+  it('409 evidence_invalid si la foto no sirve (el día, el turno y la asignación están bien)', async () => {
+    installNitro([[], [], ...refusal()])
+    const handler = await loadHandler('api/calendario/[id]/rangos/[slotId]/estado.patch.ts')
+    const error = await expectStatus(Promise.resolve(handler(patch(editor, { status: 'finished', fileId: FILE }))), 409)
+    expect(error.message).toBe(CALENDAR_MESSAGES.evidenceInvalid)
+    expect(error.data).toEqual({ code: 'evidence_invalid' })
+  })
+
+  it('403 not_assigned para quien no está asignado, también si administra', async () => {
+    installNitro([[], [], ...refusal({ member: false }), [], [], ...refusal({ member: false })])
+    const handler = await loadHandler('api/calendario/[id]/rangos/[slotId]/estado.patch.ts')
+    const error = await expectStatus(Promise.resolve(handler(patch(admin, { status: 'in_progress' }))), 403)
+    expect(error.data).toEqual({ code: 'not_assigned' })
+    await expectStatus(Promise.resolve(handler(patch(admin, { status: 'finished', fileId: FILE }))), 403)
+  })
+
+  it('404 si el día o el turno ya no existen (o los ids no son uuid); 422 con un estado desconocido o una foto mal formada', async () => {
+    installNitro([[], [], ...refusal({ slot: false }), [], [], ...refusal()])
+    const handler = await loadHandler('api/calendario/[id]/rangos/[slotId]/estado.patch.ts')
+    await expectStatus(Promise.resolve(handler(patch(editor, { status: 'in_progress' }))), 404)
+    // Todo existe y aun así no se escribió (el turno cambió entre medias): 404.
+    await expectStatus(Promise.resolve(handler(patch(editor, { status: 'in_progress' }))), 404)
+    await expectStatus(Promise.resolve().then(() => handler(makeEvent({ auth: editor, method: 'PATCH', params: { id: UUID, slotId: 'x' }, body: { status: 'in_progress' } }))), 404)
+    await expectStatus(Promise.resolve(handler(patch(editor, { status: 'not_started' }))), 422)
+    await expectStatus(Promise.resolve(handler(patch(editor, { status: 'finished', fileId: 'foto' }))), 422)
+  })
+})
+
+describe('POST /api/calendario/:id/rangos/:slotId/evidencia', () => {
+  const post = (auth: typeof admin) => makeEvent({ auth, method: 'POST', params: { id: UUID, slotId: SLOT } })
+  const dayRead = (folderId: string | null = null) => [{ title: 'Servicio: domingo', workDate: '2026-11-22', folderId }]
+  const slotsRead = [{ id: SLOT, startTime: '18:00:00', endTime: '20:00:00' }, { id: 's0', startTime: '09:00:00', endTime: '11:00:00' }]
+
+  it('la primera vez crea la carpeta del día en la raíz del drive, la guarda en el día y registra la actividad, en un lote', async () => {
+    const fake = installNitro([dayRead(), slotsRead, [{ id: 'u1' }], [], [], [], []])
+    const handler = await loadHandler('api/calendario/[id]/rangos/[slotId]/evidencia.post.ts')
+    const result = await handler(post(editor)) as { folderId: string, fileName: string }
+    expect(result.fileName).toBe('turno-1800-2000.jpg')
+    const values = fake.calls.filter(call => call.method === 'values').map(call => call.args[0]) as Record<string, unknown>[]
+    // Del primer inicio al último fin del día, sin dos puntos; el título, sin caracteres prohibidos.
+    expect(values[0]).toEqual({ id: result.folderId, name: 'Servicio- domingo 2026-11-22 0900-2000', parentId: null, createdBy: 'u1' })
+    expect(values[1]).toMatchObject({ action: 'folder.create', targetId: result.folderId, actorId: 'u1' })
+    expect(fake.calls.find(call => call.method === 'set')!.args[0]).toEqual({ evidenceFolderId: result.folderId })
+    expect((fake.db.batch.mock.calls[1]![0] as unknown[]).length).toBe(3)
+    await expectGuarded(handler, { method: 'POST', params: { id: UUID, slotId: SLOT } })
+  })
+
+  it('si el nombre ya existe en la raíz recibe sufijo', async () => {
+    const fake = installNitro([dayRead(), slotsRead, [{ id: 'u1' }], [{ name: 'Servicio- domingo 2026-11-22 0900-2000' }], [], [], []])
+    const handler = await loadHandler('api/calendario/[id]/rangos/[slotId]/evidencia.post.ts')
+    await handler(post(editor))
+    expect(fake.calls.find(call => call.method === 'values')!.args[0]).toMatchObject({ name: 'Servicio- domingo 2026-11-22 0900-2000 (2)' })
+  })
+
+  it('con la carpeta ya creada y visible la reutiliza sin escribir nada', async () => {
+    const fake = installNitro([dayRead(UUID3), slotsRead, [{ id: 'u1' }]])
+    const handler = await loadHandler('api/calendario/[id]/rangos/[slotId]/evidencia.post.ts')
+    expect(await handler(post(editor))).toEqual({ folderId: UUID3, fileName: 'turno-1800-2000.jpg' })
+    expect(fake.calls.some(call => call.method === 'insert')).toBe(false)
+    // La carpeta en la papelera no cuenta: la unión la ignora y se crearía otra.
+    expect(fake.calls.filter(call => call.method === 'leftJoin').map(call => sqlText(call.args[1])).join(' ')).toContain('"folders"."deleted_at" is null')
+  })
+
+  it('403 not_assigned si no está asignado (también si administra) y 404 si el día o el turno no existen; nada se crea', async () => {
+    const fake = installNitro([dayRead(), slotsRead, [], [], slotsRead, [{ id: 'u1' }], dayRead(), [], [{ id: 'u1' }]])
+    const handler = await loadHandler('api/calendario/[id]/rangos/[slotId]/evidencia.post.ts')
+    const error = await expectStatus(Promise.resolve(handler(post(admin))), 403)
+    expect(error.data).toEqual({ code: 'not_assigned' })
+    await expectStatus(Promise.resolve(handler(post(editor))), 404)
+    await expectStatus(Promise.resolve(handler(post(editor))), 404)
+    expect(fake.calls.some(call => call.method === 'insert')).toBe(false)
   })
 })
 

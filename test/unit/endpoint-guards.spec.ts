@@ -138,7 +138,7 @@ describe('guards de los endpoints', () => {
     expect(files.filter(f => (isPublic(f) || isCron(f)) && f.includes('peticiones'))).toEqual([])
   })
 
-  it('los 7 endpoints del calendario: leer y cambiar el estado es del equipo (el estado, solo del día propio: lo comprueba `setWorkDayStatus`); agendar, editar, borrar y listar miembros, solo del admin', () => {
+  it('los 9 endpoints del calendario: leer y cambiar el estado es del equipo (el estado, solo de quien está asignado al día: lo comprueban `startWorkDay`, `setWorkSlotStatus` y `ensureEvidenceFolder`); agendar, editar, borrar y listar miembros, solo del admin', () => {
     const calendar = files.filter(f => f.startsWith('calendario/'))
     const adminOnly = [
       'calendario/[id]/index.delete.ts',
@@ -146,12 +146,20 @@ describe('guards de los endpoints', () => {
       'calendario/index.post.ts',
       'calendario/miembros.get.ts',
     ]
-    const team = ['calendario/[id]/estado.patch.ts', 'calendario/[id]/index.get.ts', 'calendario/index.get.ts']
+    const team = [
+      'calendario/[id]/estado.patch.ts',
+      'calendario/[id]/index.get.ts',
+      'calendario/[id]/rangos/[slotId]/estado.patch.ts',
+      'calendario/[id]/rangos/[slotId]/evidencia.post.ts',
+      'calendario/index.get.ts',
+    ]
     expect(calendar).toEqual([...adminOnly, ...team].sort())
     for (const file of adminOnly) expect(source(file), file).toMatch(/\brequireRole\(event, 'admin'\)/)
     for (const file of team) expect(source(file), file).toMatch(/\brequireRole\(event, 'editor'\)/)
-    // El permiso por día no se puede saltar: el endpoint entrega a `setWorkDayStatus` quién llama.
-    expect(source('calendario/[id]/estado.patch.ts')).toMatch(/setWorkDayStatus\(id, status, profile\)/)
+    // El permiso por día no se puede saltar: cada endpoint entrega a su función quién llama.
+    expect(source('calendario/[id]/estado.patch.ts')).toMatch(/startWorkDay\(id, profile\)/)
+    expect(source('calendario/[id]/rangos/[slotId]/estado.patch.ts')).toMatch(/setWorkSlotStatus\(id, slotId, input, profile\)/)
+    expect(source('calendario/[id]/rangos/[slotId]/evidencia.post.ts')).toMatch(/ensureEvidenceFolder\(paramId\(event\), paramId\(event, 'slotId'\), profile\)/)
     expect(files.filter(f => (isPublic(f) || isCron(f)) && f.includes('calendario'))).toEqual([])
   })
 

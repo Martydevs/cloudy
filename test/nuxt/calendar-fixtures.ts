@@ -1,5 +1,5 @@
 // Datos de muestra y el doble de SVAR para las pruebas del calendario de días de trabajo.
-import type { Me, WorkDay, WorkDayDetail } from '#shared/types/api'
+import type { Me, WorkDay, WorkDayDetail, WorkDaySlot } from '#shared/types/api'
 
 export function setMe(role: 'admin' | 'editor', userId = 'u1') {
   const me: Me = {
@@ -9,6 +9,10 @@ export function setMe(role: 'admin' | 'editor', userId = 'u1') {
   useMe().me.value = me
 }
 
+export const workSlot = (changes: Partial<WorkDaySlot> = {}): WorkDaySlot => ({
+  id: 's1', start: '09:00', end: '11:00', status: 'not_started', endedAt: null, evidence: null, ...changes,
+})
+
 export const workDay = (changes: Partial<WorkDay> = {}): WorkDay => ({
   id: 'd1',
   title: 'Servicio dominical',
@@ -16,7 +20,7 @@ export const workDay = (changes: Partial<WorkDay> = {}): WorkDay => ({
   kind: 'normal',
   status: 'not_started',
   auditorium: 'Skykids Auditorium',
-  slots: [{ id: 's1', start: '09:00', end: '11:00' }, { id: 's2', start: '18:00', end: '20:00' }],
+  slots: [workSlot(), workSlot({ id: 's2', start: '18:00', end: '20:00' })],
   members: [{ userId: 'u1', name: 'Ana', active: true }, { userId: 'u7', name: 'Usuario', active: false }],
   materialCount: 2,
   ...changes,

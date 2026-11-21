@@ -36,6 +36,10 @@ export const WORK_DAY_STATUS_LABELS: Record<WorkDayStatus, string> = {
   finished: 'Finalizado',
 }
 
+/** A lo que alguien asignado puede pasar un turno: nadie lo devuelve a «Sin iniciar». */
+export const WORK_SLOT_TARGET_STATUSES = ['in_progress', 'finished'] as const
+export type WorkSlotTargetStatus = (typeof WORK_SLOT_TARGET_STATUSES)[number]
+
 export const WORK_DAY_MATERIAL_TYPES = ['song_collection', 'youtube_playlist', 'folder'] as const
 export type WorkDayMaterialType = (typeof WORK_DAY_MATERIAL_TYPES)[number]
 
@@ -54,6 +58,8 @@ export const CALENDAR_MESSAGES = {
   range: `Elige un rango de hasta ${CALENDAR_MAX_RANGE_DAYS} días`,
   notFound: 'Ese día ya no está en el calendario.',
   notAssigned: 'Solo quienes están asignados al día pueden cambiar su estado.',
+  evidenceRequired: 'Para finalizar un turno hace falta su foto de evidencia.',
+  evidenceInvalid: 'Esa foto no sirve como evidencia de este turno. Súbela de nuevo desde aquí.',
   memberUnavailable: 'Una de las personas elegidas ya no está activa. Revisa los miembros e inténtalo de nuevo.',
   materialUnavailable: 'Parte del material elegido ya no existe. Revísalo e inténtalo de nuevo.',
 } as const

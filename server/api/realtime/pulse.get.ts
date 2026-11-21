@@ -1,9 +1,10 @@
-// Pulso barato para los contadores en vivo (research R7), sondeado cada 5 s: envíos por revisar y cuentas
-// pendientes. Un solo viaje a Neon: el perfil de
+// Pulso barato para los contadores en vivo (research R7), sondeado cada 5 s: envíos por revisar, cuentas
+// pendientes y los días de trabajo de hoy que están en proceso (aviso «Día activo»). Un solo viaje a Neon: el perfil de
 // quien sondea va en el mismo batch (perfil diferido, `server/middleware/session.ts`) y el guard corre después.
 import { sql } from 'drizzle-orm'
 import { PULSE_OVERLAP_MS } from '#shared/constants/files'
 import type { Pulse } from '#shared/types/api'
+import { todayInCalendarZone } from '#shared/validation/calendar'
 import { isoSince, object } from '#shared/validation/core'
 
 const pulseQuery = object({ since: isoSince() })
@@ -17,7 +18,7 @@ export default defineEventHandler(async (event): Promise<Pulse> => {
   const db = useDb()
   const sinceDate = since ? new Date(since) : null
 
-  const [count, fresh, users, ownProfile] = await db.batch([
+  const [count, fresh, users, ownProfile, activeDays] = await db.batch([
     db.execute<{ count: number }>(sql`SELECT count(*)::int AS count FROM (${readyPendingSubmissionsSql()}) ready`),
     // Los nuevos desde el cursor se filtran en SQL por `completed_at` (T120a).
     sinceDate
@@ -25,6 +26,7 @@ export default defineEventHandler(async (event): Promise<Pulse> => {
       : db.execute<ReadyRow>(sql`SELECT NULL::uuid AS id WHERE false`),
     db.execute<{ count: number }>(sql`SELECT count(*)::int AS count FROM profiles WHERE status = 'pending'`),
     profileQuery(user.id),
+    activeWorkDaysQuery(todayInCalendarZone(now)),
   ])
   await attachProfile(event, user, ownProfile[0])
   const { profile } = requireRole(event, 'editor')
@@ -41,5 +43,6 @@ export default defineEventHandler(async (event): Promise<Pulse> => {
       fileCount: row.file_count,
       createdAt: new Date(row.created_at).toISOString(),
     })),
+    activeWorkDays: toActiveWorkDays(activeDays),
   }
 })

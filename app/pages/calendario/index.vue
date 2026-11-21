@@ -3,10 +3,10 @@
 // conmutador Calendario / Lista y «Agendar día»; debajo, en la caja de `--calendar-h` (80 % del alto), el calendario
 // (SVAR, diferido y solo en el navegador, tras un esqueleto de su mismo tamaño) o la lista «Próximos días» (SSR,
 // alternativa accesible), según `?vista=`. `?fecha=AAAA-MM-DD` fija el periodo visible (así vuelve el formulario).
-// Los administradores agendan y editan en sus propias páginas; los editores ven y cambian el estado de los días en los
-// que están asignados.
-import { can, canSetWorkDayStatus } from '#shared/permissions'
-import type { WorkDay, WorkDayDetail, WorkDayStatus } from '#shared/types/api'
+// Los administradores agendan y editan en sus propias páginas. El estado de cada turno lo cambia, desde el detalle del
+// día, solo quien está asignado a ese día.
+import { can } from '#shared/permissions'
+import type { WorkDayDetail } from '#shared/types/api'
 import { parseIsoDate } from '#shared/validation/calendar'
 import type { CalendarView } from '~/utils/work-calendar'
 
@@ -17,7 +17,6 @@ const m = messages.calendar
 const route = useRoute()
 const { profile } = useMe()
 const canManage = computed(() => can(profile.value?.role, 'calendar.manage'))
-const canChangeStatus = (day: WorkDay) => canSetWorkDayStatus(profile.value?.role, profile.value?.userId, day.members)
 const calendar = useWorkCalendar()
 const today = useCalendarToday()
 const upcomingHeading = useId()
@@ -35,13 +34,6 @@ function setList(list: boolean) {
 
 // ---- Próximos días (SSR)
 const { data: upcoming, pending: upcomingPending, error: upcomingError, refresh: refreshUpcoming } = useUpcomingWorkDays()
-const statusBusy = ref<string | null>(null)
-
-async function changeStatus(day: WorkDay, status: WorkDayStatus) {
-  statusBusy.value = day.id
-  await calendar.setStatus(day, status)
-  statusBusy.value = null
-}
 
 // ---- Calendario (solo cliente): mes desde 640 px y día por debajo, decidido al montar. La fecha inicial es la de
 // `?fecha=` si es válida y, si no, «hoy» en la zona de la iglesia (el mismo valor en el SSR y en el navegador).
@@ -118,11 +110,8 @@ function edit(day: WorkDayDetail) {
           :pending="upcomingPending"
           :error="upcomingError"
           :can-manage="canManage"
-          :can-change-status="canChangeStatus"
-          :busy-id="statusBusy"
           @retry="refreshUpcoming()"
           @open="day => (detailId = day.id)"
-          @status="changeStatus"
           @schedule="navigateTo(scheduleLink)"
         />
       </div>

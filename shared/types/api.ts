@@ -170,6 +170,19 @@ export interface Pulse {
   newSubmissions: { id: string, senderName: string, fileCount: number, createdAt: string }[]
   /** Cuentas por aprobar; solo el admin recibe el valor real (los demás, 0). */
   pendingUsers: number
+  /** Días de trabajo de hoy que están «En proceso» (aviso en todas las páginas del equipo). */
+  activeWorkDays: ActiveWorkDay[]
+}
+
+/** Un día en curso, para el aviso «Día activo»: sin nombres ni fotos. */
+export interface ActiveWorkDay {
+  id: string
+  title: string
+  auditorium: string
+  /** `AAAA-MM-DD`. */
+  date: string
+  finishedSlots: number
+  totalSlots: number
 }
 
 export interface DashboardSummary {
@@ -415,8 +428,17 @@ export interface SongPresentationBatchItem {
 
 export type { WorkDayKind, WorkDayMaterialType, WorkDayStatus }
 
-/** Rango de hora «de pared» (`HH:MM`), sin zona. */
-export interface WorkDaySlot { id: string, start: string, end: string }
+/** Rango de hora «de pared» (`HH:MM`), sin zona: un turno, con su propio estado y su foto de evidencia. */
+export interface WorkDaySlot {
+  id: string
+  start: string
+  end: string
+  status: WorkDayStatus
+  /** Cuándo se finalizó; `null` si no está finalizado o si lo estaba antes de exigir evidencia. */
+  endedAt: string | null
+  /** La foto en el drive; `null` si no hay o si ya no está disponible (en la papelera o borrada). */
+  evidence: { fileId: string, fileName: string } | null
+}
 
 /** `active: false` → la interfaz muestra «Persona inactiva». */
 export type WorkDayMember = SongPerson
@@ -428,6 +450,7 @@ export interface WorkDay {
   /** `AAAA-MM-DD`. */
   date: string
   kind: WorkDayKind
+  /** Derivado de los turnos. */
   status: WorkDayStatus
   auditorium: string
   /** Ordenados por hora de inicio. */

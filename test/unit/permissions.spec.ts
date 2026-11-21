@@ -53,9 +53,10 @@ describe('can(role, action)', () => {
 describe('canSetWorkDayStatus(role, userId, members)', () => {
   const members = [{ userId: 'u1' }, { userId: 'u2' }]
 
-  it('quien administra cambia el estado de cualquier día, esté o no asignado', () => {
-    expect(canSetWorkDayStatus('admin', 'u9', members)).toBe(true)
-    expect(canSetWorkDayStatus('admin', 'u9', [])).toBe(true)
+  it('administrar no basta: quien administra también tiene que estar asignado al día', () => {
+    expect(canSetWorkDayStatus('admin', 'u9', members)).toBe(false)
+    expect(canSetWorkDayStatus('admin', 'u9', [])).toBe(false)
+    expect(canSetWorkDayStatus('admin', 'u1', members)).toBe(true)
   })
 
   it('un editor solo el de los días en los que está asignado', () => {
