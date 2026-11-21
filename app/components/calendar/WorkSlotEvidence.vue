@@ -120,24 +120,24 @@ async function submit() {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3 rounded-box border border-base-300 bg-base-200 p-3" role="group" :aria-labelledby="`${uid}-title`">
+  <div class="flex flex-col gap-3 rounded-box border border-base-300 p-3" role="group" :aria-labelledby="`${uid}-title`">
     <h4 :id="`${uid}-title`" class="font-semibold">{{ m.title(range) }}</h4>
     <p class="text-sm text-base-content/70">{{ m.help }}</p>
 
     <!-- Caja de tamaño fijo: elegir la foto no mueve el resto del panel. -->
-    <div class="flex h-40 items-center justify-center overflow-hidden rounded-field border border-base-300 bg-base-100">
+    <div class="flex h-40 items-center justify-center overflow-hidden rounded-field border border-base-300 bg-base-200">
       <img v-if="photo && preview" :src="preview" :alt="m.preview" class="size-full object-contain">
       <span v-else-if="photo" class="break-all px-3 text-center text-sm">{{ photo.name }}</span>
       <Icon v-else name="lucide:image" class="size-10 text-base-content/40" aria-hidden="true" />
     </div>
 
     <div class="flex flex-col gap-2 sm:flex-row">
-      <label class="btn flex-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary" :class="{ 'btn-disabled': busy }">
+      <label class="btn sm:flex-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary" :class="{ 'btn-disabled': busy }">
         <Icon name="lucide:camera" class="size-5" aria-hidden="true" />
         {{ m.camera }}
         <input type="file" accept="image/*" capture="environment" class="sr-only" :disabled="busy" @change="pick">
       </label>
-      <label class="btn flex-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary" :class="{ 'btn-disabled': busy }">
+      <label class="btn sm:flex-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary" :class="{ 'btn-disabled': busy }">
         <Icon name="lucide:images" class="size-5" aria-hidden="true" />
         {{ photo ? m.change : m.gallery }}
         <input type="file" accept="image/*" class="sr-only" :disabled="busy" @change="pick">

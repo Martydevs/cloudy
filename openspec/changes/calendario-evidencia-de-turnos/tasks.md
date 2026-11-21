@@ -10,8 +10,8 @@
 - [x] 1.4 Endpoints: `PATCH …/:id/estado` (start the day), `PATCH …/rangos/:slotId/estado`,
       `POST …/rangos/:slotId/evidencia`; pulse returns `activeWorkDays`.
 - [x] 1.5 Verification: `bun run typecheck`, `bun run test:unit`.
-- [ ] 1.6 **For a person**: apply the migration with `bun run db:migrate` (development) and `bun run db:migrate:prod`
-      (production, with the deploy). The test branch is migrated by `bun run test:e2e` itself.
+- [x] 1.6 **For a person**: `bun run db:migrate` (development) was applied by the owner. Still pending, for a person:
+      `bun run db:migrate:prod` (production, before the deploy). The test branch is migrated by `bun run test:e2e` itself.
 
 ## 2. UI
 
@@ -21,8 +21,11 @@
 - [x] 2.4 `WorkDayForm.vue`: no status when scheduling; status for assigned people when editing; ranges keep their id.
 - [x] 2.5 `UpcomingWorkDays.vue` and the page: no quick button, shift summary. `useWorkCalendar`: `setSlotStatus`, `startDay`.
 - [x] 2.6 Verification: `bun run typecheck`, `bun run test:nuxt`.
-- [ ] 2.7 Browser verification at 360 px and 1280 px or wider, dark and light themes (banner, detail per role, evidence
-      panel states, forms, list, keyboard focus, console). Pending: needs 1.6 on the development branch.
+- [x] 2.7 Browser verification with the development accounts: admin at 1280 px in the dark theme and editor at 360 px in
+      the light theme (banner appears and disappears, start and finish with a JPEG and a HEIC photo, the drive folder,
+      edit form per role, an unassigned day read-only and 403, no horizontal scroll, console clean). Found and fixed: the
+      two photo buttons were 23 px tall at 360 px (`flex-1` in a column) and blended with the panel. Not repeated in the
+      other two size/theme combinations.
 
 ## 3. Tests
 
@@ -34,7 +37,7 @@
 - [x] 3.3 E2E: `test/e2e/calendar.spec.ts` (banner for a person who is not assigned, start and finish with a fixture
       photo in the event's folder, no finish without photo, admin not assigned gets 403, edit keeps shift and photo).
 - [x] 3.4 Verification: `test:unit`, `test:nuxt`, `test:coverage` (97.58 / 93.7 / 95.14 / 98.34) and
-      `test:e2e -- test/e2e/calendar.spec.ts` (13 of 13). The full e2e suite was not run for this change.
+      the full `test:e2e` (239 of 239, 23 files).
 
 ## 4. Docs
 
