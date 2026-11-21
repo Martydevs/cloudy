@@ -146,6 +146,13 @@ copy as props) but only the form uses it. The form keeps the fetch and its loadi
   and removals are announced in a visually hidden `role="status"`.
 - **Names are never hover-only**: a line under the field lists the chosen names, and the list shows them too. Two
   people with the same initial are told apart there.
+- **One box, no layout shift**: a single thin rounded border (`rounded-field border border-base-300`) wraps the three
+  parts: avatars on top, the field in the middle (no side borders or rounded corners; its top and bottom borders are
+  the dividers) and the names at the bottom. The box has no `overflow-hidden`, so the list opens outside it. The avatar
+  part always reserves one row of avatars (`min-h-13`) and the names part one line of text (`min-h-5`), so choosing the
+  first person moves nothing. With nobody chosen each part shows an empty message («Aún no has elegido a nadie.» and
+  «Aquí verás los nombres de quienes elijas.»); the empty names message is not the field's description
+  (`aria-describedby` is set only with someone chosen). More avatars or names than one row still grow the box.
 - **Accepted trade-off (touch target)**: each avatar button is 44 × 44 px, but the overlap leaves about 28 px of
   exposed width for all but the last one, below the 44 px rule of principle III. Mitigations: every person can also be
   removed from the list (44 px rows), and the focused or hovered avatar rises above its neighbours. Fallback if the

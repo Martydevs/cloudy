@@ -129,10 +129,14 @@ longer active as "Persona inactiva".
 - **THEN** the day shows "Persona inactiva" in their place and the account is not offered for new days
 
 ### Requirement: Members are chosen from a searchable list
-The system SHALL let the admin choose the members of a day from a list that opens under a search field, showing an
-avatar with the initial and the name of each person, SHALL keep the list open while several people are chosen, SHALL
-show the chosen people above the field as a row of avatars together with their names in text, and SHALL make every step
-possible with the keyboard alone.
+The system SHALL let the admin choose the members of a day from a searchable list of people (avatar with the initial
+and name), SHALL keep the list open while several are chosen, SHALL show the chosen people above the field as avatars
+with their names in text, all inside one bordered box that reserves that space while nobody is chosen, and SHALL make
+every step possible with the keyboard alone.
+
+#### Scenario: Nobody chosen yet
+- **WHEN** the form opens with no members
+- **THEN** the avatars area and the names area each show a short text saying nobody is chosen, and choosing the first person does not move the field or what is below it
 
 #### Scenario: Choosing several people
 - **WHEN** the admin opens the list and picks two people

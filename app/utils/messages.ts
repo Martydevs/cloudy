@@ -681,6 +681,8 @@ export const messages = {
       label: 'Miembros',
       placeholder: 'Buscar por nombre',
       selected: 'Miembros elegidos',
+      noneSelected: 'Aún no has elegido a nadie.',
+      namesEmpty: 'Aquí verás los nombres de quienes elijas.',
       empty: 'Nadie coincide con la búsqueda.',
       full: CALENDAR_MESSAGES.membersMax,
       remove: (name: string) => `Quitar a ${name}`,

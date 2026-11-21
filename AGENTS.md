@@ -422,7 +422,10 @@ Never print or commit their values.
   `messages.calendar.members`): an APG combobox (`role="combobox"` input that keeps DOM focus + `aria-activedescendant`, list
   `role="listbox"` `aria-multiselectable`, rows `role="option"`; ↓/↑/Home/End, Enter toggles, Escape closes then clears, adding clears the
   typed text) that stays open while picking; chosen people are overlapped avatar buttons (`[data-avatar]`, «Quitar a <name>») above the
-  field, their names always in a text line under it, and every change is announced in a hidden `role="status"`. The overlap leaves
+  field, their names always in a text line under it, and every change is announced in a hidden `role="status"`. One border
+  (`[data-box]`) wraps avatars (`[data-chosen]`), field and names (`[data-names]`); both parts keep their height and show an empty
+  message from `messages.calendar.members` when nobody is chosen, so the first pick shifts nothing (no `overflow-hidden`: the list
+  opens outside the box). The overlap leaves
   ~28 px of exposed width per avatar (accepted: the list's 44 px rows also remove). The form keeps the fetch and its loading/error states.
   In component tests `mountSuspended` navigates to `/` unless given
   `route`, and a form left mounted with changes keeps its guard: always `unmount()`.

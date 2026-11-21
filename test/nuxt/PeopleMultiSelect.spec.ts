@@ -50,6 +50,19 @@ describe('PeopleMultiSelect', () => {
     expect(input(wrapper).attributes('aria-controls')).toBeUndefined()
     expect(wrapper.find('[role="listbox"]').exists()).toBe(false)
     expect(wrapper.find('[data-avatar]').exists()).toBe(false)
+    // Sin nadie elegido, los dos recuadros (avatares y nombres) ya ocupan su lugar, cada uno con su texto: elegir a la
+    // primera persona no mueve nada. El texto vacío de los nombres no describe al campo.
+    expect(wrapper.find('ul[aria-label="Miembros elegidos"]').exists()).toBe(false)
+    // Un solo borde redondeado envuelve los avatares, el campo y los nombres.
+    const box = wrapper.get('[data-box]')
+    expect(box.classes()).toEqual(expect.arrayContaining(['border', 'rounded-field']))
+    expect(Array.from(box.element.children).map(child => child.tagName)).toEqual(['DIV', 'DIV', 'P'])
+    expect(box.find('input[role="combobox"]').exists()).toBe(true)
+    expect(wrapper.get('[data-chosen]').classes()).toContain('min-h-13')
+    expect(wrapper.get('[data-chosen]').text()).toBe('Aún no has elegido a nadie.')
+    expect(wrapper.get('[data-names]').classes()).toContain('min-h-5')
+    expect(wrapper.get('[data-names]').text()).toBe('Aquí verás los nombres de quienes elijas.')
+    expect(input(wrapper).attributes('aria-describedby')).toBeUndefined()
 
     await input(wrapper).trigger('focus')
     const list = wrapper.get('[role="listbox"]')
@@ -71,11 +84,13 @@ describe('PeopleMultiSelect', () => {
     expect(wrapper.find('[role="listbox"]').exists()).toBe(true)
     expect(row(wrapper, 'Ana').attributes('aria-selected')).toBe('true')
     expect(row(wrapper, 'Pastor').attributes('aria-selected')).toBe('false')
-    expect(wrapper.get('ul[aria-label="Miembros elegidos"]').findAll('li')).toHaveLength(2)
+    expect(wrapper.get('[data-chosen] > ul[aria-label="Miembros elegidos"]').findAll('li')).toHaveLength(2)
     expect(avatars(wrapper)).toEqual(['Quitar a Luis', 'Quitar a Ana'])
     // Los nombres no dependen de pasar el cursor: están bajo el campo y lo describen.
     const help = wrapper.get(`[id="${input(wrapper).attributes('aria-describedby')}"]`)
     expect(help.text()).toBe('Luis, Ana')
+    expect(help.attributes('data-names')).toBeDefined()
+    expect(wrapper.get('[data-chosen]').text()).not.toContain('Aún no has elegido a nadie.')
     expect(status(wrapper)).toBe('Se agregó a Ana. 2 de 30.')
 
     // Volver a tocar una fila elegida la quita.

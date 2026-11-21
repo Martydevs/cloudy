@@ -9,6 +9,10 @@ export interface PeopleMultiSelectCopy {
   placeholder: string
   /** Nombre accesible de la fila de avatares elegidos. */
   selected: string
+  /** Texto del recuadro de avatares cuando no hay nadie elegido. */
+  noneSelected: string
+  /** Texto del recuadro de nombres cuando no hay nadie elegido. */
+  namesEmpty: string
   /** Nadie coincide con lo escrito. */
   empty: string
   /** Se llegó a `max`. */
@@ -155,70 +159,82 @@ function onKeydown(event: KeyboardEvent) {
 
 <template>
   <div ref="root" class="flex flex-col gap-2">
-    <!-- Cada avatar se monta 16 px sobre el anterior; `pl-4` compensa el primero, también en cada fila nueva. -->
-    <ul v-if="chosen.length > 0" class="flex flex-wrap pl-4" :aria-label="copy.selected">
-      <li v-for="(person, index) in chosen" :key="person.id" class="-ml-4">
-        <button
-          type="button"
-          data-avatar
-          class="relative flex size-11 cursor-pointer items-center justify-center rounded-full hover:z-10 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary"
-          :aria-label="copy.remove(person.name)"
-          :title="person.name"
-          @click="removeFromAvatars(person, index)"
-        >
-          <UserAvatar :name="person.name" class="ring-2 ring-base-100" />
-        </button>
-      </li>
-    </ul>
-
-    <div class="relative">
-      <label class="input w-full">
-        <input
-          ref="input"
-          v-model="query"
-          type="text"
-          role="combobox"
-          class="grow"
-          autocomplete="off"
-          :placeholder="copy.placeholder"
-          :aria-label="label"
-          aria-autocomplete="list"
-          :aria-expanded="open"
-          :aria-controls="open && filtered.length > 0 ? `${uid}-list` : undefined"
-          :aria-activedescendant="open && active >= 0 ? optionId(active) : undefined"
-          :aria-describedby="chosen.length > 0 ? `${uid}-names` : undefined"
-          @focus="onFocus"
-          @click="open = true"
-          @input="onInput"
-          @keydown="onKeydown"
-        >
-        <Icon name="lucide:chevron-down" class="size-4 shrink-0 text-base-content/70" aria-hidden="true" />
-      </label>
-      <div v-if="open" class="absolute inset-x-0 top-full z-20 mt-1 rounded-box border border-base-300 bg-base-100 p-1 shadow-lg">
-        <p v-if="filtered.length === 0" class="px-3 py-2 text-sm text-base-content/70">{{ copy.empty }}</p>
-        <ul v-else :id="`${uid}-list`" role="listbox" aria-multiselectable="true" :aria-label="label" class="max-h-60 overflow-y-auto">
-          <!-- `mousedown.prevent`: tocar una fila no le quita el foco al campo. -->
-          <li
-            v-for="(person, index) in filtered"
-            :id="optionId(index)"
-            :key="person.id"
-            role="option"
-            class="flex min-h-11 items-center gap-3 rounded-field px-2 py-1"
-            :class="[index === active ? 'bg-base-200' : '', isDisabled(person.id) ? 'cursor-not-allowed opacity-60' : 'cursor-pointer']"
-            :aria-selected="isSelected(person.id)"
-            :aria-disabled="isDisabled(person.id) ? 'true' : undefined"
-            @mousedown.prevent
-            @click="toggle(person)"
-          >
-            <UserAvatar :name="person.name" />
-            <span class="min-w-0 flex-1 break-words">{{ person.name }}</span>
-            <Icon v-if="isSelected(person.id)" name="lucide:check" class="size-5 shrink-0 text-primary" aria-hidden="true" />
+    <!-- Un solo recuadro para las tres partes: avatares arriba, campo en medio (sus bordes de arriba y abajo hacen de
+         divisores) y nombres abajo. Sin `overflow-hidden`: la lista se abre por fuera del recuadro. -->
+    <div data-box class="rounded-field border border-base-300">
+      <!-- Mide lo mismo vacío que con una fila de avatares (44 px + relleno): elegir a la primera persona no mueve el
+           campo. Cada avatar se monta 16 px sobre el anterior; `pl-4` compensa el primero, también en cada fila nueva. -->
+      <div data-chosen class="flex min-h-13 items-center p-1">
+        <p v-if="chosen.length === 0" class="px-2 text-sm italic text-base-content/70">{{ copy.noneSelected }}</p>
+        <ul v-else class="flex flex-wrap pl-4" :aria-label="copy.selected">
+          <li v-for="(person, index) in chosen" :key="person.id" class="-ml-4">
+            <button
+              type="button"
+              data-avatar
+              class="relative flex size-11 cursor-pointer items-center justify-center rounded-full hover:z-10 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary"
+              :aria-label="copy.remove(person.name)"
+              :title="person.name"
+              @click="removeFromAvatars(person, index)"
+            >
+              <UserAvatar :name="person.name" class="ring-2 ring-base-100" />
+            </button>
           </li>
         </ul>
       </div>
-    </div>
 
-    <p v-if="chosen.length > 0" :id="`${uid}-names`" class="line-clamp-2 text-sm text-base-content/70">{{ chosen.map(person => person.name).join(', ') }}</p>
+      <div class="relative">
+        <label class="input w-full rounded-none border-x-0 border-y-2 border-primary bg-primary/10 font-medium focus-within:bg-base-100">
+          <input
+            ref="input"
+            v-model="query"
+            type="text"
+            role="combobox"
+            class="grow placeholder:text-base-content"
+            autocomplete="off"
+            :placeholder="copy.placeholder"
+            :aria-label="label"
+            aria-autocomplete="list"
+            :aria-expanded="open"
+            :aria-controls="open && filtered.length > 0 ? `${uid}-list` : undefined"
+            :aria-activedescendant="open && active >= 0 ? optionId(active) : undefined"
+            :aria-describedby="chosen.length > 0 ? `${uid}-names` : undefined"
+            @focus="onFocus"
+            @click="open = true"
+            @input="onInput"
+            @keydown="onKeydown"
+          >
+          <Icon name="lucide:chevron-down" class="size-5 shrink-0 text-primary" aria-hidden="true" />
+        </label>
+        <div v-if="open" class="absolute inset-x-0 top-full z-20 mt-1 rounded-box border border-base-300 bg-base-100 p-1 shadow-lg">
+          <p v-if="filtered.length === 0" class="px-3 py-2 text-sm text-base-content/70">{{ copy.empty }}</p>
+          <ul v-else :id="`${uid}-list`" role="listbox" aria-multiselectable="true" :aria-label="label" class="max-h-60 overflow-y-auto">
+            <!-- `mousedown.prevent`: tocar una fila no le quita el foco al campo. -->
+            <li
+              v-for="(person, index) in filtered"
+              :id="optionId(index)"
+              :key="person.id"
+              role="option"
+              class="flex min-h-11 items-center gap-3 rounded-field px-2 py-1"
+              :class="[index === active ? 'bg-base-200' : '', isDisabled(person.id) ? 'cursor-not-allowed opacity-60' : 'cursor-pointer']"
+              :aria-selected="isSelected(person.id)"
+              :aria-disabled="isDisabled(person.id) ? 'true' : undefined"
+              @mousedown.prevent
+              @click="toggle(person)"
+            >
+              <UserAvatar :name="person.name" />
+              <span class="min-w-0 flex-1 break-words">{{ person.name }}</span>
+              <Icon v-if="isSelected(person.id)" name="lucide:check" class="size-5 shrink-0 text-primary" aria-hidden="true" />
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Siempre presente, con el alto de una línea: los nombres de la primera persona no empujan lo de abajo. El texto
+           de «nadie elegido» no describe al campo (`aria-describedby` solo se pone con alguien elegido). -->
+      <p :id="`${uid}-names`" data-names class="line-clamp-2 box-content min-h-5 px-3 py-2 text-sm text-base-content/70" :class="{ italic: chosen.length === 0 }">
+        {{ chosen.length > 0 ? chosen.map(person => person.name).join(', ') : copy.namesEmpty }}
+      </p>
+    </div>
     <p v-if="full" class="text-sm text-base-content/70">{{ copy.full }}</p>
     <p class="sr-only" role="status">{{ announcement }}</p>
   </div>
