@@ -387,16 +387,18 @@ if (import.meta.client) {
         <div class="flex min-w-0 flex-col gap-5 rounded-box border border-base-300 bg-base-100 p-4">
           <fieldset class="flex flex-col gap-2">
             <legend class="text-sm font-medium">Miembros <span class="font-normal text-base-content/70">({{ memberIds.length }} de {{ WORK_DAY_MAX_MEMBERS }})</span></legend>
-            <SkeletonList v-if="!memberList && membersPending" :rows="2" />
-            <ErrorState v-else-if="membersError && !memberList" :message="m.load.members" @retry="refreshMembers()" />
+            <!-- La lista se pide solo en el navegador (`server: false`): en el servidor no hay datos ni petición en curso,
+                 así que el esqueleto es el caso por defecto. Así servidor y navegador dibujan lo mismo al hidratar. -->
+            <ErrorState v-if="membersError && !memberList" :message="m.load.members" @retry="refreshMembers()" />
             <PeopleMultiSelect
-              v-else
+              v-else-if="memberList"
               v-model="memberIds"
               :options="memberOptions"
               :max="WORK_DAY_MAX_MEMBERS"
               :label="m.members.label"
               :copy="m.members"
             />
+            <SkeletonList v-else :rows="2" />
           </fieldset>
 
           <fieldset class="flex flex-col gap-2">

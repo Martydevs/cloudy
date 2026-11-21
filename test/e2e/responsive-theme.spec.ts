@@ -219,6 +219,8 @@ const PRIVATE_ROUTES = [
   '/canciones', '/canciones/:id',
   // Página Peticiones (feature 007) y la de una generación (`:id` es una generación sembrada en esta corrida).
   '/peticiones', '/peticiones/generaciones/:id',
+  // Calendario (cambio calendario-dias-de-trabajo): `:id` es un día de trabajo sembrado en esta corrida.
+  '/calendario', '/calendario/nuevo', '/calendario/:id/editar',
 ]
 const PUBLIC_ROUTES = ['/login', '/registro', '/recuperar', '/restablecer', '/upload', '/acceso-denegado']
 const PENDING_ROUTES = ['/pendiente']
@@ -395,7 +397,7 @@ describe('US9 · recorrido de rutas (T151)', () => {
 
   describe('privadas, como administradora', () => {
     const pool = pagePool(viewport => pageAs('admin', ADMIN, viewport))
-    let seed: { folderId: string, fileId: string, songId: string, generationId: string } | null = null
+    let seed: { folderId: string, fileId: string, songId: string, generationId: string, workDayId: string } | null = null
 
     afterAll(() => pool.closeAll())
 
@@ -413,7 +415,12 @@ describe('US9 · recorrido de rutas (T151)', () => {
         const [generation] = await sql`INSERT INTO prayer_generations (created_by, groups)
           VALUES (${owner}, ${JSON.stringify([[fileId]])}::jsonb)
           RETURNING id` as { id: string }[]
-        seed = { folderId, fileId, songId: song!.id, generationId: generation!.id }
+        // Un día de trabajo de hoy (en la base de pruebas), con un rango: la página de edición lo abre.
+        const [workDay] = await sql`INSERT INTO work_days (title, work_date, kind, created_by)
+          VALUES (${`Recorrido ${runId()}`}, current_date, 'normal'::work_day_kind, ${owner})
+          RETURNING id` as { id: string }[]
+        await sql`INSERT INTO work_day_slots (work_day_id, start_time, end_time) VALUES (${workDay!.id}, '09:00', '11:00')`
+        seed = { folderId, fileId, songId: song!.id, generationId: generation!.id, workDayId: workDay!.id }
       }
       return seed
     }
@@ -421,8 +428,8 @@ describe('US9 · recorrido de rutas (T151)', () => {
     it.each(PRIVATE_ROUTES)('%s', async (pattern) => {
       for (const viewport of VIEWPORTS) {
         const { page, errors } = await pool.get(viewport)
-        const { folderId, fileId, songId, generationId } = await seeded()
-        const routeId = pattern.startsWith('/canciones/') ? songId : pattern.startsWith('/peticiones/generaciones/') ? generationId : 'okShortVid1'
+        const { folderId, fileId, songId, generationId, workDayId } = await seeded()
+        const routeId = pattern.startsWith('/canciones/') ? songId : pattern.startsWith('/peticiones/generaciones/') ? generationId : pattern.startsWith('/calendario/') ? workDayId : 'okShortVid1'
         const path = pattern.replace(':folderId', folderId).replace(':fileId', fileId).replace(':id', routeId)
         for (const theme of THEMES) await audit(page, errors, path, theme, viewport)
       }

@@ -327,9 +327,13 @@ describe('calendario · móvil y temas', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
     const shortInForm = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('main button, main a, main input:not([type="checkbox"]):not([type="radio"]), main select')]
       .filter(el => el.offsetParent !== null)
-      .map(el => ({ name: el.getAttribute('aria-label') ?? el.textContent?.trim() ?? el.id, height: Math.round(el.getBoundingClientRect().height) }))
+      // Un campo dentro de una etiqueta `.input` (el buscador de miembros) se toca en toda la etiqueta: se mide esa.
+      .map(el => ({ name: el.getAttribute('aria-label') ?? el.textContent?.trim() ?? el.id, height: Math.round((el.closest('label.input') ?? el).getBoundingClientRect().height) }))
       .filter(el => el.height < 44))
     expect(shortInForm).toEqual([])
+    // Regresión: al cargar la página directamente (SSR + hidratación), el selector de miembros aparece. La lista se pide
+    // solo en el navegador y, si servidor y navegador dibujan cosas distintas, el campo se quedaba sin dibujar.
+    await expect.poll(() => page.getByRole('combobox', { name: 'Miembros' }).isVisible()).toBe(true)
     await page.close()
   })
 
