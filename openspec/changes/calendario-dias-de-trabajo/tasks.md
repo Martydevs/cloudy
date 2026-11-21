@@ -125,4 +125,4 @@ browser: the editor role (covered by the e2e suite) and the lazy loading of the 
 
 ## 10. Final gate
 
-- [x] 10.1 Full e2e, browser checks and `openspec validate calendario-dias-de-trabajo --strict`. **Pending.**
+- [x] 10.1 Full e2e, browser checks and `openspec validate calendario-dias-de-trabajo --strict`.
