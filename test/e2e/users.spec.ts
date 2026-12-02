@@ -20,7 +20,13 @@ describe('US4 · gestión de usuarios', () => {
     adminEmail = (await signedInAs(adminPage, 'admin', 'us4-admin')).email
   })
 
-  it('el pendiente aparece destacado, con el contador en el menú, y se activa como editor', async () => {
+  it('el pendiente aparece destacado, con el contador en el menú, se activa como editor y su página lo anuncia sin recargar', async () => {
+    // La persona entra antes de la activación y se queda esperando en /pendiente.
+    const memberPage = await createPage()
+    await login(memberPage, member)
+    expect(new URL(memberPage.url()).pathname).toBe('/pendiente')
+    await expect.poll(() => memberPage.getByRole('heading', { name: 'Tu cuenta está pendiente de aprobación' }).isVisible()).toBe(true)
+
     // El contador llega por el pulso (≤ 5 s).
     await expect.poll(() => adminPage.getByRole('link', { name: /Usuarios/ }).innerText(), { timeout: 10_000 }).toMatch(/\d/)
 
@@ -34,10 +40,16 @@ describe('US4 · gestión de usuarios', () => {
     await expect.poll(() => adminPage.getByText('ya puede entrar como editor').isVisible()).toBe(true)
     await expect.poll(() => memberRow().getByText('Activo', { exact: true }).isVisible()).toBe(true)
 
-    // El editor entra.
-    const memberPage = await createPage()
-    await login(memberPage, member)
-    expect(new URL(memberPage.url()).pathname).toBe('/')
+    // Su página sondea el estado de la cuenta (≤ 5 s): cambia sola, sin recargar ni volver a iniciar sesión.
+    await expect.poll(() => memberPage.getByRole('heading', { name: '¡Tu cuenta fue aprobada!' }).isVisible(), { timeout: 10_000 }).toBe(true)
+    expect(await memberPage.getByText('Ya puedes entrar a Cloudy como editor.').isVisible()).toBe(true)
+    // No se redirige sola: la persona decide cuándo entrar.
+    expect(new URL(memberPage.url()).pathname).toBe('/pendiente')
+    const enter = memberPage.getByRole('button', { name: 'Entrar a Cloudy' })
+    await expect.poll(() => enter.evaluate(el => el === document.activeElement)).toBe(true)
+    await enter.click()
+    await memberPage.waitForURL(url => url.pathname === '/')
+    await expect.poll(() => memberPage.getByRole('link', { name: 'Archivos' }).first().isVisible()).toBe(true)
     await memberPage.close()
   })
 
@@ -51,10 +63,12 @@ describe('US4 · gestión de usuarios', () => {
     // El pulso del editor responde 403 y lo lleva a /pendiente sin que navegue.
     await memberPage.waitForURL(url => url.pathname === '/pendiente', { timeout: 10_000 })
     await expect.poll(() => memberPage.getByText('desactivada').isVisible()).toBe(true)
-    await memberPage.close()
 
     await memberRow().getByRole('button', { name: 'Reactivar' }).click()
     await expect.poll(() => memberRow().getByText('Activo', { exact: true }).isVisible()).toBe(true)
+    // La página desactivada también sondea: al reactivarla, lo dice sin recargar.
+    await expect.poll(() => memberPage.getByRole('heading', { name: 'Tu cuenta vuelve a estar activa' }).isVisible(), { timeout: 10_000 }).toBe(true)
+    await memberPage.close()
   })
 
   it('cambia el rol de editor a admin y de vuelta', async () => {

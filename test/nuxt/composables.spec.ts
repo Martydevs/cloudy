@@ -626,6 +626,114 @@ describe('usePulsePolling', () => {
   })
 })
 
+describe('useAccountWatch', () => {
+  const pending: Me = { user: me.user, profile: { ...me.profile, role: null, status: 'pending' } }
+  const meCalls = () => calls.filter(c => c.url === '/api/me').length
+  const tick = async (ms: number) => {
+    vi.advanceTimersByTime(ms)
+    await flush(10)
+  }
+  const visibility = (state: 'hidden' | 'visible') => {
+    Object.defineProperty(document, 'visibilityState', { value: state, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+  const online = (value: boolean) => {
+    Object.defineProperty(navigator, 'onLine', { value, configurable: true })
+    window.dispatchEvent(new Event(value ? 'online' : 'offline'))
+  }
+  const mountWatch = async () => {
+    let watcher!: ReturnType<typeof useAccountWatch>
+    const wrapper = await mountSuspended(defineComponent({
+      setup() {
+        watcher = useAccountWatch()
+        return () => h('div')
+      },
+    }))
+    return { wrapper, watcher }
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    useMe().me.value = structuredClone(pending)
+    mockApi('GET', '/api/me', pending)
+  })
+  afterEach(() => {
+    visibility('visible')
+    online(true)
+    vi.useRealTimers()
+    useMe().me.value = null
+  })
+
+  it('sondea cada 5 s con la pestaña visible, cada 30 s oculta, y nada sin conexión; al volver sondea de inmediato', async () => {
+    const { wrapper, watcher } = await mountWatch()
+    await tick(4900)
+    expect(meCalls()).toBe(0)
+    await tick(100)
+    expect(meCalls()).toBe(1)
+    await tick(5000)
+    expect(meCalls()).toBe(2)
+
+    visibility('hidden')
+    await flush()
+    await tick(25_000)
+    expect(meCalls()).toBe(2)
+    await tick(5000)
+    expect(meCalls()).toBe(3)
+
+    // Al volver a la pestaña no se espera al intervalo.
+    visibility('visible')
+    await flush(10)
+    expect(meCalls()).toBe(4)
+
+    online(false)
+    await flush()
+    await tick(20_000)
+    expect(meCalls()).toBe(4)
+    online(true)
+    await flush(10)
+    expect(meCalls()).toBe(5)
+    expect(watcher.approved.value).toBe(false)
+
+    // Desmontada, la página ya no sondea.
+    wrapper.unmount()
+    await tick(60_000)
+    expect(meCalls()).toBe(5)
+  })
+
+  it('al activarse la cuenta guarda el perfil, marca approved y se detiene', async () => {
+    const { wrapper, watcher } = await mountWatch()
+    mockApi('GET', '/api/me', me)
+    await tick(5000)
+    expect(watcher.approved.value).toBe(true)
+    expect(watcher.reactivated.value).toBe(false)
+    expect(useMe().profile.value).toMatchObject({ status: 'active', role: 'editor' })
+    await tick(60_000)
+    expect(meCalls()).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('si pasa a eliminada deja de sondear; una respuesta que llega tras cerrar la sesión se descarta', async () => {
+    const { wrapper, watcher } = await mountWatch()
+    mockApi('GET', '/api/me', { user: me.user, profile: { ...me.profile, role: null, status: 'removed' } })
+    await tick(5000)
+    expect(useMe().profile.value?.status).toBe('removed')
+    await tick(30_000)
+    expect(meCalls()).toBe(1)
+    expect(watcher.approved.value).toBe(false)
+    wrapper.unmount()
+
+    useMe().me.value = structuredClone(pending)
+    const second = await mountWatch()
+    mockApi('GET', '/api/me', me)
+    const request = second.watcher.poll()
+    useMe().clearMe()
+    await request
+    expect(useMe().me.value).toBeNull()
+    expect(second.watcher.approved.value).toBe(false)
+    second.wrapper.unmount()
+  })
+})
+
 describe('useUploadDialog', () => {
   it('abre en la carpeta indicada o en la raíz y avisa a las vistas', () => {
     const dialog = useUploadDialog()
