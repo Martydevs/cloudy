@@ -59,7 +59,7 @@ async function open(url: string) {
       fetchError.value = await songs.open(url)
       return
     }
-    // Antes de rastrear: una canción que no cabe en la cola no debe gastar crédito de Apify.
+    // Antes de pedir la letra: una canción que no cabe en la cola no debe costar una petición al servicio.
     if (queue.full.value) {
       fetchError.value = messages.songs.present.queueFull
       return

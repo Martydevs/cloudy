@@ -5,11 +5,9 @@ import { and, desc, eq, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import type { Song, SongDetail, SongHistoryItem, SongHistoryPage, SongPerson } from '#shared/types/api'
 import type { SongErrorCode } from '#shared/constants/songs'
-import { LYRICS_MAX_CHARS, LYRICS_MAX_LINES, SONG_ARTIST_MAX, SONG_ERROR_MESSAGES, SONG_SERVICE_MESSAGES, SONG_TITLE_MAX } from '#shared/constants/songs'
-import { parseLetrasUrl } from '#shared/validation/songs'
+import { LYRICS_MAX_CHARS, LYRICS_MAX_LINES, SONG_ERROR_MESSAGES, SONG_SERVICE_MESSAGES, SONG_TITLE_MAX } from '#shared/constants/songs'
 import { profiles, songs } from '../db/schema'
-import type { CrawledPage } from './lyrics-crawler'
-import { countLines, lyricsToHtml, parseLetrasHtml } from './lyrics-parser'
+import { countLines, lyricsToHtml } from './lyrics-parser'
 import { decodeCursor, encodeCursor } from './pagination'
 import type { ProfileRow } from './session'
 
@@ -18,9 +16,8 @@ export type SongRow = typeof songs.$inferSelect
 const STATUS: Record<SongErrorCode, [number, string]> = {
   not_configured: [503, 'Service Unavailable'],
   misconfigured: [502, 'Bad Gateway'],
-  quota: [503, 'Service Unavailable'],
   busy: [503, 'Service Unavailable'],
-  crawl_failed: [502, 'Bad Gateway'],
+  fetch_failed: [502, 'Bad Gateway'],
   no_lyrics: [404, 'Not Found'],
   lyrics_too_long: [422, 'Unprocessable Entity'],
   waking: [503, 'Service Unavailable'],
@@ -29,7 +26,7 @@ const STATUS: Record<SongErrorCode, [number, string]> = {
 
 /**
  * Error de Canciones con su código (`data.code`) y el texto en español; `message` reemplaza el texto por defecto y `status`
- * el estado (p. ej. `no_lyrics` es 404 al rastrear y 422 al generar la presentación).
+ * el estado (p. ej. `no_lyrics` es 404 al obtener la letra y 422 al generar la presentación).
  */
 export function songError(code: SongErrorCode, message: string = SONG_ERROR_MESSAGES[code], status?: 422) {
   const [defaultStatus, defaultMessage] = STATUS[code]
@@ -41,7 +38,7 @@ export function songNotFound() {
   return createError({ statusCode: 404, statusMessage: 'No encontrado', message: SONG_SERVICE_MESSAGES.songNotFound })
 }
 
-// ---------------------------------------------------------------- letra rastreada
+// ---------------------------------------------------------------- letra obtenida (`extractLyrics` en cloudy-api.ts)
 
 export interface SongContent {
   title: string
@@ -56,7 +53,7 @@ export function titleFromUrl(url: string): string {
   return words ? words[0]!.toUpperCase() + words.slice(1) : 'Canción'
 }
 
-/** ≤ 300 líneas y ≤ 500 000 caracteres de HTML (FR-035): la única regla, para rastrear y para generar, suelta o en lote. */
+/** ≤ 300 líneas y ≤ 500 000 caracteres de HTML (FR-035): la única regla, para obtener la letra y para generar, suelta o en lote. */
 export function lyricsWithinLimits(stanzas: string[][]): boolean {
   return countLines(stanzas) <= LYRICS_MAX_LINES && lyricsToHtml(stanzas).length <= LYRICS_MAX_CHARS
 }
@@ -66,36 +63,14 @@ export function assertLyricsWithinLimits(stanzas: string[][]): void {
   if (!lyricsWithinLimits(stanzas)) throw songError('lyrics_too_long')
 }
 
-/**
- * Lo rastreado → contenido guardable, o `no_lyrics` (FR-009: nada se escribe sin una letra completa). Letras.com redirige un
- * enlace de canción inexistente a **otra** canción con `200` (research D2, T003): si la dirección final no es la pedida,
- * tampoco hay letra.
- */
-export function readCrawledSong(page: CrawledPage, url: string): SongContent {
-  if (page.status === 404 || page.status === 410) throw songError('no_lyrics')
-  if (page.status !== null && page.status >= 400) throw songError('crawl_failed')
-  if (page.finalUrl) {
-    const final = parseLetrasUrl(page.finalUrl)
-    if (!final.ok || final.url !== url) throw songError('no_lyrics')
-  }
-  const parsed = page.html ? parseLetrasHtml(page.html) : null
-  if (!parsed) throw songError('no_lyrics')
-  assertLyricsWithinLimits(parsed.stanzas)
-  return {
-    title: parsed.title?.slice(0, SONG_TITLE_MAX).trim() || titleFromUrl(url).slice(0, SONG_TITLE_MAX),
-    artist: parsed.artist?.slice(0, SONG_ARTIST_MAX).trim() || null,
-    stanzas: parsed.stanzas,
-  }
-}
-
 // ---------------------------------------------------------------- escrituras
 
 /**
- * Guarda una canción recién rastreada y la sube al inicio del historial en la misma sentencia (`INSERT … ON CONFLICT
+ * Guarda una canción recién obtenida y la sube al inicio del historial en la misma sentencia (`INSERT … ON CONFLICT
  * (source_url) DO UPDATE`): si otra persona la guardó mientras tanto, queda una sola fila (research D6). La hora es la
  * del servidor (milisegundos), la misma precisión que viaja en el cursor del historial.
  */
-export async function saveCrawledSong(url: string, content: SongContent, profile: Pick<ProfileRow, 'userId'>): Promise<SongRow> {
+export async function saveFetchedSong(url: string, content: SongContent, profile: Pick<ProfileRow, 'userId'>): Promise<SongRow> {
   const now = new Date()
   const db = useDb()
   const [[row]] = await db.batch([
@@ -107,7 +82,7 @@ export async function saveCrawledSong(url: string, content: SongContent, profile
       })
       .returning(),
   ])
-  if (!row) throw songError('crawl_failed')
+  if (!row) throw songError('fetch_failed')
   return row
 }
 
@@ -126,7 +101,7 @@ export async function findSong(id: string): Promise<SongRow | undefined> {
   return row
 }
 
-/** **Volver a obtener la letra** (FR-010): solo se llama con una letra válida; si el rastreo falló, la fila no cambia. */
+/** **Volver a obtener la letra** (FR-010): solo se llama con una letra válida; si no se pudo obtener, la fila no cambia. */
 export async function replaceLyrics(id: string, content: SongContent): Promise<SongRow | undefined> {
   const [row] = await useDb()
     .update(songs)

@@ -107,7 +107,7 @@ export default defineEventHandler(async (event): Promise<CleanupReport> => {
   }
 
   // 6. Canciones huérfanas (feature 006, FR-034, research D13): fuera del historial, en ninguna colección y sin cambios en 30
-  // días. La letra guardada ahorra rastreos de pago: se conserva más que los videos.
+  // días. La letra guardada evita volver a pedirla al servicio: se conserva más que los videos.
   for (;;) {
     const orphans = await db.delete(songs)
       .where(sql`${songs.id} IN (

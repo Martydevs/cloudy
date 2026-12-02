@@ -2,7 +2,7 @@
 // `cloudyApiUrl`/`cloudyApiKey` y llama al servicio; los endpoints `/api/youtube/**` y `/api/songs/**` usan sus funciones.
 // La clave nunca sale en una respuesta ni en un registro: los fallos se registran solo con llamada, estado HTTP y código.
 //
-// El servicio expone sus rutas sin versión bajo `/api` (`/api/videos/{id}`, `/api/jobs`, `/api/lyrics/pptx`…) y
+// El servicio expone sus rutas sin versión bajo `/api` (`/api/videos/{id}`, `/api/jobs`, `/api/lyrics/extract`, `/api/lyrics/pptx`…) y
 // `/healthz` en la raíz. Tiene un solo motor de descargas (pytubefix): no hay respaldo que probar.
 import type { H3Event } from 'h3'
 import { createError, setResponseHeader } from 'h3'
@@ -21,9 +21,10 @@ import {
   YOUTUBE_SERVICE_FAILED,
   YOUTUBE_SERVICE_MESSAGES as MSG,
 } from '#shared/constants/youtube'
-import type { SongPresentationItemError } from '#shared/constants/songs'
-import { SONG_FONT_COLOR, SONG_SERVICE_MESSAGES } from '#shared/constants/songs'
-import { songError } from './songs'
+import type { SongErrorCode, SongPresentationItemError } from '#shared/constants/songs'
+import { SONG_ARTIST_MAX, SONG_FONT_COLOR, SONG_SERVICE_MESSAGES, SONG_TITLE_MAX } from '#shared/constants/songs'
+import type { SongContent } from './songs'
+import { assertLyricsWithinLimits, songError, titleFromUrl } from './songs'
 import { readZipEntry, withoutZipEntry } from './zip'
 
 /**
@@ -31,12 +32,13 @@ import { readZipEntry, withoutZipEntry } from './zip'
  * una en una y queda por debajo de los 120 s de la función en Vercel. Ese margen depende de que el servicio reparta con el
  * LLM bajo un solo plazo de 45 s para todo el lote (`LYRICS_BATCH_DEADLINE_SECONDS` en Railway; después usa el reparto de
  * respaldo): arranque en frío (~50 s) + 45 s + 3 renders ≈ 100 s. Si ese plazo sube en Railway, hay que revisar este presupuesto.
+ * `lyrics`: el servicio se rinde con Letras.com a los 20 s; 30 s dejan margen para la red.
  */
-export const CLOUDY_API_TIMEOUTS = { ping: 5_000, job: 10_000, probe: 20_000, create: 45_000, pptx: 90_000, pptxBatch: 110_000 } as const
+export const CLOUDY_API_TIMEOUTS = { ping: 5_000, job: 10_000, probe: 20_000, create: 45_000, lyrics: 30_000, pptx: 90_000, pptxBatch: 110_000 } as const
 /** Segundos que se sugieren al cliente cuando la cola del servicio está llena. */
 export const QUEUE_RETRY_AFTER = 30
 
-type Call = 'ping' | 'video' | 'job' | 'cancel' | 'create' | 'pptx' | 'pptxBatch'
+type Call = 'ping' | 'video' | 'job' | 'cancel' | 'create' | 'lyrics' | 'pptx' | 'pptxBatch'
 
 interface ServiceDetail {
   code?: unknown
@@ -114,10 +116,48 @@ function serviceFailed(code: string) {
   return createError({ statusCode: 502, statusMessage: 'Bad Gateway', message: MSG[cause], data: { code: YOUTUBE_SERVICE_FAILED, cause } })
 }
 
+/**
+ * Códigos de `POST /api/lyrics/extract` → código de Canciones. Se decide por `detail.code`, nunca por el mensaje (en inglés
+ * y con detalles del servicio).
+ */
+const LYRICS_ERRORS: Record<string, SongErrorCode> = {
+  unauthorized: 'misconfigured',
+  song_not_found: 'no_lyrics',
+  lyrics_not_found: 'no_lyrics',
+  lyrics_too_long: 'lyrics_too_long',
+  invalid_url: 'invalid',
+  unsupported_provider: 'invalid',
+  disallowed_destination: 'invalid',
+  request_too_large: 'invalid',
+  upstream_rate_limited: 'busy',
+  upstream_access_denied: 'fetch_failed',
+  upstream_unavailable: 'fetch_failed',
+  upstream_invalid_response: 'fetch_failed',
+  upstream_timeout: 'fetch_failed',
+  extraction_failed: 'fetch_failed',
+}
+
+/** Código de Canciones de un fallo al obtener la letra. */
+function lyricsFailure({ status, code }: Pick<Failure, 'status' | 'code'>): SongErrorCode {
+  const known = code && Object.hasOwn(LYRICS_ERRORS, code) ? LYRICS_ERRORS[code] : undefined
+  if (known) return known
+  // Un 404 sin código conocido es el de FastAPI: el servicio desplegado todavía no tiene la ruta. No es «sin letra».
+  if (status === 401 || status === 403 || status === 404) return 'misconfigured'
+  // 422 sin código conocido es la lista de validación de FastAPI; la petición la armamos nosotros.
+  if (status === 413 || status === 422) return 'invalid'
+  if (status === 429) return 'busy'
+  // 5xx sin código es la plataforma (servicio dormido o reiniciándose): vale reintentar. Con un código que aún no
+  // conocemos, el servicio respondió y no pudo con la página.
+  if (status >= 500 && !code) return 'waking'
+  return 'fetch_failed'
+}
+
 /** Traduce una respuesta de error del servicio a un `createError` en español. Siempre lanza. */
 function raise(failure: Failure, call: Call, event?: H3Event): never {
   const { status, code, detail } = failure
   console.warn(`[cloudy-api] ${call} ${describeFailure(failure)}`)
+
+  if (call === 'lyrics') throw songError(lyricsFailure(failure))
 
   // Presentaciones de Canciones (feature 006, research D9): errores con `data.code` y textos del servicio de presentaciones.
   if (call === 'pptx' || call === 'pptxBatch') {
@@ -320,6 +360,55 @@ export async function pingService(): Promise<YoutubeServiceHealth> {
     if (body?.status === 'degraded') return { state: 'down' }
   }
   return { state: 'waking' }
+}
+
+// ---------------------------------------------------------------- letra de una canción (POST /api/lyrics/extract)
+
+/** `stanzas` del servicio → estrofas guardables (líneas recortadas, vacías fuera), o `null` si no es `string[][]` con letra. */
+function toStanzas(value: unknown): string[][] | null {
+  if (!Array.isArray(value)) return null
+  const stanzas: string[][] = []
+  for (const stanza of value) {
+    if (!Array.isArray(stanza) || !stanza.every((line): line is string => typeof line === 'string')) return null
+    const lines = stanza.map(line => line.trim()).filter(line => line !== '')
+    if (lines.length > 0) stanzas.push(lines)
+  }
+  return stanzas.length > 0 ? stanzas : null
+}
+
+/**
+ * Obtiene la letra de un enlace de canción ya validado con `parseLetrasUrl`: el servicio abre la página de Letras.com, la
+ * lee y devuelve las estrofas (nunca HTML). También comprueba que la página servida sea la canción pedida (Letras redirige
+ * un enlace inexistente a otra canción; el servicio responde `song_not_found`). Los fallos salen como errores de Canciones
+ * con `data.code`; aquí no se escribe nada.
+ */
+export async function extractLyrics(url: string): Promise<SongContent> {
+  let res: Response
+  try {
+    res = await request('/api/lyrics/extract', 'lyrics', { method: 'POST', body: { url }, timeoutMs: CLOUDY_API_TIMEOUTS.lyrics })
+  }
+  catch (error) {
+    const state = (error as { data?: { state?: string } }).data?.state
+    if (state === 'notConfigured') throw songError('not_configured')
+    throw songError('waking')
+  }
+  if (!res.ok) return fail(res, 'lyrics')
+
+  const raw = await res.json().catch(() => null) as Record<string, unknown> | null
+  const stanzas = raw && typeof raw === 'object' ? toStanzas(raw.stanzas) : null
+  if (!raw || !stanzas) {
+    // Un 200 que no sigue el contrato es un despliegue desalineado, no un fallo pasajero: no se ofrece reintentar.
+    console.warn('[cloudy-api] lyrics → shape')
+    throw songError('misconfigured')
+  }
+  // El servicio limita las líneas, no los caracteres del HTML que después se le envía para la presentación.
+  assertLyricsWithinLimits(stanzas)
+  return {
+    // El servicio no adivina: sin título en la página se deriva del enlace.
+    title: str(raw.title)?.slice(0, SONG_TITLE_MAX).trim() || titleFromUrl(url).slice(0, SONG_TITLE_MAX),
+    artist: str(raw.artist)?.slice(0, SONG_ARTIST_MAX).trim() || null,
+    stanzas,
+  }
 }
 
 // ---------------------------------------------------------------- presentaciones de Canciones (feature 006)

@@ -1,6 +1,6 @@
-// Canciones (feature 006, contracts/ui.md § Composables): obtener o abrir un enlace (rastrea solo si es nueva), la ficha de una canción
+// Canciones (feature 006, contracts/ui.md § Composables): obtener o abrir un enlace (pide la letra al servicio solo si es nueva), la ficha de una canción
 // y **Volver a obtener la letra** con confirmación. Los errores llegan al usuario solo por `serverMessage()`; los 5xx con código
-// (`not_configured`, `quota`, `busy`, `crawl_failed`, `waking`…) usan el texto de ese código como respaldo.
+// (`not_configured`, `busy`, `fetch_failed`, `waking`…) usan el texto de ese código como respaldo.
 import { FetchError } from 'ofetch'
 import type { MaybeRefOrGetter } from 'vue'
 import type { SongDetail, SongErrorCode, SongFetchResult } from '#shared/types/api'
@@ -19,10 +19,19 @@ export function songErrorStatus(error: unknown): number {
   return (error as { statusCode?: number } | null)?.statusCode ?? 0
 }
 
-/** Texto en español de un error de Canciones: el del servidor en 4xx; en 5xx, el de su código; 504 (plazo de Vercel), `timeout`. */
-export function songErrorMessage(error: unknown, fallback: string, timeout: string = fallback): string {
+/**
+ * Texto en español de un error de Canciones: el del servidor en 4xx; en 5xx, el de su código; 504 (plazo de Vercel), `timeout`.
+ * `byCode` son los textos por código: los de obtener la letra por defecto; las presentaciones pasan los suyos
+ * (`SONG_PRESENTATION_ERROR_MESSAGES`), porque `waking` o `invalid` nombran un servicio distinto en cada caso.
+ */
+export function songErrorMessage(
+  error: unknown,
+  fallback: string,
+  timeout: string = fallback,
+  byCode: Record<SongErrorCode, string> = SONG_ERROR_MESSAGES,
+): string {
   const code = songErrorCode(error)
-  const codeText = code ? SONG_ERROR_MESSAGES[code] : null
+  const codeText = code ? byCode[code] : null
   return serverMessage(error, songErrorStatus(error) === 504 ? timeout : codeText ?? fallback)
 }
 
@@ -30,7 +39,7 @@ export function songErrorMessage(error: unknown, fallback: string, timeout: stri
 export function isTransientSongError(error: unknown): boolean {
   const status = songErrorStatus(error)
   return status === 0 || status === 502 || status === 503 || status === 504
-    ? !['not_configured', 'misconfigured', 'quota', 'invalid'].includes(songErrorCode(error) ?? '')
+    ? !['not_configured', 'misconfigured', 'invalid'].includes(songErrorCode(error) ?? '')
     : false
 }
 
@@ -40,13 +49,13 @@ export function useSongs() {
   const { confirm } = useConfirm()
 
   /**
-   * Obtiene la canción del enlace (ya normalizado) sin navegar: rastrea solo si es nueva y entonces avisa «Letra obtenida».
+   * Obtiene la canción del enlace (ya normalizado) sin navegar: pide la letra al servicio solo si es nueva y entonces avisa «Letra obtenida».
    * Devuelve la canción, o el texto del error para mostrarlo junto al campo.
    */
   async function fetchSong(url: string): Promise<{ song: SongDetail, error: null } | { song: null, error: string }> {
     try {
-      const { song, crawled } = await api<SongFetchResult>('/api/songs/fetch', { method: 'POST', body: { url } })
-      if (crawled) toast.success(messages.songs.fetch.fetched)
+      const { song, fetched } = await api<SongFetchResult>('/api/songs/fetch', { method: 'POST', body: { url } })
+      if (fetched) toast.success(messages.songs.fetch.fetched)
       return { song, error: null }
     }
     catch (error) {
@@ -62,7 +71,7 @@ export function useSongs() {
     return null
   }
 
-  /** Confirma y vuelve a rastrear; la letra guardada solo cambia si el rastreo trae una letra válida (FR-010). */
+  /** Confirma y vuelve a pedir la letra; la guardada solo cambia si llega una letra válida (FR-010). */
   async function refreshLyrics(id: string): Promise<SongDetail | null> {
     const ok = await confirm({
       title: messages.songs.refresh.action,

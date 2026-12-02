@@ -24,9 +24,6 @@ export default defineNuxtConfig({
 
     cloudyApiUrl: '',
     cloudyApiKey: '',
-    apifyApiKey: '',
-    // Vacío = API de Apify; solo los e2e lo apuntan a su stub local (feature 006, research D14).
-    apifyBaseUrl: '',
 
     openrouterApikey: '',
     // Vacío = API de OpenRouter; solo los e2e lo apuntan a un stub local.

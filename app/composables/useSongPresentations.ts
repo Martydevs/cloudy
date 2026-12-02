@@ -4,7 +4,7 @@
 // y los `objectURL` no son serializables: van en mapas del módulo. Al terminar, el archivo se conserva para **Descargar de
 // nuevo** (el navegador puede bloquear descargas seguidas) y se libera al **Descartar**.
 import type { SongPresentationMeta } from '#shared/types/api'
-import { SONG_PRESENTATION_TIMEOUT_MS } from '#shared/constants/songs'
+import { SONG_PRESENTATION_ERROR_MESSAGES, SONG_PRESENTATION_TIMEOUT_MS } from '#shared/constants/songs'
 
 export type PresentationStatus = 'queued' | 'running' | 'done' | 'failed' | 'canceled'
 
@@ -98,7 +98,7 @@ export function useSongPresentations() {
       await readBlobError(error)
       patch(item.songId, {
         status: 'failed',
-        error: songErrorMessage(error, m.failed, m.timeout),
+        error: songErrorMessage(error, m.failed, m.timeout, SONG_PRESENTATION_ERROR_MESSAGES),
         errorCode: songErrorCode(error),
         retryable: isTransientSongError(error),
       })

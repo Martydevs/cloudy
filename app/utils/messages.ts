@@ -255,8 +255,7 @@ export const messages = {
       fetched: 'Letra obtenida',
       failed: `No pudimos obtener la letra. ${RETRY}`,
       noLyrics: SONG_ERROR_MESSAGES.no_lyrics,
-      crawlFailed: SONG_ERROR_MESSAGES.crawl_failed,
-      quota: SONG_ERROR_MESSAGES.quota,
+      fetchFailed: SONG_ERROR_MESSAGES.fetch_failed,
       busy: SONG_ERROR_MESSAGES.busy,
       notConfigured: SONG_ERROR_MESSAGES.not_configured,
       tooLong: SONG_ERROR_MESSAGES.lyrics_too_long,
@@ -264,7 +263,7 @@ export const messages = {
     },
     refresh: {
       action: 'Volver a obtener la letra',
-      confirm: '¿Volver a obtener la letra? Reemplaza la guardada si el nuevo rastreo tiene éxito.',
+      confirm: '¿Volver a obtener la letra? Reemplaza la guardada si se obtiene la nueva.',
       confirmLabel: 'Volver a obtener',
       done: 'Letra actualizada',
       failed: `No pudimos volver a obtener la letra. La guardada no cambió. ${RETRY}`,

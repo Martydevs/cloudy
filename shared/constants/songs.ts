@@ -43,16 +43,15 @@ export const SONG_PRESENTATION_ITEM_MESSAGES: Record<SongPresentationItemError, 
 export type SongErrorCode =
   | 'not_configured'
   | 'misconfigured'
-  | 'quota'
   | 'busy'
-  | 'crawl_failed'
+  | 'fetch_failed'
   | 'no_lyrics'
   | 'lyrics_too_long'
   | 'waking'
   | 'invalid'
 
 export const SONG_ERROR_CODES: readonly SongErrorCode[] = [
-  'not_configured', 'misconfigured', 'quota', 'busy', 'crawl_failed', 'no_lyrics', 'lyrics_too_long', 'waking', 'invalid',
+  'not_configured', 'misconfigured', 'busy', 'fetch_failed', 'no_lyrics', 'lyrics_too_long', 'waking', 'invalid',
 ]
 
 /** Motivos de rechazo de un enlace pegado (`parseLetrasUrl`, research D6). */
@@ -67,27 +66,38 @@ export const SONG_URL_MESSAGES: Record<SongUrlReason, string> = {
   not_song: 'Ese enlace no es de una canción. Abre la canción en Letras.com y copia su enlace.',
 }
 
-/** Respuestas del servidor al obtener la letra (rastreo con Apify, research D2). */
+/** Respuestas del servidor al obtener la letra (`POST /api/lyrics/extract` de `cloudy-api`). */
 export const SONG_ERROR_MESSAGES: Record<SongErrorCode, string> = {
-  not_configured: 'El rastreo de letras no está configurado. Avisa a un administrador.',
-  misconfigured: 'El servicio de rastreo no está bien configurado. Avisa a un administrador.',
-  quota: 'Se agotó el crédito del servicio de rastreo. Avisa a un administrador.',
-  busy: 'El servicio de rastreo está ocupado. Intenta de nuevo en un momento.',
-  crawl_failed: 'No pudimos leer la página de la canción. Intenta de nuevo en un momento.',
+  not_configured: 'El servicio de letras no está configurado. Avisa a un administrador.',
+  misconfigured: 'El servicio de letras no está bien configurado. Avisa a un administrador.',
+  busy: 'El servicio de letras está ocupado. Intenta de nuevo en un momento.',
+  fetch_failed: 'No pudimos leer la página de la canción. Intenta de nuevo en un momento.',
   no_lyrics: 'No encontramos una letra en ese enlace.',
   lyrics_too_long: 'Eso no parece una canción: la letra pasa de 300 líneas.',
-  waking: 'El servicio de presentaciones está despertando o no responde. Reintenta en un momento.',
-  invalid: 'El servicio de presentaciones no aceptó la petición. Inténtalo de nuevo.',
+  waking: 'El servicio de letras está despertando o no responde. Reintenta en un momento.',
+  invalid: 'El servicio de letras no aceptó la petición. Inténtalo de nuevo.',
 }
 
 /** Respuestas del servidor al generar la presentación (servicio `cloudy-api`, research D9). */
 export const SONG_SERVICE_MESSAGES = {
   notConfigured: 'El servicio de presentaciones no está configurado. Avisa a un administrador.',
   misconfigured: 'El servicio de presentaciones no está bien configurado. Avisa a un administrador.',
-  waking: SONG_ERROR_MESSAGES.waking,
-  invalid: SONG_ERROR_MESSAGES.invalid,
+  waking: 'El servicio de presentaciones está despertando o no responde. Reintenta en un momento.',
+  invalid: 'El servicio de presentaciones no aceptó la petición. Inténtalo de nuevo.',
   noLyrics: 'La letra guardada no tiene contenido. Vuelve a obtenerla.',
   tooLong: SONG_ERROR_MESSAGES.lyrics_too_long,
   songNotFound: 'Esa canción ya no existe.',
   batchFailed: 'No se pudo generar ninguna de las presentaciones.',
 } as const
+
+/**
+ * Texto por código cuando el fallo es de una presentación: el cliente muestra el texto del código en los 5xx (no el del
+ * servidor), y los códigos que comparten letra y presentación nombran aquí el servicio de presentaciones.
+ */
+export const SONG_PRESENTATION_ERROR_MESSAGES: Record<SongErrorCode, string> = {
+  ...SONG_ERROR_MESSAGES,
+  not_configured: SONG_SERVICE_MESSAGES.notConfigured,
+  misconfigured: SONG_SERVICE_MESSAGES.misconfigured,
+  waking: SONG_SERVICE_MESSAGES.waking,
+  invalid: SONG_SERVICE_MESSAGES.invalid,
+}

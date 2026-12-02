@@ -395,7 +395,7 @@ export interface SongDetail extends Song {
   createdAt: string
   updatedAt: string
 }
-export interface SongFetchResult { song: SongDetail, crawled: boolean }
+export interface SongFetchResult { song: SongDetail, fetched: boolean }
 
 export interface SongCollection {
   id: string

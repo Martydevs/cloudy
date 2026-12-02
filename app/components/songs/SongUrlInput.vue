@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Campo grande para pegar el enlace de una canción de Letras.com (feature 006, FR-004–FR-006, contracts/ui.md). Valida con
-// `songUrlSchema` (la regla `parseLetrasUrl` de `shared/`) y emite el enlace ya normalizado. Durante el rastreo muestra la
+// `songUrlSchema` (la regla `parseLetrasUrl` de `shared/`) y emite el enlace ya normalizado. Durante la búsqueda muestra la
 // espera; un error del servidor (`error`) aparece junto al campo y el texto pegado se conserva. El interruptor «Agregar a la
 // cola» (`v-model:batchMode`) cambia la acción del envío de «Ver letra» a «Agregar» (a la cola del .zip); quien lo usa decide qué
 // hacer con el enlace.

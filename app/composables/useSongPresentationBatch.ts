@@ -10,6 +10,7 @@ import type { SongPresentationBatchItem } from '#shared/types/api'
 import {
   SONG_PRESENTATION_BATCH_MAX,
   SONG_PRESENTATION_BATCH_TIMEOUT_MS,
+  SONG_PRESENTATION_ERROR_MESSAGES,
   SONG_PRESENTATION_ITEM_ERRORS,
   SONG_PRESENTATION_ITEM_MESSAGES,
   SONG_PRESENTATION_ZIP_NAME,
@@ -115,7 +116,7 @@ export function useSongPresentationBatch() {
       return {
         ok: false,
         items: toResults(data?.items),
-        error: songErrorMessage(error, m.failed, m.timeout),
+        error: songErrorMessage(error, m.failed, m.timeout, SONG_PRESENTATION_ERROR_MESSAGES),
         retryable: isTransientSongError(error),
       }
     }
