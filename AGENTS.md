@@ -105,9 +105,9 @@ hover. Check every screen at 360 px and ≥ 1280 px.
 **IV. Code quality** — `<script setup lang="ts">`, Composition API, small single-purpose components,
 logic in composables. No `any` without a justifying comment. Shared rules live once in `shared/`.
 Every endpoint validates input and calls the session/role guard server-side — hiding UI is not
-authorization. Neon Auth, storage, AI, the `cloudy-api` service (YouTube downloads and lyrics presentations), Apify (lyrics crawling) and background work are
-accessed **only** through `server/utils/auth.ts`, `server/utils/storage.ts`, `server/ai/` (via `server/utils/prayer-images.ts` and `server/utils/prayer-transcripts.ts`), `server/utils/cloudy-api.ts`,
-`server/utils/lyrics-crawler.ts` (the only importer of `apify-client`) and `server/utils/background.ts`. No demo code, dead code or secrets. Typecheck and build must pass.
+authorization. Neon Auth, storage, AI, the `cloudy-api` service (YouTube downloads, lyrics extraction and lyrics presentations) and background work are
+accessed **only** through `server/utils/auth.ts`, `server/utils/storage.ts`, `server/ai/` (via `server/utils/prayer-images.ts` and `server/utils/prayer-transcripts.ts`), `server/utils/cloudy-api.ts`
+and `server/utils/background.ts`. No demo code, dead code or secrets. Typecheck and build must pass.
 Forms validate with a zod schema from `app/utils/form-schemas.ts` through `useFormSchema` — never `useRegle`/`useRegleSchema`
 directly (`test/unit/architecture.spec.ts` enforces it). Schemas mirror `shared/validation` (messages and limits come from there);
 the server stays the authority and `test/nuxt/form-schemas.spec.ts` checks both agree.
@@ -163,9 +163,8 @@ files: set the same names per environment in the project settings.
 `NUXT_NEON_AUTH_COOKIE_SECRET`, `NUXT_AWS_ENDPOINT_URL_S3`, `NUXT_AWS_ACCESS_KEY_ID`,
 `NUXT_AWS_SECRET_ACCESS_KEY`, `NUXT_AWS_REGION`, `NUXT_S3_BUCKET`, `NUXT_PUBLIC_SITE_URL`,
 `NUXT_OPENROUTER_APIKEY` (empty = Peticiones answers "not configured"), `NUXT_OPENROUTER_BASE_URL` (empty = OpenRouter; e2e only),
-`NUXT_CLOUDY_API_URL` + `NUXT_CLOUDY_API_KEY` (YouTube download and lyrics presentation service; empty = the pages answer "not configured"; e2e point the URL
-at `test/e2e/setup/cloudy-api-stub.ts`), `NUXT_APIFY_API_KEY` (lyrics crawling; empty = "not configured") + `NUXT_APIFY_BASE_URL` (empty = Apify;
-e2e → `test/e2e/setup/apify-stub.ts`), `CRON_SECRET`, `NUXT_RATE_LIMIT_SALT`. `NUXT_NEON_JWKS_URL` is present but intentionally unused in v1. There is no Neon Realtime
+`NUXT_CLOUDY_API_URL` + `NUXT_CLOUDY_API_KEY` (YouTube downloads, lyrics extraction and lyrics presentations; empty = the pages answer "not configured"; e2e point the URL
+at `test/e2e/setup/cloudy-api-stub.ts`), `CRON_SECRET`, `NUXT_RATE_LIMIT_SALT`. `NUXT_NEON_JWKS_URL` is present but intentionally unused in v1. There is no Neon Realtime
 config: "realtime" is client polling (`/api/realtime/pulse`).
 Never print or commit their values.
 
@@ -234,7 +233,7 @@ Never print or commit their values.
   such as `okShortVid1`, `privateVid1`, `tooLongVid1`, `lowResVid01`; `setCloudyStubState('asleep')`) and serve `i.ytimg.com`
   thumbnails from a fixture with `routeYoutubeThumbnails(page)` and the embed iframe from a local page with `routeYoutubeEmbed(page)`.
 - cloudy-api routes: the service exposes **unversioned** routes under `/api` (`/api/videos/{id}`, `/api/jobs`, `/api/jobs/{id}`,
-  `/api/jobs/{id}/file`, `/api/lyrics/pptx`, `/api/lyrics/pptx/batch`) and `/healthz` at the root; the old `/v1/*` and `/v2/*` answer 404.
+  `/api/jobs/{id}/file`, `/api/lyrics/extract`, `/api/lyrics/pptx`, `/api/lyrics/pptx/batch`) and `/healthz` at the root; the old `/v1/*` and `/v2/*` answer 404.
   `NUXT_CLOUDY_API_URL` is just the origin (no `/v1` suffix). There is a single download engine (pytubefix): `server/utils/cloudy-api.ts`
   never retries on another prefix and the browser never re-creates failed videos by itself (no `engine` field, no `?engine=`). When the
   service answers a 5xx **with** `detail.code` on a probe or a job creation, the server answers **502**
@@ -272,19 +271,31 @@ Never print or commit their values.
   read `error.value.statusCode` / `error.value.data.data.code`. And `serverMessage(error, fallback, byStatus)` only uses
   `byStatus` for 4xx: name a 503 explicitly (e.g. `messages.youtube.service.waking`).
 - Canciones: a pasted Letras.com link is validated by `parseLetrasUrl` (`shared/validation/songs.ts`, the server-side SSRF guard) and
-  normalized to `https://letras.com/<artist>/<song>` (`songs.source_url` is UNIQUE). Only a **new** link or **Volver a obtener la letra** runs the Apify
-  actor `apify/rag-web-browser` (it costs credit, ~20 s): `lyrics-crawler.ts` calls it with `timeoutSecs: 60` (the SDK timeout is per HTTP request and
-  `waitForFinish` long-polls up to 55 s) and `log: null` (no extra calls, no actor log lines in ours). Letras.com redirects a nonexistent song link to a
-  **different** song with `200`: the endpoint compares the crawled `finalUrl` with the requested link and answers `no_lyrics` if they differ. Lyrics are
+  normalized to `https://letras.com/<artist>/<song>` (`songs.source_url` is UNIQUE). Only a **new** link or **Volver a obtener la letra** asks `cloudy-api`
+  for the lyrics (change `lyrics-extraction-cloudy-api`; there is no Apify, no per-song cost and no HTML parsing on our side any more):
+  `extractLyrics(url)` in `server/utils/cloudy-api.ts` calls `POST /api/lyrics/extract { url }` (`CLOUDY_API_TIMEOUTS.lyrics` = 30 s; the service gives up
+  on Letras.com after 20 s) and returns `{ title, artist, stanzas }`. It validates `stanzas` (a 200 off contract is `misconfigured`, logged as
+  `[cloudy-api] lyrics → shape`), falls back to `titleFromUrl` when the page states no title, and still runs `assertLyricsWithinLimits` (the service
+  enforces 300 lines, not the 500 000 characters of rebuilt HTML). Errors are chosen by `detail.code`, never by the message: `song_not_found` /
+  `lyrics_not_found` → `no_lyrics` (Letras.com redirects a nonexistent song link to a **different** song with `200`; the service detects it and answers
+  `song_not_found`), `lyrics_too_long`, `upstream_rate_limited` → `busy`, the other coded 5xx (`upstream_*`, `extraction_failed`) → `fetch_failed`,
+  `unauthorized` or a code-less 403/404 (the deployed service lacks the route) → `misconfigured`, link/validation rejections → `invalid`, and a network
+  failure, timeout or code-less 5xx (Railway asleep) → `waking`. The `quota` code no longer exists and the old `crawl_failed` / `crawled` /
+  `saveCrawledSong` are `fetch_failed` / `SongFetchResult.fetched` / `saveFetchedSong` (`architecture.spec.ts` rejects any `crawl` in `app/`, `server/`,
+  `shared/`). **Copy by service**: `SONG_ERROR_MESSAGES` (lyrics) says «servicio de letras», `SONG_SERVICE_MESSAGES` (presentations) «servicio de
+  presentaciones»; the browser shows the text of the code on a 5xx, so presentation composables pass `SONG_PRESENTATION_ERROR_MESSAGES` to
+  `songErrorMessage` (4th argument) or a sleeping service would be named wrong. A failed fetch or refresh writes nothing. Lyrics are
   stored as `string[][]` (stanzas → lines), **never HTML**; `lyricsToHtml` rebuilds escaped HTML for the service on every generation and the UI shows
   plain text (no `v-html`). The `.pptx` (tens of KB) goes through `POST /api/songs/[id]/pptx` because the service key cannot leave the server: it is
   the **only** bounded exception to "never stream binaries through server functions"; presentations are not stored. Font colour is fixed white
   (`SONG_FONT_COLOR`). The browser generates presentations **one at a time** (`useSongPresentations`, queue in `useState('songs-presentations')`
   driven by `pump`; `AbortController`s and `objectURL`s in module maps; `$api` has no `.raw`, so headers are read in `onResponse`, and a `Blob`
   error body is parsed back into `response._data`). Functions run up to 120 s (`nitro.vercel.functions.maxDuration`); a `504` counts as transient.
-  The daily cleanup deletes songs out of the history, in no collection and unchanged for 30 days. E2E run against the Apify stub (scenario slugs
-  `sin-letra`, `muy-larga`, `fallo-del-run`, `sin-credito`, `redirige`, `con-tildes`; `letrasUrl(slug)`) and the `cloudy-api` stub's
-  `POST /api/lyrics/pptx` (titles containing `vacia`, `demasiado larga`, `respaldo`).
+  The daily cleanup deletes songs out of the history, in no collection and unchanged for 30 days. E2E run against the `cloudy-api` stub: its
+  `POST /api/lyrics/extract` picks the scenario from the link's last segment (`LYRICS_SCENARIOS` in `test/e2e/setup/constants.ts`: `sin-letra` → 422
+  `lyrics_not_found`, `muy-larga` → 422 `lyrics_too_long`, `redirige` → 404 `song_not_found`, `fallo-del-run` → 502 `upstream_unavailable`, `ocupado` →
+  503 `upstream_rate_limited`, `con-tildes`; `letrasUrl(slug)`; the real song comes from `test/e2e/setup/letras-song.json`) and records each link in
+  `cloudyStubCalls().lyricsExtracts`, and its `POST /api/lyrics/pptx` picks it from the title (containing `vacia`, `demasiado larga`, `respaldo`).
 - Peticiones: the grid lists **approved** guest images (`files ⋈ guest_submissions`, `status = 'approved'`), ordered and filtered by `guest_submissions.reviewed_at`
   (approval date), keyset cursor, 12 per page; guest photos have **no thumbnail**, so each card sets `src` only when it enters the viewport. The card shows sender, dates and note only
   (the transcript is shown in the review modal, see "Review before generating" below). `POST /api/peticiones/imagenes` takes `{ fileIds }` (1–4 distinct UUIDs); the server re-checks that each id
