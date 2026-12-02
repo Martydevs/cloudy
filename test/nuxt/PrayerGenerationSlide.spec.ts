@@ -17,7 +17,7 @@ const item = (changes: Partial<PrayerImageItem> = {}): PrayerImageItem =>
   ({ key: 'img-1', index: 1, fileIds, generationId: 'gen-1', status: 'queued', ...changes })
 
 const slide = (changes: Partial<Slide> = {}): Slide =>
-  ({ key: 'g-2', index: 2, fileIds, image: null, state: 'unfinished', item: null, ...changes })
+  ({ key: 'g-2', index: 2, fileIds, image: null, state: 'unfinished', item: null, replacing: null, requests: [], ...changes })
 
 const ready = (changes: Partial<Slide> = {}) => slide({ state: 'ready', image: generated(1, { fileIds }), ...changes })
 
@@ -31,6 +31,49 @@ enableAutoUnmount(afterEach)
 
 afterEach(() => {
   vi.restoreAllMocks()
+})
+
+describe('PrayerGenerationSlide: «Generar de nuevo»', () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(false)
+  })
+
+  it.each([
+    ['queued', 'En cola para generar de nuevo. La imagen actual se queda hasta que la nueva esté lista.'],
+    ['running', 'Generando de nuevo… la imagen actual se reemplaza al terminar.'],
+  ] as const)('%s: la imagen actual sigue debajo de un velo con el estado y «Cancelar»', async (status, hint) => {
+    const wrapper = await mountSlide(ready({ replacing: item({ status, replaceImageId: generated(1).id }) }))
+    expect(wrapper.get('img').attributes('src')).toBe(generated(1).previewUrl)
+    expect(wrapper.get('[data-replacing] [role="status"]').text()).toBe(hint)
+    await buttonsWithText(wrapper, 'Cancelar')[0]!.trigger('click')
+    expect(wrapper.emitted('cancel')).toHaveLength(1)
+  })
+
+  it('fallida: el motivo, «Reintentar» si sirve y «Descartar»; la imagen actual se conserva', async () => {
+    const wrapper = await mountSlide(ready({ replacing: item({ status: 'failed', error: 'Sin crédito.', retryable: true }) }))
+    expect(wrapper.find('img').exists()).toBe(true)
+    expect(wrapper.get('[role="alert"]').text()).toBe('Sin crédito. La imagen actual se conserva.')
+    await buttonsWithText(wrapper, 'Reintentar')[0]!.trigger('click')
+    await buttonsWithText(wrapper, 'Descartar')[0]!.trigger('click')
+    expect(wrapper.emitted('retry')).toHaveLength(1)
+    expect(wrapper.emitted('dismiss')).toHaveLength(1)
+
+    const final = await mountSlide(ready({ replacing: item({ status: 'failed', error: undefined, retryable: false }) }))
+    expect(final.get('[role="alert"]').text()).toContain('La imagen actual se conserva.')
+    expect(buttonsWithText(final, 'Reintentar')).toHaveLength(0)
+  })
+
+  it('cancelada: «Volver a poner en cola» y «Descartar»', async () => {
+    const wrapper = await mountSlide(ready({ replacing: item({ status: 'canceled' }) }))
+    expect(wrapper.get('[data-replacing] [role="status"]').text()).toBe('Cancelaste la imagen nueva. La actual se conserva.')
+    await buttonsWithText(wrapper, 'Volver a poner en cola')[0]!.trigger('click')
+    expect(wrapper.emitted('requeue')).toHaveLength(1)
+  })
+
+  it('sin nada en camino no hay velo', async () => {
+    const wrapper = await mountSlide(ready())
+    expect(wrapper.find('[data-replacing]').exists()).toBe(false)
+  })
 })
 
 describe('PrayerGenerationSlide', () => {

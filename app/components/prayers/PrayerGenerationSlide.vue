@@ -3,6 +3,9 @@
 // ocupando la caja de proporción fija del escenario, con un esqueleto hasta que carga y «Sin vista previa» si falla. En
 // cola o generándose: esqueleto y estado. Fallida: el motivo y **Reintentar** si sirve. Cancelada: **Volver a poner en
 // cola**. Sin terminar: qué pasó y **Generar las faltantes**. La página la monta con `:key` por diapositiva.
+// «Generar de nuevo»: con una imagen nueva en camino (`slide.replacing`), la actual sigue debajo de un velo con el estado
+// y **Cancelar**; si la nueva falla o se cancela, un aviso abajo con **Reintentar** / **Volver a poner en cola** y
+// **Descartar** (la imagen actual se conserva).
 import type { PrayerGenerationSlide } from '~/composables/usePrayerGeneration'
 
 const props = withDefaults(defineProps<{
@@ -17,6 +20,7 @@ const g = messages.prayers.generation
 const img = useTemplateRef<HTMLImageElement>('img')
 const loaded = ref(false)
 const failed = ref(false)
+const replacing = computed(() => props.slide.replacing ?? null)
 const alt = computed(() => g.slideAlt(props.slide.index, m.history.count(props.slide.fileIds.length)))
 
 // La imagen del SSR pudo terminar de cargar (o fallar) antes de hidratar: sus eventos ya pasaron.
@@ -48,6 +52,38 @@ onMounted(() => {
           @error="failed = true"
         >
       </template>
+
+      <!-- La imagen nueva en camino: la actual sigue visible debajo. `px-14`: los botones ‹ › del escenario. -->
+      <div
+        v-if="replacing && (replacing.status === 'queued' || replacing.status === 'running')"
+        class="absolute inset-0 flex flex-col items-center justify-center gap-2 overflow-y-auto bg-base-100/80 px-14 py-3 text-center sm:gap-3"
+        data-replacing
+      >
+        <span class="loading loading-spinner loading-md text-primary motion-reduce:animate-none" aria-hidden="true" />
+        <p class="max-w-sm font-medium" role="status">{{ replacing.status === 'queued' ? g.regenerate.queuedHint : g.regenerate.runningHint }}</p>
+        <button type="button" class="btn" @click="emit('cancel')">{{ m.cancel }}</button>
+      </div>
+      <div
+        v-else-if="replacing"
+        class="absolute inset-x-2 bottom-2 flex flex-col items-center gap-2 rounded-box bg-base-100/95 p-3 text-center shadow sm:inset-x-14"
+        data-replacing
+      >
+        <p v-if="replacing.status === 'failed'" class="max-w-md text-error" role="alert">
+          {{ replacing.error ?? m.failed }} {{ g.regenerate.failedHint }}
+        </p>
+        <p v-else class="max-w-md" role="status">{{ g.regenerate.canceledHint }}</p>
+        <div class="flex flex-wrap justify-center gap-2">
+          <button v-if="replacing.status === 'failed' && replacing.retryable" type="button" class="btn btn-primary" @click="emit('retry')">
+            <Icon name="lucide:refresh-cw" class="size-5" aria-hidden="true" />
+            {{ m.retry }}
+          </button>
+          <button v-if="replacing.status === 'canceled'" type="button" class="btn btn-primary" @click="emit('requeue')">
+            <Icon name="lucide:refresh-cw" class="size-5" aria-hidden="true" />
+            {{ m.regenerate }}
+          </button>
+          <button type="button" class="btn btn-ghost" @click="emit('dismiss')">{{ m.dismiss }}</button>
+        </div>
+      </div>
     </template>
 
     <div v-else-if="slide.state === 'queued' || slide.state === 'running'" class="relative size-full">

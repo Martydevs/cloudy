@@ -576,6 +576,21 @@ export const messages = {
       unfinishedHint: 'Esta imagen no llegó a generarse (se cerró la página o falló). Usa «Generar las faltantes».',
       unfinished: (n: number) => (n === 1 ? '1 imagen sin terminar' : `${n} imágenes sin terminar`),
       generateMissing: 'Generar las faltantes',
+      /** «Generar de nuevo»: una imagen nueva para la diapositiva, que reemplaza a la actual cuando está lista. */
+      regenerate: {
+        action: 'Generar de nuevo',
+        busy: 'Ya hay una imagen nueva en camino para esta diapositiva.',
+        unavailable: 'Alguna de sus peticiones ya no está disponible, así que no se puede generar de nuevo.',
+        removedUnavailable: 'Alguna petición de esta imagen ya no está disponible. No se puede generar de nuevo.',
+        confirmTitle: '¿Reemplazar esta imagen?',
+        confirmBody: 'Cuando la nueva esté lista, la imagen actual se eliminará, también de las colecciones donde esté.',
+        confirmLabel: 'Generar de nuevo',
+        queued: (n: number) => `La imagen ${n} se va a generar de nuevo`,
+        queuedHint: 'En cola para generar de nuevo. La imagen actual se queda hasta que la nueva esté lista.',
+        runningHint: 'Generando de nuevo… la imagen actual se reemplaza al terminar.',
+        failedHint: 'La imagen actual se conserva.',
+        canceledHint: 'Cancelaste la imagen nueva. La actual se conserva.',
+      },
       queuedMissing: (n: number) => `${pluralize(n, 'imagen', 'imágenes')} en cola`,
       slideshow: {
         region: 'Imágenes de la generación',

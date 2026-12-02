@@ -1070,3 +1070,177 @@ describe('los avisos se ven y se pulsan con un modal abierto', () => {
     await page.close()
   })
 })
+
+describe('US7 · peticiones usadas y «Generar de nuevo»', () => {
+  const review = (page: Page) => page.getByRole('dialog', { name: 'Revisa el texto de las peticiones' })
+  const confirmReplace = (page: Page) => page.getByRole('dialog', { name: '¿Reemplazar esta imagen?' })
+  const regenerateButton = (page: Page) => page.getByRole('button', { name: 'Generar de nuevo', exact: true })
+  const onGenerationPage = (page: Page) => page.waitForURL(url => url.pathname.startsWith('/peticiones/generaciones/'))
+
+  /** Ids de las imágenes que el servidor guardó (respuestas 201 de `POST /api/peticiones/imagenes`), en orden de llegada. */
+  function trackSaved(page: Page): { id: string, fileIds: string[], generationId: string | null }[] {
+    const ids: { id: string, fileIds: string[], generationId: string | null }[] = []
+    page.on('response', async (response) => {
+      if (response.request().method() !== 'POST' || new URL(response.url()).pathname !== '/api/peticiones/imagenes' || response.status() !== 201) return
+      ids.push(await response.json())
+    })
+    return ids
+  }
+
+  /** Textos verificados sin lecturas del modelo → selección → revisión → «Generar imágenes»: lleva a la generación. */
+  async function generate(page: Page, requests: { name: string, fileId: string }[]) {
+    for (const [i, request] of requests.entries()) await seedPrayerTranscript(request.fileId, owner, { text: `Oración ${i + 1}` })
+    for (const { name } of requests) await box(page, name).check()
+    await bar(page).getByRole('button', { name: 'Generar imágenes', exact: true }).click()
+    const button = review(page).getByRole('button', { name: 'Generar imágenes', exact: true })
+    await expect.poll(() => button.isEnabled(), { timeout: 15_000 }).toBe(true)
+    await button.click()
+    await onGenerationPage(page)
+  }
+
+  /** «Generar de nuevo» → revisión (ya verificada) → su botón → confirmar el reemplazo. */
+  async function regenerate(page: Page) {
+    await regenerateButton(page).click()
+    const button = review(page).getByRole('button', { name: 'Generar de nuevo', exact: true })
+    await expect.poll(() => button.isEnabled(), { timeout: 15_000 }).toBe(true)
+    await button.click()
+    await confirmReplace(page).getByRole('button', { name: 'Generar de nuevo', exact: true }).click()
+    await expect.poll(() => review(page).isVisible()).toBe(false)
+  }
+
+  beforeEach(async () => {
+    await resetStub()
+  })
+
+  it('las peticiones de una imagen guardada salen de la fila de aprobadas, también tras recargar', async () => {
+    const seeded = await seedRequests('Usada', 2)
+    const [kept] = await seedRequests('Sin usar', 1)
+    const page = await editorPage()
+    const ids = trackSaved(page)
+    await openPage(page)
+    await generate(page, seeded)
+    await expect.poll(() => ids.length, { timeout: 30_000 }).toBe(1)
+
+    // Quedan marcadas como usadas, una fila por petición.
+    const usage = await testSql()`SELECT file_id FROM prayer_request_usage WHERE file_id IN (${seeded[0]!.fileId}, ${seeded[1]!.fileId})`
+    expect(usage).toHaveLength(2)
+
+    await page.getByRole('link', { name: 'Volver a Peticiones' }).first().click()
+    await page.waitForURL(url => url.pathname === '/peticiones')
+    await expect.poll(() => card(page, kept!.name).isVisible(), { timeout: 10_000 }).toBe(true)
+    for (const { name } of seeded) expect(await card(page, name).count()).toBe(0)
+
+    await openPage(page)
+    await expect.poll(() => card(page, kept!.name).isVisible()).toBe(true)
+    for (const { name } of seeded) expect(await card(page, name).count()).toBe(0)
+    await page.close()
+  })
+
+  it('«Generar de nuevo» revisa los textos, genera una imagen nueva en la misma generación y borra la anterior (también de su colección)', async () => {
+    const seeded = await seedRequests('Regenerar', 2)
+    const page = await editorPage()
+    const ids = trackSaved(page)
+    await openPage(page)
+    await generate(page, seeded)
+    await expect.poll(() => ids.length, { timeout: 30_000 }).toBe(1)
+    const old = ids[0]!
+
+    // La imagen anterior está en una colección: al reemplazarla sale de ella.
+    const [collection] = await testSql()`INSERT INTO prayer_image_collections (name, created_by) VALUES (${`Domingo ${runId()}`}, ${owner}) RETURNING id` as { id: string }[]
+    await testSql()`INSERT INTO prayer_image_collection_items (collection_id, image_id, added_by) VALUES (${collection!.id}, ${old.id}, ${owner})`
+
+    await expect.poll(() => regenerateButton(page).isEnabled(), { timeout: 15_000 }).toBe(true)
+    await regenerateButton(page).click()
+    // La revisión trae las peticiones de la diapositiva, ya verificadas, y no deja quitarlas.
+    for (const { name } of seeded) await expect.poll(() => review(page).getByRole('button', { name: `Petición de ${name}: verificada` }).isVisible(), { timeout: 15_000 }).toBe(true)
+    await review(page).getByRole('button', { name: 'Generar de nuevo', exact: true }).click()
+    // Cancelar la confirmación no encola nada.
+    await confirmReplace(page).getByRole('button', { name: 'Cancelar' }).click()
+    expect(await prayerCalls()).toHaveLength(1)
+    await review(page).getByRole('button', { name: 'Generar de nuevo', exact: true }).click()
+    await confirmReplace(page).getByRole('button', { name: 'Generar de nuevo', exact: true }).click()
+
+    await expect.poll(() => ids.length, { timeout: 30_000 }).toBe(2)
+    const fresh = ids[1]!
+    expect(fresh).toMatchObject({ generationId: old.generationId })
+    expect([...fresh.fileIds].sort()).toEqual([...old.fileIds].sort())
+    // La diapositiva muestra la nueva; la anterior ya no existe (fila ni colección).
+    await expect.poll(() => page.locator(`img[src="/api/peticiones/imagenes/${fresh.id}/content"]`).first().isVisible(), { timeout: 15_000 }).toBe(true)
+    await expect.poll(async () => (await testSql()`SELECT id FROM prayer_images WHERE id = ${old.id}`).length, { timeout: 10_000 }).toBe(0)
+    expect(await testSql()`SELECT image_id FROM prayer_image_collection_items WHERE collection_id = ${collection!.id}`).toEqual([])
+
+    // Al modelo de imágenes le llegan los textos verificados, nunca las fotos.
+    const calls = await prayerCalls()
+    expect(calls).toHaveLength(2)
+    for (const call of calls) expect(call).toMatchObject({ photos: [], status: 200 })
+    expect(await transcriptCalls()).toHaveLength(0)
+
+    // En el historial de /peticiones está la nueva y no la anterior.
+    await openPage(page)
+    await page.locator('#historial').scrollIntoViewIfNeeded()
+    const historyLink = (id: string) => page.locator(`#historial a[href="/api/peticiones/imagenes/${id}/content?download=1"]`)
+    await expect.poll(() => historyLink(fresh.id).count(), { timeout: 10_000 }).toBe(1)
+    expect(await historyLink(old.id).count()).toBe(0)
+    await page.close()
+  })
+
+  it('si la imagen nueva falla, la anterior se conserva; «Descartar» deja la diapositiva como estaba', async () => {
+    const seeded = await seedRequests('Regenerar falla', 1)
+    const page = await editorPage(viewports.phone)
+    const ids = trackSaved(page)
+    await openPage(page)
+    await generate(page, seeded)
+    await expect.poll(() => ids.length, { timeout: 30_000 }).toBe(1)
+    const old = ids[0]!
+
+    await setStubMode({ scenario: 'sin-credito' })
+    await expect.poll(() => regenerateButton(page).isEnabled(), { timeout: 15_000 }).toBe(true)
+    await regenerate(page)
+    const alert = page.getByRole('alert').filter({ hasText: 'La imagen actual se conserva.' })
+    await expect.poll(() => alert.isVisible(), { timeout: 30_000 }).toBe(true)
+    expect(await alert.innerText()).toContain(PRAYER_ERROR_MESSAGES.quota_exceeded)
+    // Mientras tanto «Generar de nuevo» está deshabilitado, con su motivo.
+    expect(await regenerateButton(page).isDisabled()).toBe(true)
+    expect(await page.getByText('Ya hay una imagen nueva en camino para esta diapositiva.').isVisible()).toBe(true)
+    expect(await testSql()`SELECT id FROM prayer_images WHERE id = ${old.id}`).toHaveLength(1)
+
+    await page.getByRole('button', { name: 'Descartar', exact: true }).click()
+    await expect.poll(() => alert.isVisible()).toBe(false)
+    expect(await page.locator(`img[src="/api/peticiones/imagenes/${old.id}/content"]`).first().isVisible()).toBe(true)
+    expect(await regenerateButton(page).isEnabled()).toBe(true)
+    expect(ids).toHaveLength(1)
+    await page.close()
+  })
+
+  it('una editora que no generó la imagen no ve «Generar de nuevo» y el servidor responde 403 sin gastar crédito', async () => {
+    const [request] = await seedRequests('Ajena', 1)
+    await seedPrayerTranscript(request!.fileId, owner, { text: 'Oración ajena' })
+    const otherId = `e2e-otra-${runId()}-${randomUUID().slice(0, 8)}`
+    await testSql()`INSERT INTO profiles (user_id, email, name, role, status) VALUES (${otherId}, ${`${otherId}@cloudy.test`}, 'Otra editora', 'editor', 'active')`
+    const [generationRow] = await testSql()`INSERT INTO prayer_generations (groups, created_by) VALUES (${JSON.stringify([[request!.fileId]])}::jsonb, ${otherId}) RETURNING id` as { id: string }[]
+    const imageId = randomUUID()
+    await testSql()`
+      INSERT INTO prayer_images (id, storage_key, media_type, size_bytes, file_ids, created_by, generation_id)
+      VALUES (${imageId}, ${`e2e/${runId()}/peticiones/${imageId}.png`}, 'image/png', 4, ${[request!.fileId]}, ${otherId}, ${generationRow!.id})
+    `
+
+    const page = await editorPage()
+    await page.goto(`${E2E_URL}/peticiones/generaciones/${generationRow!.id}`)
+    await waitForHydration(page)
+    await expect.poll(() => page.getByRole('link', { name: 'Descargar' }).first().isVisible(), { timeout: 15_000 }).toBe(true)
+    expect(await regenerateButton(page).count()).toBe(0)
+
+    const status = await page.evaluate(async ({ fileId, generationId, replaceImageId }) => {
+      const response = await fetch('/api/peticiones/imagenes', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ fileIds: [fileId], generationId, replaceImageId }),
+      })
+      return response.status
+    }, { fileId: request!.fileId, generationId: generationRow!.id, replaceImageId: imageId })
+    expect(status).toBe(403)
+    expect(await prayerCalls()).toHaveLength(0)
+    expect(await testSql()`SELECT id FROM prayer_images WHERE id = ${imageId}`).toHaveLength(1)
+    await page.close()
+  })
+})

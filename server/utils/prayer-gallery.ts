@@ -4,13 +4,14 @@
 // También el SQL de las generaciones que toca estas imágenes (las de una generación y la limpieza de generaciones vacías):
 // `prayer-generations.ts` solo toca su propia tabla.
 import { randomUUID } from 'node:crypto'
-import { desc, eq, sql } from 'drizzle-orm'
+import { desc, eq, inArray, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import { PRAYER_IMAGE_RETENTION_DAYS } from '#shared/constants/prayers'
 import type { Role } from '#shared/permissions'
 import { can } from '#shared/permissions'
+import { sameRequests } from '#shared/prayers'
 import type { Paginated, PrayerGeneratedImage } from '#shared/types/api'
-import { prayerGenerations, prayerImages, profiles } from '../db/schema'
+import { files, prayerGenerations, prayerImages, prayerRequestUsage, profiles } from '../db/schema'
 import { encodeCursor } from './pagination'
 import { prayerError } from './prayer-errors'
 import { decodePrayerCursor } from './prayer-requests'
@@ -88,7 +89,8 @@ export interface SavePrayerImageInput {
 }
 
 /**
- * Sube la imagen al bucket (`peticiones/<id>.<ext>`) y guarda su fila. Un tipo desconocido es `invalid_output`; un fallo al
+ * Sube la imagen al bucket (`peticiones/<id>.<ext>`) y guarda su fila, marcando sus peticiones como usadas (la lista de
+ * aprobadas deja de mostrarlas). Un tipo desconocido es `invalid_output`; un fallo al
  * subir o al guardar es `save_failed` (502) y no deja el objeto suelto.
  */
 export async function savePrayerImage({ fileIds, mediaType, data, author, generationId = null }: SavePrayerImageInput): Promise<PrayerGeneratedImage> {
@@ -107,7 +109,15 @@ export async function savePrayerImage({ fileIds, mediaType, data, author, genera
     throw prayerError('save_failed')
   }
   try {
-    await useDb().insert(prayerImages).values({ id, storageKey, mediaType, sizeBytes: data.byteLength, fileIds, createdBy: author.userId, createdAt, generationId })
+    // La imagen y las peticiones que usó, juntas: si una no entra, ninguna. El `SELECT` desde `files` salta una foto que se
+    // purgó mientras se generaba (en vez de fallar por la FK) y una petición ya usada conserva su primera fecha.
+    const db = useDb()
+    await db.batch([
+      db.insert(prayerImages).values({ id, storageKey, mediaType, sizeBytes: data.byteLength, fileIds, createdBy: author.userId, createdAt, generationId }),
+      db.insert(prayerRequestUsage)
+        .select(sql`SELECT ${files.id}, ${createdAt.toISOString()}::timestamptz FROM ${files} WHERE ${inArray(files.id, fileIds)}`)
+        .onConflictDoNothing(),
+    ])
   }
   catch {
     console.error('[prayer-image] save_failed (insert)')
@@ -159,6 +169,40 @@ export async function deletePrayerImage(id: string, me: { userId: string, role: 
     throw createError({ statusCode: 403, statusMessage: 'Forbidden', message: FORBIDDEN_PRAYER_IMAGE_MESSAGE })
   }
   await useDb().delete(prayerImages).where(eq(prayerImages.id, id))
+  await deleteMany([row.storageKey]).catch(() => console.error('[prayer-image] object not deleted'))
+}
+
+/**
+ * «Generar de nuevo»: la imagen que se va a reemplazar, comprobada **antes** de gastar crédito. Debe ser de esa generación y
+ * con exactamente esas peticiones (`409 generation_mismatch`) y de quien la pide o de un administrador (403). Si ya no
+ * existe (otra persona la reemplazó) no es un error: devuelve `null` y la imagen nueva se guarda sin más.
+ */
+export async function assertReplaceablePrayerImage(
+  id: string,
+  target: { generationId: string, fileIds: readonly string[] },
+  me: { userId: string, role: Role | null },
+): Promise<PrayerImageRow | null> {
+  const [row] = await imagesQuery().where(eq(prayerImages.id, id)).limit(1)
+  if (!row) return null
+  if (row.generationId !== target.generationId || !sameRequests(row.fileIds, target.fileIds)) throw prayerError('generation_mismatch')
+  if (!canManagePrayerImage(me, row)) {
+    throw createError({ statusCode: 403, statusMessage: 'Forbidden', message: FORBIDDEN_PRAYER_IMAGE_MESSAGE })
+  }
+  return row
+}
+
+/**
+ * Borra la imagen reemplazada después de guardar la nueva: la fila (sus elementos de colección caen en cascada) y luego el
+ * objeto. Un fallo solo se registra: la generación ya muestra la imagen más reciente de cada grupo.
+ */
+export async function removeReplacedPrayerImage(row: Pick<PrayerImageRow, 'id' | 'storageKey'>): Promise<void> {
+  try {
+    await useDb().delete(prayerImages).where(eq(prayerImages.id, row.id))
+  }
+  catch {
+    console.error('[prayer-image] replace_failed')
+    return
+  }
   await deleteMany([row.storageKey]).catch(() => console.error('[prayer-image] object not deleted'))
 }
 

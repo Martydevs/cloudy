@@ -8,7 +8,7 @@ import { PRAYER_PAGE_SIZE } from '#shared/constants/prayers'
 import { uuid } from '#shared/validation/core'
 import type { Paginated, PrayerRequest } from '#shared/types/api'
 import type { PrayersDir } from '#shared/validation/prayers'
-import { files, guestSubmissions } from '../db/schema'
+import { files, guestSubmissions, prayerRequestUsage } from '../db/schema'
 import { decodeCursor, encodeCursor } from './pagination'
 
 const ACCENTED = 'áéíóúüñ'
@@ -95,13 +95,18 @@ export function decodePrayerCursor(cursor: string | undefined) {
   return after
 }
 
-/** Página del listado (contracts/api.md § 1): keyset sobre `(reviewed_at en ms, id)`, 12 por página. */
+/**
+ * Página del listado (contracts/api.md § 1): keyset sobre `(reviewed_at en ms, id)`, 12 por página. Sin las peticiones ya
+ * usadas en una imagen guardada (`prayer_request_usage`): solo la lista las oculta; `visible()` las sigue aceptando para
+ * transcribir y regenerar.
+ */
 export async function listPrayerRequests({ q, from, to, dir = 'desc', cursor }: PrayerListQuery): Promise<Paginated<PrayerRequest>> {
   const after = decodePrayerCursor(cursor)
   const op = dir === 'asc' ? sql`>` : sql`<`
   const search = q?.trim()
   const conditions: (SQL | undefined)[] = [
     visible(),
+    sql`NOT EXISTS (SELECT 1 FROM ${prayerRequestUsage} WHERE ${prayerRequestUsage.fileId} = ${files.id})`,
     from ? sql`${guestSubmissions.reviewedAt} >= ${from}::timestamptz` : undefined,
     to ? sql`${guestSubmissions.reviewedAt} < ${to}::timestamptz` : undefined,
     search
@@ -120,6 +125,21 @@ export async function listPrayerRequests({ q, from, to, dir = 'desc', cursor }: 
     ? encodeCursor({ v: last.approvedAt.toISOString(), id: last.id })
     : null
   return { items: page.map(row => toPrayerRequest(row)), nextCursor }
+}
+
+/**
+ * Las peticiones de una generación que siguen disponibles («Generar de nuevo»), usadas o no, para abrir la revisión. Una
+ * sola consulta que lee los ids de los grupos en la misma sentencia (así corre en paralelo con la generación), en el orden
+ * de las imágenes.
+ */
+export async function loadGenerationRequests(generationId: string): Promise<PrayerRequest[]> {
+  const rows = await baseQuery()
+    .where(and(
+      visible(),
+      sql`${files.id} IN (SELECT jsonb_array_elements_text(jsonb_array_elements(g.groups))::uuid FROM prayer_generations g WHERE g.id = ${generationId}::uuid)`,
+    ))
+    .orderBy(asc(guestSubmissions.reviewedAt), asc(guestSubmissions.createdAt), asc(files.id))
+  return rows.map(row => toPrayerRequest(row))
 }
 
 /** La foto de una petición tal como la necesita la generación: nunca sale al navegador (no es parte de `PrayerRequest`). */

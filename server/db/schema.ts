@@ -378,6 +378,16 @@ export const prayerImages = pgTable('prayer_images', {
   check('prayer_images_size', sql`${t.sizeBytes} BETWEEN 1 AND 4000000`),
 ])
 
+/**
+ * Peticiones ya usadas (cambio `peticiones-usadas-y-regenerar`): una fila por foto que entró en una imagen guardada. La
+ * lista de aprobadas las oculta; siguen siendo válidas para transcribir y regenerar. Borrar o purgar la imagen no las
+ * devuelve. Se borra con su foto (FK en cascada): no necesita limpieza.
+ */
+export const prayerRequestUsage = pgTable('prayer_request_usage', {
+  fileId: uuid('file_id').primaryKey().references(() => files.id, { onDelete: 'cascade' }),
+  usedAt: timestamp('used_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
 export const prayerTranscriptStatus = pgEnum('prayer_transcript_status', ['draft', 'verified'])
 export const prayerTranscriptOrigin = pgEnum('prayer_transcript_origin', ['model', 'manual'])
 

@@ -3,7 +3,11 @@
 // «Generar imágenes», como un pase de diapositivas (`Slideshow`, genérico). Las imágenes aparecen a medida que terminan;
 // las que faltan muestran su estado (en cola, generándose, fallida, cancelada o sin terminar). Desde aquí se descargan
 // (una o varias), se guardan en el drive o en una colección. La cola en curso viene de /peticiones y esta página toma el
-// guardián de salida mientras haya imágenes en curso.
+// guardián de salida mientras haya imágenes en curso. «Generar de nuevo» (autora de la imagen o admin) abre la revisión del
+// texto de las peticiones de esa diapositiva (`LazyPrayerReviewDialog`) y, confirmado el reemplazo, encola una imagen nueva
+// que borra la actual cuando se guarda.
+import { can } from '#shared/permissions'
+import { orderForImages } from '#shared/prayers'
 import type { PrayerGenerationSlide } from '~/composables/usePrayerGeneration'
 
 definePageMeta({
@@ -25,7 +29,7 @@ const mounted = useMounted()
 // Solo en el SSR (el endpoint es configuración privada): la imagen actual es el LCP y llega por el almacenamiento.
 if (import.meta.server) useHead({ link: storagePreconnect(useRuntimeConfig().awsEndpointUrlS3) })
 
-const { generation, error, pending, refresh, notFound, slides, ready, unfinished, generateMissing, retry, cancel, requeue, dismiss } = usePrayerGeneration(generationId)
+const { generation, error, pending, refresh, notFound, slides, ready, unfinished, generateMissing, regenerate, retry, cancel, requeue, dismiss } = usePrayerGeneration(generationId)
 
 // Ir y volver entre /peticiones y sus generaciones no vacía la cola ni avisa.
 usePrayerLeaveGuard({ keep: path => path === '/peticiones' || isPrayerGenerationPath(path) })
@@ -100,6 +104,55 @@ function saveToDrive(list: readonly PrayerGenerationSlide[]) {
 
 // ---- Guardar en colección
 const collectionImageId = ref<string | null>(null)
+
+// ---- Generar de nuevo
+const { profile } = useMe()
+const { confirm } = useConfirm()
+const review = usePrayerReview()
+const regenerateReasonId = useId()
+/** El elemento de la cola de una diapositiva: el que la genera o el que reemplaza su imagen. */
+const queueItem = (slide: PrayerGenerationSlide) => slide.item ?? slide.replacing
+
+/** Igual que eliminar del historial: quien generó la imagen o un administrador. */
+function canRegenerate(slide: PrayerGenerationSlide | undefined): slide is PrayerGenerationSlide {
+  const me = profile.value
+  return !!slide?.image && !!me && (slide.image.author.userId === me.userId || can(me.role, 'prayers.moderate'))
+}
+
+/** Por qué no se puede ahora; `null` si se puede. */
+function regenerateBlocked(slide: PrayerGenerationSlide): string | null {
+  if (slide.replacing) return g.regenerate.busy
+  if (slide.requests.length < slide.fileIds.length) return g.regenerate.unavailable
+  return null
+}
+
+/** La diapositiva cuya revisión está abierta (por clave: sigue al día si la generación se recarga). */
+const reviewingKey = ref<string | null>(null)
+const reviewing = computed(() => slides.value.find(slide => slide.key === reviewingKey.value) ?? null)
+const reviewRequests = computed(() => orderForImages(reviewing.value?.requests ?? []))
+
+function openRegenerate(slide: PrayerGenerationSlide) {
+  if (!canRegenerate(slide) || regenerateBlocked(slide)) return
+  reviewingKey.value = slide.key
+}
+
+/** Con todo verificado: confirma el reemplazo, encola la imagen nueva y cierra la revisión. */
+async function confirmRegenerate() {
+  const slide = reviewing.value
+  if (!slide) return
+  const ok = await confirm({ title: g.regenerate.confirmTitle, message: g.regenerate.confirmBody, confirmLabel: g.regenerate.confirmLabel, danger: true })
+  if (!ok || reviewingKey.value !== slide.key) return
+  regenerate(slide)
+  reviewingKey.value = null
+}
+
+// Una petición dejó de estar disponible mientras se revisaba: el grupo ya no se puede regenerar.
+review.onUnavailable(() => {
+  if (!reviewingKey.value) return
+  reviewingKey.value = null
+  toast.info(g.regenerate.removedUnavailable)
+  void refresh()
+})
 
 function thumbLabel(slide: PrayerGenerationSlide) {
   return g.thumb(slide.index, g.states[slide.state])
@@ -176,10 +229,10 @@ function thumbLabel(slide: PrayerGenerationSlide) {
           :key="slide.key"
           :slide="slide"
           :priority="first"
-          @retry="slide.item && retry(slide.item.key)"
-          @cancel="slide.item && cancel(slide.item.key)"
-          @requeue="slide.item && requeue(slide.item.key)"
-          @dismiss="slide.item && dismiss(slide.item.key)"
+          @retry="queueItem(slide) && retry(queueItem(slide)!.key)"
+          @cancel="queueItem(slide) && cancel(queueItem(slide)!.key)"
+          @requeue="queueItem(slide) && requeue(queueItem(slide)!.key)"
+          @dismiss="queueItem(slide) && dismiss(queueItem(slide)!.key)"
           @missing="generateMissing()"
         />
       </template>
@@ -229,7 +282,7 @@ function thumbLabel(slide: PrayerGenerationSlide) {
             </div>
           </div>
 
-          <div v-else class="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+          <div v-else class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start">
             <a v-if="slide?.image" :href="slide.image.downloadUrl" download class="btn btn-primary">
               <Icon name="lucide:download" class="size-5" aria-hidden="true" />
               {{ g.download }}
@@ -246,16 +299,39 @@ function thumbLabel(slide: PrayerGenerationSlide) {
               <Icon name="lucide:list-plus" class="size-5" aria-hidden="true" />
               {{ g.saveToCollection }}
             </button>
+            <button
+              v-if="canRegenerate(slide)"
+              type="button"
+              class="btn"
+              :disabled="!!regenerateBlocked(slide)"
+              :aria-describedby="regenerateBlocked(slide) ? regenerateReasonId : undefined"
+              @click="openRegenerate(slide)"
+            >
+              <Icon name="lucide:refresh-cw" class="size-5" aria-hidden="true" />
+              {{ g.regenerate.action }}
+            </button>
             <NuxtLink to="/peticiones" class="btn btn-ghost">
               <Icon name="lucide:arrow-left" class="size-5" aria-hidden="true" />
               {{ g.backShort }}
             </NuxtLink>
           </div>
+          <p v-if="!selecting && canRegenerate(slide) && regenerateBlocked(slide)" :id="regenerateReasonId" class="text-sm text-base-content/70">
+            {{ regenerateBlocked(slide) }}
+          </p>
 
           <LazyPrayerDriveSaveList v-if="drive.hasSaves.value" />
         </div>
       </template>
     </Slideshow>
+
+    <LazyPrayerReviewDialog
+      v-if="reviewing && reviewRequests.length > 0"
+      :requests="reviewRequests"
+      :submit-label="g.regenerate.action"
+      :removable="false"
+      @close="reviewingKey = null"
+      @generate="confirmRegenerate"
+    />
 
     <LazyPrayerCollectionDialog v-if="collectionImageId" :image-id="collectionImageId" @close="collectionImageId = null" />
   </div>

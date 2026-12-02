@@ -55,6 +55,7 @@ const group = (...ids: string[]) => ids.map(id => ({ id, senderName: `Invitado $
 const added = () => useState<PrayerGeneratedImage[]>(PRAYER_HISTORY_ADDED_KEY, () => []).value
 
 beforeEach(() => {
+  useState<string[]>(PRAYER_REQUESTS_USED_KEY, () => []).value = []
   resetCalls()
   replies.clear()
   gates.clear()
@@ -70,6 +71,29 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
+})
+
+describe('usePrayerImages: «Generar de nuevo» y peticiones usadas', () => {
+  it('replaceImageId viaja solo junto a generationId; al guardar, la reemplazada sale del historial de la visita', async () => {
+    const images = usePrayerImages()
+    useState<PrayerGeneratedImage[]>(PRAYER_HISTORY_ADDED_KEY).value = [saved(['vieja'])]
+    const old = added()[0]!
+    images.enqueue([group('a', 'b')], { generationId: 'gen-1', replaceImageId: old.id })
+    // Sin generación no se manda: el servidor la exigiría.
+    images.enqueue([group('c')], { replaceImageId: 'x' })
+    await flush(10)
+    expect(posts().map(c => c.body)).toEqual([{ fileIds: ['a', 'b'], generationId: 'gen-1', replaceImageId: old.id }, { fileIds: ['c'] }])
+    expect(added().map(image => image.id).sort()).toEqual(['saved-a-b', 'saved-c'])
+  })
+
+  it('las peticiones de cada imagen guardada quedan como usadas en la visita; las fallidas no', async () => {
+    const used = useState<string[]>(PRAYER_REQUESTS_USED_KEY, () => [])
+    used.value = ['a']
+    replies.set('x', fail(502))
+    usePrayerImages().enqueue([group('a', 'b'), group('x', 'y')])
+    await flush(10)
+    expect(used.value).toEqual(['a', 'b'])
+  })
 })
 
 describe('usePrayerImages', () => {
