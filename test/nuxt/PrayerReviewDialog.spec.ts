@@ -267,6 +267,25 @@ describe('PrayerReviewDialog', () => {
     })
   })
 
+  describe('«Generar de nuevo» (página de una generación)', () => {
+    it('el botón usa el texto que pide la página y genera con todo verificado', async () => {
+      stored = [verified(A), verified(B)]
+      const wrapper = await mount([prayer(1), prayer(2)], { submitLabel: 'Generar de nuevo' })
+      expect(buttonsWithText(wrapper, 'Generar imágenes')).toHaveLength(0)
+      const button = buttonsWithText(wrapper, 'Generar de nuevo')[0]!
+      expect(button.attributes('disabled')).toBeUndefined()
+      await button.trigger('click')
+      expect(wrapper.emitted('generate')).toHaveLength(1)
+    })
+
+    it('sin «Quitar de la selección»: el grupo es fijo', async () => {
+      reads.set(A, fail(422, { code: 'unreadable_image', ids: [A] }))
+      const wrapper = await mount([prayer(1)], { removable: false })
+      expect(buttonsWithText(wrapper, 'Escribir a mano')).toHaveLength(1)
+      expect(buttonsWithText(wrapper, 'Quitar de la selección')).toHaveLength(0)
+    })
+  })
+
   describe('generar', () => {
     it('con peticiones sin verificar el botón está deshabilitado y dice cuántas faltan', async () => {
       stored = [verified(A), transcript(B), transcript(C)]

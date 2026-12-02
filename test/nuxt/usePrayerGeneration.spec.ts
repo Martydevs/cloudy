@@ -17,7 +17,7 @@ const OTHER = '30000000-0000-4000-8000-000000000002'
 const URL = `/api/peticiones/generaciones/${GEN}`
 
 type Reply = (event: H3Event) => unknown
-interface ImageBody { fileIds: string[], generationId?: string }
+interface ImageBody { fileIds: string[], generationId?: string, replaceImageId?: string }
 
 const ids = (...numbers: number[]) => numbers.map(n => prayer(n).id)
 
@@ -26,6 +26,7 @@ const group = (index: number, numbers: number[], image = false): PrayerGeneratio
   index,
   fileIds: ids(...numbers),
   image: image ? generated(index, { fileIds: ids(...numbers), requestCount: numbers.length, generationId: GEN }) : null,
+  requests: numbers.map(n => prayer(n)),
 })
 
 const generation = (groups: PrayerGenerationGroup[]): PrayerGeneration => ({
@@ -101,8 +102,8 @@ describe('usePrayerGeneration', () => {
     expect(calls.filter(c => c.url === URL)).toHaveLength(1)
     expect(g.generation.value?.id).toBe(GEN)
     expect(g.slides.value).toEqual([
-      { key: 'g-1', index: 1, fileIds: ids(1, 2), image: expect.objectContaining({ id: generated(1).id }), state: 'ready', item: null },
-      { key: 'g-2', index: 2, fileIds: ids(3), image: null, state: 'unfinished', item: null },
+      { key: 'g-1', index: 1, fileIds: ids(1, 2), image: expect.objectContaining({ id: generated(1).id }), state: 'ready', item: null, replacing: null, requests: [prayer(1), prayer(2)] },
+      { key: 'g-2', index: 2, fileIds: ids(3), image: null, state: 'unfinished', item: null, replacing: null, requests: [prayer(3)] },
     ])
     expect(g.ready.value).toBe(1)
     expect(g.unfinished.value.map(slide => slide.key)).toEqual(['g-2'])
@@ -168,10 +169,60 @@ describe('usePrayerGeneration', () => {
     expect(g.unfinished.value.map(slide => slide.index)).toEqual([2, 3])
   })
 
-  it('la imagen que guardó el servidor manda sobre la de esta visita', async () => {
+  it('la imagen que guardó el servidor manda sobre una más antigua de esta visita', async () => {
     const g = await mountGeneration()
     added().value = [generated(50, { fileIds: ids(1, 2), generationId: GEN })]
     expect(g.slides.value[0]!.image?.id).toBe(generated(1).id)
+  })
+
+  it('una imagen más reciente de esta visita (la que reemplazó a la del servidor) manda sobre la del servidor', async () => {
+    const g = await mountGeneration()
+    const newer = generated(50, { fileIds: ids(1, 2), generationId: GEN, createdAt: '2026-12-01T10:00:00.000Z' })
+    added().value = [newer]
+    expect(g.slides.value[0]!.image?.id).toBe(newer.id)
+  })
+
+  it('«Generar de nuevo»: encola el grupo con la imagen a reemplazar; la diapositiva sigue lista con la nueva en camino y al terminar muestra la nueva', async () => {
+    const g = await mountGeneration()
+    const old = g.slides.value[0]!.image!
+    const fresh = generated(60, { id: 'nueva', fileIds: ids(1, 2), generationId: GEN, createdAt: '2026-12-01T10:00:00.000Z' })
+    hold(prayer(1).id, (event) => {
+      setResponseStatus(event, 201)
+      return fresh
+    })
+    added().value = [old]
+    expect(g.regenerate(g.slides.value[0]!)).toBe(true)
+    await flush()
+    expect(g.slides.value[0]).toMatchObject({ state: 'ready', item: null, image: { id: old.id }, replacing: { status: 'running', replaceImageId: old.id } })
+    expect(g.ready.value).toBe(1)
+    expect(imagePosts()[0]!.body).toEqual({ fileIds: ids(1, 2), generationId: GEN, replaceImageId: old.id })
+    expect(useToast().toasts.value.map(t => t.message)).toContain(messages.prayers.generation.regenerate.queued(1))
+    // Ya hay una en camino: no se encola otra.
+    expect(g.regenerate(g.slides.value[0]!)).toBe(false)
+    expect(usePrayerImages().items.value).toHaveLength(1)
+
+    release(prayer(1).id)
+    await flush(10)
+    expect(g.slides.value[0]).toMatchObject({ state: 'ready', image: { id: 'nueva' }, replacing: null })
+    // La reemplazada sale del historial de la visita.
+    expect(added().value.map(image => image.id)).toEqual(['nueva'])
+  })
+
+  it('«Generar de nuevo» que falla deja la imagen anterior y expone el fallo; descartarlo la deja como estaba', async () => {
+    const g = await mountGeneration()
+    replies.set(prayer(1).id, fail(502, 'provider'))
+    g.regenerate(g.slides.value[0]!)
+    await flush(10)
+    expect(g.slides.value[0]).toMatchObject({ state: 'ready', image: { id: generated(1).id }, replacing: { status: 'failed', errorCode: 'provider' } })
+    g.dismiss(g.slides.value[0]!.replacing!.key)
+    await flush()
+    expect(g.slides.value[0]).toMatchObject({ state: 'ready', image: { id: generated(1).id }, replacing: null })
+  })
+
+  it('«Generar de nuevo» en una diapositiva sin imagen no encola nada', async () => {
+    const g = await mountGeneration()
+    expect(g.regenerate(g.slides.value[1]!)).toBe(false)
+    expect(usePrayerImages().items.value).toEqual([])
   })
 
   it('la cola de esta generación da el estado de cada grupo: generándose, en cola, fallida y cancelada; la de otra generación no cuenta', async () => {

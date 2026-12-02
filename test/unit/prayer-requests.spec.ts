@@ -2,7 +2,7 @@
 // listas fuera de la papelera, keyset por fecha de aprobación, búsqueda sin tildes y elegibilidad para generar.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { encodeCursor } from '../../server/utils/pagination'
-import { listPrayerRequests, loadEligibleRequests, normalizeSearch } from '../../server/utils/prayer-requests'
+import { listPrayerRequests, loadEligibleRequests, loadGenerationRequests, normalizeSearch } from '../../server/utils/prayer-requests'
 import type { PrayerRow } from '../../server/utils/prayer-requests'
 import { created, expectStatus, installNitro, sqlText, UUID, UUID2 } from './helpers/nitro'
 
@@ -48,6 +48,8 @@ describe('listPrayerRequests', () => {
     expect(where).toContain('"files"."upload_status" = $3')
     expect(where).toContain('"ready"')
     expect(where).toContain('"files"."deleted_at" IS NULL')
+    // Las ya usadas en una imagen guardada no se listan.
+    expect(where).toContain('NOT EXISTS (SELECT 1 FROM "prayer_request_usage" WHERE "prayer_request_usage"."file_id" = "files"."id")')
     expect(fake.calls.filter(c => c.method === 'select')).toHaveLength(1)
     expect(fake.calls.find(c => c.method === 'innerJoin')).toBeTruthy()
     expect(fake.calls.find(c => c.method === 'limit')?.args[0]).toBe(13)
@@ -161,6 +163,8 @@ describe('loadEligibleRequests', () => {
     expect(where).toMatch(/"files"\."id" in \(\$\d+, \$\d+\)/)
     expect(where).not.toContain('text_status')
     expect(where).not.toContain('text_content')
+    // Una petición ya usada sigue siendo elegible: «Generar de nuevo» la necesita.
+    expect(where).not.toContain('prayer_request_usage')
     expect(orderOf(fake)).toBe('"guest_submissions"."reviewed_at" asc [] "guest_submissions"."created_at" asc [] "files"."id" asc []')
     expect(fake.calls.filter(c => c.method === 'select')).toHaveLength(1)
     expect(result.found).toEqual([photo])
@@ -174,5 +178,23 @@ describe('loadEligibleRequests', () => {
     const fake = installNitro([])
     expect(await loadEligibleRequests([])).toEqual({ found: [], missing: [] })
     expect(fake.calls).toHaveLength(0)
+  })
+})
+
+describe('loadGenerationRequests', () => {
+  it('las peticiones disponibles de los grupos de la generación, usadas o no, en una consulta y en el orden de las imágenes', async () => {
+    const GENERATION = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
+    const fake = installNitro([[row(1)]])
+    const result = await loadGenerationRequests(GENERATION)
+    const where = whereOf(fake)
+    expect(where).toContain('"guest_submissions"."status" = $1')
+    expect(where).toContain('"files"."deleted_at" IS NULL')
+    expect(where).toContain('jsonb_array_elements_text(jsonb_array_elements(g.groups))::uuid FROM prayer_generations g WHERE g.id = $')
+    expect(where).toContain(GENERATION)
+    expect(where).not.toContain('prayer_request_usage')
+    expect(orderOf(fake)).toBe('"guest_submissions"."reviewed_at" asc [] "guest_submissions"."created_at" asc [] "files"."id" asc []')
+    expect(fake.calls.filter(c => c.method === 'select')).toHaveLength(1)
+    expect(result).toHaveLength(1)
+    expect(result[0]).toMatchObject({ previewUrl: expect.stringMatching(/^\/api\/files\/.+\/content$/) })
   })
 })

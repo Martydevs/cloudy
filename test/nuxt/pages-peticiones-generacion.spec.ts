@@ -7,9 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { defineComponent, h, nextTick } from 'vue'
-import { readBody, setResponseStatus } from 'h3'
+import { getQuery, readBody, setResponseStatus } from 'h3'
 import type { H3Event } from 'h3'
 import type { Me, PrayerGeneratedImage, PrayerGeneration, PrayerGenerationGroup } from '#shared/types/api'
+import { orderForImages } from '#shared/prayers'
 import GenerationPage from '~/pages/peticiones/generaciones/[id].vue'
 import { buttonsWithText, calls, failWith, flush, mockApi, resetCalls } from './helpers/api'
 import { generated, prayer } from './prayer-fixtures'
@@ -53,7 +54,7 @@ const imageOf = (index: number, numbers: number[], changes: Partial<PrayerGenera
   generated(index, { fileIds: ids(...numbers), requestCount: numbers.length, generationId: GEN, ...changes })
 
 const group = (index: number, numbers: number[], image: PrayerGeneratedImage | null = null): PrayerGenerationGroup =>
-  ({ index, fileIds: ids(...numbers), image })
+  ({ index, fileIds: ids(...numbers), image, requests: numbers.map(n => prayer(n)) })
 
 const generation = (groups: PrayerGenerationGroup[], changes: Partial<PrayerGeneration> = {}): PrayerGeneration => ({
   id: GEN,
@@ -150,6 +151,76 @@ afterEach(() => {
   vi.restoreAllMocks()
   release()
   usePrayerImages().reset()
+})
+
+describe('/peticiones/generaciones/<id>: «Generar de nuevo»', () => {
+  const verifiedText = (fileId: string) => ({ fileId, text: 'Por mi familia', status: 'verified', origin: 'manual', verifiedAt: CREATED_AT, verifiedBy: 'u1', updatedAt: CREATED_AT })
+
+  beforeEach(() => {
+    usePrayerReview().close()
+    useState('prayer-review').value = {}
+    mockApi('GET', '/api/peticiones/transcripciones', (event: H3Event) =>
+      String(getQuery(event).ids).split(',').map(verifiedText))
+  })
+
+  const regenerateButton = (wrapper: Page) => buttonsWithText(wrapper, 'Generar de nuevo')[0]
+
+  it('solo para quien generó la imagen o un admin: Beto (inactivo) generó la 2', async () => {
+    const wrapper = await mountPage()
+    expect(regenerateButton(wrapper)?.attributes('disabled')).toBeUndefined()
+    await goTo(wrapper, 2)
+    expect(regenerateButton(wrapper)).toBeUndefined()
+    // Sin imagen tampoco.
+    await goTo(wrapper, 3)
+    expect(regenerateButton(wrapper)).toBeUndefined()
+
+    useMe().me.value = { ...useMe().me.value!, profile: { ...useMe().me.value!.profile!, role: 'admin' } }
+    await goTo(wrapper, 2)
+    expect(regenerateButton(wrapper)).toBeDefined()
+  })
+
+  it('deshabilitado, con el motivo, si alguna petición ya no está disponible', async () => {
+    mockApi('GET', URL, generation([{ ...group(1, [1, 2], imageOf(1, [1, 2])), requests: [prayer(1)] }]))
+    const wrapper = await mountPage()
+    const button = regenerateButton(wrapper)!
+    expect(button.attributes('disabled')).toBeDefined()
+    const reason = wrapper.get(`[id="${button.attributes('aria-describedby')}"]`)
+    expect(reason.text()).toBe('Alguna de sus peticiones ya no está disponible, así que no se puede generar de nuevo.')
+  })
+
+  it('abre la revisión con las peticiones de la diapositiva; confirmado, encola la imagen que reemplaza a la actual', async () => {
+    reply = held()
+    const wrapper = await mountPage()
+    await regenerateButton(wrapper)!.trigger('click')
+    // El diálogo es diferido (`LazyPrayerReviewDialog`): llega cuando carga su JS y sus textos.
+    await vi.waitFor(() => expect(document.body.querySelector('dialog footer [role="status"]')?.textContent).toContain('2 de 2'), { timeout: 5000 })
+    const dialog = wrapper.get('dialog')
+    // En el orden de las imágenes (fecha de aprobación), no en el del grupo.
+    expect(dialog.findAll('ul > li').map(li => li.find('button').attributes('aria-label'))).toEqual(
+      orderForImages([prayer(1), prayer(2)]).map(request => `Petición de ${request.senderName}: verificada`),
+    )
+    await buttonsWithText(wrapper, 'Generar de nuevo').at(-1)!.trigger('click')
+    await flush()
+    expect(useConfirm().options.value).toMatchObject({ title: '¿Reemplazar esta imagen?', danger: true })
+
+    // Cancelar la confirmación no encola nada y la revisión sigue abierta.
+    useConfirm().cancel()
+    await flush()
+    expect(usePrayerImages().items.value).toEqual([])
+    expect(wrapper.find('dialog').exists()).toBe(true)
+
+    await buttonsWithText(wrapper, 'Generar de nuevo').at(-1)!.trigger('click')
+    await flush()
+    useConfirm().accept()
+    await flush()
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    expect(imagePosts().map(c => c.body)).toEqual([{ fileIds: ids(1, 2), generationId: GEN, replaceImageId: generated(1).id }])
+    expect(toasts()).toContain('La imagen 1 se va a generar de nuevo')
+    // La imagen actual sigue, con la nueva en camino; el botón queda deshabilitado con su motivo.
+    expect(wrapper.find('[data-replacing]').exists()).toBe(true)
+    expect(regenerateButton(wrapper)!.attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('Ya hay una imagen nueva en camino para esta diapositiva.')
+  })
 })
 
 describe('/peticiones/generaciones/<id>', () => {

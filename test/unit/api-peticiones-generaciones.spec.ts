@@ -24,6 +24,8 @@ const imageRow = (changes: Record<string, unknown> = {}) => ({
   id: UUID, storageKey: `pre/peticiones/${UUID}.png`, mediaType: 'image/png', fileIds: [FILE], createdBy: 'u1', createdAt: created,
   generationId: GENERATION, authorName: 'Ana', authorStatus: 'active', ...changes,
 })
+/** Lo que `loadGenerationRequests` lee de `files ⋈ guest_submissions`: una petición que sigue disponible. */
+const requestRow = (id: string) => ({ id, name: `${id}.jpg`, senderName: 'Ana', note: null, sentAt: created, approvedAt: created })
 const generationRow = (changes: Record<string, unknown> = {}) => ({
   id: GENERATION, groups: [[FILE], [FILE2, UUID2]], createdBy: 'u1', createdAt: created, authorName: 'Ana', authorStatus: 'active', ...changes,
 })
@@ -59,28 +61,32 @@ describe('prayer-generations', () => {
     await expectStatus(assertPrayerGenerationGroup(GENERATION, [FILE]), 409)
   })
 
-  it('getPrayerGeneration: cada grupo con su imagen más reciente (o null), dos sentencias sin N+1', async () => {
-    // Dos consultas en paralelo: la de las imágenes toma el primer resultado de la cola y la de la fila el segundo.
+  it('getPrayerGeneration: cada grupo con su imagen más reciente (o null) y sus peticiones disponibles, tres sentencias sin N+1', async () => {
+    // Tres consultas en paralelo: las imágenes toman el primer resultado de la cola, las peticiones el segundo y la fila el tercero.
     const older = imageRow({ id: UUID2, fileIds: [UUID2, FILE2], createdAt: new Date(created.getTime() - 60_000) })
     const newer = imageRow({ id: FILE, fileIds: [FILE2, UUID2] })
-    const fake = installNitro([[newer, older, imageRow({ id: UUID, fileIds: [UUID] })], [generationRow()]])
+    const fake = installNitro([[newer, older, imageRow({ id: UUID, fileIds: [UUID] })], [requestRow(FILE), requestRow(UUID2)], [generationRow()]])
     const generation = await getPrayerGeneration(GENERATION)
     expect(generation).toEqual({
       id: GENERATION,
       createdAt: created.toISOString(),
       author: { userId: 'u1', name: 'Ana', active: true },
       groups: [
-        { index: 1, fileIds: [FILE], image: null },
-        { index: 2, fileIds: [FILE2, UUID2], image: expect.objectContaining({ id: FILE, generationId: GENERATION, requestCount: 2 }) },
+        { index: 1, fileIds: [FILE], image: null, requests: [expect.objectContaining({ id: FILE, previewUrl: `/api/files/${FILE}/content` })] },
+        // FILE2 ya no está disponible: el grupo no se puede regenerar.
+        { index: 2, fileIds: [FILE2, UUID2], image: expect.objectContaining({ id: FILE, generationId: GENERATION, requestCount: 2 }), requests: [expect.objectContaining({ id: UUID2 })] },
       ],
     })
-    expect(fake.calls.filter(c => c.method === 'select')).toHaveLength(2)
+    expect(fake.calls.filter(c => c.method === 'select')).toHaveLength(3)
+    // Las peticiones salen de los grupos de la misma generación, en la misma sentencia (sin esperar a la fila).
+    const where = fake.calls.filter(c => c.method === 'where').map(c => sqlText(c.args[0])).find(text => text.includes('jsonb_array_elements'))
+    expect(where).toContain(GENERATION)
   })
 
   it('getPrayerGeneration: sin fila → 404 generation_not_found; autora inactiva → «Usuario»', async () => {
-    installNitro([[], []])
+    installNitro([[], [], []])
     expect((await expectStatus(getPrayerGeneration(GENERATION), 404)).data).toEqual({ code: 'generation_not_found' })
-    installNitro([[], [generationRow({ authorName: null, authorStatus: 'disabled' })]])
+    installNitro([[], [], [generationRow({ authorName: null, authorStatus: 'disabled' })]])
     expect((await getPrayerGeneration(GENERATION)).author).toEqual({ userId: 'u1', name: 'Usuario', active: false })
   })
 })

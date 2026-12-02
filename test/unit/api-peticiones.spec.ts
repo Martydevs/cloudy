@@ -2,8 +2,10 @@
 // antes de consultar, `Cache-Control: no-store` y la imagen generada que se guarda en el bucket y responde como JSON.
 import { createError } from 'h3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getTableName } from 'drizzle-orm'
+import type { Table } from 'drizzle-orm'
 import { prayerError } from '../../server/utils/prayer-errors'
-import { expectGuarded, expectStatus, installNitro, loadHandler, makeEvent } from './helpers/nitro'
+import { expectGuarded, expectStatus, installNitro, loadHandler, makeEvent, sqlText } from './helpers/nitro'
 
 const s3 = vi.hoisted(() => ({
   putObject: vi.fn(async () => {}),
@@ -100,6 +102,21 @@ describe('POST /api/peticiones/imagenes', () => {
     expect(event.node.res.getHeader('Cache-Control')).toBe('no-store')
     expect(event.node.res.getHeader('Content-Type')).not.toBe('image/png')
     expect(s3.deleteMany).not.toHaveBeenCalled()
+  })
+
+  it('guarda la imagen y marca sus peticiones como usadas en un solo lote, saltando fotos que ya no existen', async () => {
+    const { fake } = install()
+    const { result } = await post({ fileIds: IDS })
+    const image = await result
+    expect(fake.db.batch).toHaveBeenCalledTimes(1)
+    expect((fake.db.batch.mock.calls[0] as unknown as [unknown[]])[0]).toHaveLength(2)
+    const inserts = fake.calls.filter(c => c.method === 'insert').map(c => getTableName(c.args[0] as Table))
+    expect(inserts).toEqual(['prayer_images', 'prayer_request_usage'])
+    // INSERT … SELECT desde files (una foto purgada no rompe la FK) con la hora de la imagen y sin pisar el primer uso.
+    const usage = sqlText(fake.calls.find(c => c.method === 'select' && c.args.length === 1 && typeof c.args[0] === 'object' && c.args[0] !== null && 'queryChunks' in (c.args[0] as object))!.args[0])
+    expect(usage).toMatch(/^SELECT "files"\."id", \$1::timestamptz FROM "files" WHERE "files"\."id" in \(\$2, \$3\)/)
+    expect(usage).toContain(JSON.stringify([image.createdAt, ...IDS]))
+    expect(fake.calls.some(c => c.method === 'onConflictDoNothing')).toBe(true)
   })
 
   it('JPEG se guarda como .jpg', async () => {

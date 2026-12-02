@@ -93,6 +93,16 @@ describe('arquitectura de las capas', () => {
     expect(putters).toEqual(['server/utils/prayer-gallery.ts', 'server/utils/prayer-template.ts', 'server/utils/storage.ts'])
   })
 
+  it('las peticiones usadas solo se escriben al guardar la imagen (prayer-gallery.ts) y solo se leen en el listado (prayer-requests.ts)', () => {
+    const withoutComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+    const users = files
+      .filter(f => f.path !== 'server/db/schema.ts' && !f.path.startsWith('test/'))
+      .filter(f => /\bprayerRequestUsage\b|\bprayer_request_usage\b/.test(withoutComments(f.code)))
+      .map(f => f.path)
+      .sort()
+    expect(users).toEqual(['server/utils/prayer-gallery.ts', 'server/utils/prayer-requests.ts'])
+  })
+
   it('el SQL de las transcripciones solo vive en prayer-transcripts.ts', () => {
     const withoutComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
     const users = files

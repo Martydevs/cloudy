@@ -9,6 +9,7 @@ import {
   prayerCollectionRename,
   prayerHistoryQuery,
   prayerImageInput,
+  PRAYER_REPLACE_NEEDS_GENERATION_MESSAGE,
   prayerTranscriptIdsQuery,
   prayerTranscriptReadInput,
   prayerTranscriptSaveInput,
@@ -96,6 +97,16 @@ describe('prayerImageInput', () => {
 
   it('ids en mayúsculas se normalizan y cuentan como repetidos', () => {
     expect(prayerImageInput({ fileIds: [UUIDS[0], UUIDS[0]!.toUpperCase()] }).ok).toBe(false)
+  })
+
+  it('«Generar de nuevo»: replaceImageId va con generationId', () => {
+    const [fileId, generationId, replaceImageId] = UUIDS as [string, string, string]
+    expect(prayerImageInput({ fileIds: [fileId], generationId, replaceImageId })).toEqual({ ok: true, data: { fileIds: [fileId], generationId, replaceImageId } })
+    expect(prayerImageInput({ fileIds: [fileId], replaceImageId })).toEqual({ ok: false, errors: { generationId: PRAYER_REPLACE_NEEDS_GENERATION_MESSAGE } })
+    expect(prayerImageInput({ fileIds: [fileId], replaceImageId: null })).toEqual({ ok: true, data: { fileIds: [fileId] } })
+    const bad = prayerImageInput({ fileIds: [fileId], generationId, replaceImageId: 'x' })
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) expect(bad.errors.replaceImageId).toBeTruthy()
   })
 })
 

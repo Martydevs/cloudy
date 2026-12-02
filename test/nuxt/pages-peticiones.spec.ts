@@ -47,9 +47,26 @@ beforeEach(() => {
   mockApi('GET', '/api/peticiones/colecciones', { items: [] })
   mockApi('GET', '/api/peticiones/imagenes', { items: [], nextCursor: null })
   useState(PRAYER_HISTORY_ADDED_KEY).value = []
+  useState<string[]>(PRAYER_REQUESTS_USED_KEY, () => []).value = []
 })
 
 describe('/peticiones', () => {
+  it('las peticiones usadas en una imagen guardada en esta visita salen de la fila aunque la lista ya estuviera cargada', async () => {
+    const wrapper = await mountSuspended(PeticionesPage)
+    await flush()
+    const names = () => wrapper.findAll('article[aria-label]').map(card => card.attributes('aria-label'))
+    expect(names()).toContain('Petición de Invitado 1')
+    useState<string[]>(PRAYER_REQUESTS_USED_KEY).value = [prayer(1).id, prayer(2).id]
+    await flush()
+    expect(names()).not.toContain('Petición de Invitado 1')
+    expect(names()).not.toContain('Petición de Invitado 2')
+    expect(names()).toContain('Petición de Invitado 3')
+    // Todas usadas: el estado vacío.
+    useState<string[]>(PRAYER_REQUESTS_USED_KEY).value = Array.from({ length: 14 }, (_, i) => prayer(i + 1).id)
+    await flush()
+    expect(names()).toEqual([])
+  })
+
   it('encabezado, descripción y Copiar enlace para invitados', async () => {
     const wrapper = await mountSuspended(PeticionesPage)
     expect(wrapper.get('h1').text()).toBe('Peticiones')
