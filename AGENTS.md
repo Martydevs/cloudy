@@ -296,7 +296,7 @@ Never print or commit their values.
   `lyrics_not_found`, `muy-larga` → 422 `lyrics_too_long`, `redirige` → 404 `song_not_found`, `fallo-del-run` → 502 `upstream_unavailable`, `ocupado` →
   503 `upstream_rate_limited`, `con-tildes`; `letrasUrl(slug)`; the real song comes from `test/e2e/setup/letras-song.json`) and records each link in
   `cloudyStubCalls().lyricsExtracts`, and its `POST /api/lyrics/pptx` picks it from the title (containing `vacia`, `demasiado larga`, `respaldo`).
-- Peticiones: the grid lists **approved** guest images (`files ⋈ guest_submissions`, `status = 'approved'`), ordered and filtered by `guest_submissions.reviewed_at`
+- Peticiones: the grid lists **approved** guest images (`files ⋈ guest_submissions`, `status = 'approved'`) **not yet used** in a saved image, ordered and filtered by `guest_submissions.reviewed_at`
   (approval date), keyset cursor, 12 per page; guest photos have **no thumbnail**, so each card sets `src` only when it enters the viewport. The card shows sender, dates and note only
   (the transcript is shown in the review modal, see "Review before generating" below). `POST /api/peticiones/imagenes` takes `{ fileIds }` (1–4 distinct UUIDs); the server re-checks that each id
   is still a visible approved image (`409 request_unavailable`) and has a **verified** transcript (`409 transcript_unverified`, `data.ids`), fixes the order `(reviewed_at, created_at, id)` and sends the model the template plus those texts. It
@@ -357,7 +357,14 @@ Never print or commit their values.
   `[prayer-image] not_configured (OpenRouter rejected the key or preset)` (same for `[prayer-transcript]`). Both presets' **system prompts live in OpenRouter**: the
   transcription one says "copy the text verbatim, keep line breaks, say when nothing is legible"; the generation one must say the text arrives in the message between
   `<peticion>` marks (it used to say "read the photos": edit it together with the deploy). Errors share `prayerError` (`server/utils/prayer-errors.ts`). `prayer_images`
-  still keeps only `file_ids`; the history has **no** «Generar de nuevo» (the stored text would allow it, as a separate change); search covers sender name and note only.
+  still keeps only `file_ids`; the history cards have **no** «Generar de nuevo» (it lives on the generation page, see below); search covers sender name and note only.
+  **Used requests** (change `peticiones-usadas-y-regenerar`, migration `0017`): `prayer_request_usage` (one row per `files.id`, `ON DELETE CASCADE`, no cron step,
+  backfilled from `prayer_images`) marks every request that went into a **saved** image. `savePrayerImage` writes the image row and the usage rows in **one
+  `db.batch`** (`INSERT … SELECT FROM files … ON CONFLICT DO NOTHING`, so a photo purged meanwhile is skipped); failed or cancelled images mark nothing. Only
+  `listPrayerRequests` hides used requests (`NOT EXISTS`); `visible()` / `loadEligibleRequests`, transcripts and generations still accept them. Deleting or
+  purging an image does **not** bring its requests back. In the browser, `usePrayerImages` appends the ids of each saved image to
+  `useState(PRAYER_REQUESTS_USED_KEY)` and `/peticiones` filters them out at once, even from a list loaded earlier. The usage SQL lives only in
+  `prayer-gallery.ts` (write) and `prayer-requests.ts` (read) (`architecture.spec.ts`).
   Filters live in `usePrayerFilters` (search debounced 300 ms, cleared instantly; approval-date presets in
   the browser's local day sent as ISO instants, `to` exclusive). E2E run against the OpenRouter stub (`test/e2e/setup/openrouter-stub.ts`), which serves both use cases and
   never downloads a photo: a **read** is recognised by its preset, answered with the structured JSON («Texto leído N», or `transcriptText`) and recorded in
@@ -373,7 +380,17 @@ Never print or commit their values.
   destination page takes over the guard. `POST /api/peticiones/imagenes` takes an optional `generationId` (`fileIds` must be one of its groups:
   `404 generation_not_found`, `409 generation_mismatch`) and stores `prayer_images.generation_id` (migration `0013`, table `prayer_generations`; cron step 8 deletes
   empty generations older than 30 days). `GET /api/peticiones/generaciones/:id` matches each group to its newest image (`sameRequests`); groups with no image and
-  not in the queue show «Sin terminar» + «Generar las faltantes». The page uses the generic `ui/Slideshow.vue` (+ `useSlideshow`: wrap-around, ← →, swipe, `?i=`)
+  not in the queue show «Sin terminar» + «Generar las faltantes». Each group also carries `requests` (its still-available photos, one extra query
+  `loadGenerationRequests` that reads the group ids in the same statement, so the read is 3 parallel queries). **«Generar de nuevo»** (author of the image or
+  admin, like deleting it; disabled with its reason while the slide has a queue item or when `requests.length < fileIds.length`) opens `LazyPrayerReviewDialog`
+  (`submitLabel`, `removable: false`) with that slide's requests; its button asks `useConfirm` (danger) and then `regenerate(slide)` enqueues one image with
+  `replaceImageId`. `POST /api/peticiones/imagenes { replaceImageId }` needs `generationId` (422); before spending credit
+  `assertReplaceablePrayerImage` checks the target is in that generation with the same requests (`409 generation_mismatch`) and is the caller's or the
+  caller is admin (403); a target already gone is fine. After saving, `removeReplacedPrayerImage` deletes row (collection items cascade) then object; a
+  failure only logs `[prayer-image] replace_failed`. In the browser the slide keeps `state: 'ready'` with the old image under an overlay
+  (`slide.replacing`: queued/running + «Cancelar»; failed/cancelled keep the old image with «Reintentar» / «Volver a poner en cola» / «Descartar»); the newest
+  image (by `createdAt`) wins over the server's, and on success the replaced image leaves `PRAYER_HISTORY_ADDED_KEY` and the history and collections refresh.
+  A replaced image already copied to the drive stays there. The page uses the generic `ui/Slideshow.vue` (+ `useSlideshow`: wrap-around, ← →, swipe, `?i=`)
   and saves to the drive through the browser (`usePrayerDriveSave`: `fetch(previewUrl)` → `/api/uploads` → PUT → `complete`, one at a time). SQL that touches
   `prayer_images` stays in `prayer-gallery.ts` (`architecture.spec.ts`); `prayer-generations.ts` only touches its own table.
   **Accepted LCP exception**: guest photos have no thumbnail, so the first card's photo is the LCP and can exceed 2.5 s on 4G. Only the first card
