@@ -106,6 +106,11 @@ export const messages = {
     saveFailed: `No pudimos guardar el comentario. ${RETRY}`,
     deleteFailed: `No pudimos eliminar el comentario. ${RETRY}`,
   },
+  /** Avisos a la propia persona en /pendiente cuando un administrador activa su cuenta. */
+  account: {
+    approved: 'Tu cuenta fue aprobada. Ya puedes entrar a Cloudy.',
+    reactivated: 'Tu cuenta vuelve a estar activa. Ya puedes entrar a Cloudy.',
+  },
   users: {
     activated: (name: string, role: string) => `${name} ya puede entrar como ${role}`,
     disabled: (name: string) => `La cuenta de ${name} quedó desactivada`,
