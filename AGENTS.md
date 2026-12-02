@@ -460,6 +460,15 @@ Never print or commit their values.
   ~28 px of exposed width per avatar (accepted: the list's 44 px rows also remove). The form keeps the fetch and its loading/error states.
   In component tests `mountSuspended` navigates to `/` unless given
   `route`, and a form left mounted with changes keeps its guard: always `unmount()`.
+- `/pendiente` watches the account (change `cuenta-aprobada-en-vivo`): `useAccountWatch` (used only by that page) polls `GET /api/me`
+  through `useApi()` every `POLL_INTERVAL_MS` (5 s) with the tab visible and every `ACCOUNT_WATCH_HIDDEN_MS` (30 s) hidden (the tab title is
+  the signal for someone in another app), never offline, at once when the tab or the network returns, and not on mount. It polls only
+  while the profile is `pending` or `disabled` (**`removed` is final and never polls**) and stops for good once the account is active.
+  It writes `useMe().me` itself, only on success (`refreshMe()` nulls `me` on any failure and would blank the e-mail), with `retry: 0`,
+  and drops a response that arrives after sign-out or unmount. The page **never redirects by itself**: it swaps to «¡Tu cuenta fue
+  aprobada!» / «Tu cuenta vuelve a estar activa» inside an `aria-live` container present from the SSR, focuses «Entrar a Cloudy»
+  (`navigateTo('/')`, no second sign-in: the session is still valid), shows a toast (`messages.account`) and changes the tab title.
+  No e-mail or other notification, no server change. Component tests fake only `setInterval`/`clearInterval` and must `unmount()`.
 - Toasts and modals: every dialog is a `<dialog>` opened with `showModal()` (top layer), so nothing outside it is painted above it, clickable or announced.
   `AppToast` (one per layout) therefore mounts the stack (`AppToastStack`, the markup and the live region) **inside the topmost open dialog** while one is open:
   `useOpenModal()` keeps the opening order with a single `MutationObserver` on `document.body` (the `open` attribute, plus dialogs removed while open), so stacked

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { nextTick } from 'vue'
 import type { DashboardSummary, Me } from '#shared/types/api'
@@ -367,6 +367,7 @@ describe('cuenta pendiente, acceso denegado y errores', () => {
     expect(wrapper.get('h1').text()).toBe(title)
     await button(wrapper, 'Cerrar sesión').trigger('click')
     expect(client.logout).toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('pendiente: mientras se cierra la sesión el botón muestra el progreso y no admite más clics', async () => {
@@ -386,6 +387,106 @@ describe('cuenta pendiente, acceso denegado y errores', () => {
     expect(logout.text()).toBe('Cerrar sesión')
     expect(logout.attributes('aria-disabled')).toBeUndefined()
     expect(logout.attributes('aria-busy')).toBe('false')
+    wrapper.unmount()
+  })
+
+  describe('pendiente: la cuenta se aprueba con la página abierta', () => {
+    const meCalls = () => calls.filter(c => c.url === '/api/me').length
+    const tick = async (ms = 5000) => {
+      vi.advanceTimersByTime(ms)
+      await flush(10)
+    }
+    const approve = (changes: Partial<Me['profile']> = {}) =>
+      mockApi('GET', '/api/me', { user: { id: 'u1', email: 'ana@iglesia.org', name: 'Ana Pérez' }, profile: profile(changes) })
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('pasa a «¡Tu cuenta fue aprobada!» sin recargar, con el foco en «Entrar a Cloudy», y deja de sondear', async () => {
+      setMe({ status: 'pending', role: null })
+      const wrapper = await mountSuspended(PendientePage, { attachTo: document.body })
+      expect(wrapper.get('[data-account-state]').attributes('aria-live')).toBe('polite')
+      expect(wrapper.text()).toContain('Esta página se actualiza sola')
+      expect(buttonsWithText(wrapper, 'Entrar a Cloudy')).toHaveLength(0)
+      // El estado inicial viene recién leído: el primer sondeo espera un intervalo.
+      expect(meCalls()).toBe(0)
+
+      // Sigue pendiente: nada cambia.
+      await tick()
+      expect(meCalls()).toBe(1)
+      expect(wrapper.get('h1').text()).toBe('Tu cuenta está pendiente de aprobación')
+
+      approve({ role: 'admin' })
+      await tick()
+      expect(wrapper.get('h1').text()).toBe('¡Tu cuenta fue aprobada!')
+      expect(wrapper.get('[data-account-state]').text()).toContain('Ya puedes entrar a Cloudy como administrador.')
+      expect(wrapper.text()).toContain('ana@iglesia.org')
+      const enter = button(wrapper, 'Entrar a Cloudy')
+      expect(document.activeElement).toBe(enter.element)
+      expect(useToast().toasts.value.map(t => t.message)).toEqual(['Tu cuenta fue aprobada. Ya puedes entrar a Cloudy.'])
+      // No se redirige sola.
+      expect(navigateToMock).not.toHaveBeenCalled()
+      expect(buttonsWithText(wrapper, 'Cerrar sesión')).toHaveLength(1)
+
+      const polled = meCalls()
+      await tick(60_000)
+      expect(meCalls()).toBe(polled)
+
+      await enter.trigger('click')
+      expect(navigateToMock).toHaveBeenCalledWith('/')
+      wrapper.unmount()
+    })
+
+    it('una cuenta desactivada que se reactiva ve «Tu cuenta vuelve a estar activa»', async () => {
+      setMe({ status: 'disabled', role: 'editor' })
+      const wrapper = await mountSuspended(PendientePage)
+      approve()
+      await tick()
+      expect(wrapper.get('h1').text()).toBe('Tu cuenta vuelve a estar activa')
+      expect(wrapper.text()).toContain('como editor')
+      expect(useToast().toasts.value.at(-1)?.message).toBe('Tu cuenta vuelve a estar activa. Ya puedes entrar a Cloudy.')
+      wrapper.unmount()
+    })
+
+    it('una cuenta eliminada no sondea', async () => {
+      setMe({ status: 'removed', role: null })
+      const wrapper = await mountSuspended(PendientePage)
+      await tick(60_000)
+      expect(meCalls()).toBe(0)
+      expect(wrapper.get('h1').text()).toBe('Tu cuenta fue eliminada')
+      wrapper.unmount()
+    })
+
+    it('un sondeo fallido conserva el correo y el estado, y el siguiente reintenta', async () => {
+      setMe({ status: 'pending', role: null })
+      const wrapper = await mountSuspended(PendientePage)
+      mockApi('GET', '/api/me', failWith(500))
+      await tick()
+      expect(meCalls()).toBe(1)
+      expect(wrapper.get('h1').text()).toBe('Tu cuenta está pendiente de aprobación')
+      expect(wrapper.text()).toContain('ana@iglesia.org')
+      expect(navigateToMock).not.toHaveBeenCalled()
+
+      approve()
+      await tick()
+      expect(wrapper.get('h1').text()).toBe('¡Tu cuenta fue aprobada!')
+      wrapper.unmount()
+    })
+
+    it('si se está cerrando la sesión, la aprobación no le quita el foco', async () => {
+      setMe({ status: 'pending', role: null })
+      loggingOut.value = true
+      const wrapper = await mountSuspended(PendientePage, { attachTo: document.body })
+      approve()
+      await tick()
+      expect(wrapper.get('h1').text()).toBe('¡Tu cuenta fue aprobada!')
+      expect(document.activeElement).not.toBe(button(wrapper, 'Entrar a Cloudy').element)
+      wrapper.unmount()
+    })
   })
 
   it('acceso denegado usa el dashboard con sesión activa y la tarjeta sin ella', async () => {
