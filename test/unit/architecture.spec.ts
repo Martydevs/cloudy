@@ -195,39 +195,48 @@ describe('arquitectura de las capas', () => {
     expect(boundary).not.toMatch(/['"`]\/(v[12]|\$\{\w+\})\/(videos|jobs|lyrics)/)
   })
 
-  // Feature 006 (research D1): una sola puerta a Apify; el parser de la letra es puro.
-  const CRAWLER = 'server/utils/lyrics-crawler.ts'
+  // Canciones: la letra la obtiene `cloudy-api` (`extractLyrics`); Apify ya no existe en el proyecto y el HTML de la
+  // presentación se reconstruye con funciones puras.
   const PARSER = 'server/utils/lyrics-parser.ts'
 
-  it('solo server/utils/lyrics-crawler.ts importa apify-client y lee apifyApiKey/apifyBaseUrl', () => {
+  it('nada importa apify-client ni lee configuración de Apify, y el paquete no está instalado', () => {
     const importers = files.filter(f => imports(f.code).some(spec => spec === 'apify-client' || spec.startsWith('apify-client/'))).map(f => f.path)
-    expect(importers).toEqual([CRAWLER])
-    const readers = files.filter(f => /\bapify(ApiKey|BaseUrl)\b/.test(f.code)).map(f => f.path)
-    expect(readers).toEqual([CRAWLER])
+    expect(importers).toEqual([])
+    const readers = files.filter(f => /\bapify(ApiKey|BaseUrl)\b|NUXT_APIFY_/i.test(f.code)).map(f => f.path)
+    expect(readers).toEqual([])
+    expect(readFileSync(join(ROOT, 'nuxt.config.ts'), 'utf8')).not.toMatch(/apify/i)
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { dependencies?: Record<string, string>, devDependencies?: Record<string, string> }
+    expect(Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).filter(name => /apify/i.test(name))).toEqual([])
   })
 
-  it('nada de app/ ni shared/ importa el rastreador', () => {
-    const offenders = files
-      .filter(f => f.path.startsWith('app/') || f.path.startsWith('shared/'))
-      .flatMap(f => imports(f.code).filter(spec => /server\/utils\/lyrics-crawler/.test(target(f.path, spec))).map(spec => `${f.path} → ${spec}`))
-    expect(offenders).toEqual([])
+  it('nada en app/, server/ ni shared/ habla de «crawl»: la letra se obtiene (fetch)', () => {
+    expect(files.filter(f => /crawl/i.test(f.code) || /crawl/i.test(f.path)).map(f => f.path)).toEqual([])
+    const constants = files.find(f => f.path === 'shared/constants/songs.ts')!.code
+    const codes = constants.slice(constants.indexOf('SONG_ERROR_CODES: readonly'), constants.indexOf('SongUrlReason'))
+    expect(codes).toContain('\'fetch_failed\'')
+    expect(codes).not.toContain('crawl_failed')
   })
 
-  it('el parser de la letra no toca la red, el SDK ni la configuración', () => {
+  it('las funciones de la letra guardada no tocan la red ni la configuración', () => {
     const parser = files.find(f => f.path === PARSER)!
     expect(parser).toBeDefined()
-    expect(imports(parser.code).filter(spec => spec === 'apify-client' || spec === '#imports' || spec === 'h3')).toEqual([])
+    expect(imports(parser.code)).toEqual([])
     expect(parser.code).not.toMatch(/\buseRuntimeConfig\b|\b\$?fetch\s*\(/)
   })
 
-  it('los endpoints de Canciones no llaman al SDK ni a fetch: usan crawlLetras y createLyricsPptx', () => {
+  it('los endpoints de Canciones no llaman a fetch: usan extractLyrics y createLyricsPptx', () => {
     const songs = files.filter(f => f.path.startsWith('server/api/songs/'))
     expect(songs.length).toBeGreaterThan(0)
-    const offenders = songs.filter(f => /\b(\$?fetch|ofetch)\s*\(|ApifyClient/.test(f.code)).map(f => f.path)
+    const offenders = songs.filter(f => /\b(\$?fetch|ofetch)\s*\(/.test(f.code)).map(f => f.path)
     expect(offenders).toEqual([])
-    // En server/, solo la frontera de cloudy-api habla con el servicio de presentaciones.
+    // En server/, solo la frontera de cloudy-api habla con el servicio de letras y presentaciones.
     const callers = files.filter(f => f.path.startsWith('server/') && /['"`]\/api\/lyrics/.test(f.code)).map(f => f.path)
     expect(callers).toEqual([BOUNDARY])
+    expect(files.find(f => f.path === BOUNDARY)!.code).toMatch(/['"`]\/api\/lyrics\/extract['"`]/)
+    // Obtener y volver a obtener la letra pasan por la frontera.
+    for (const path of ['server/api/songs/fetch.post.ts', 'server/api/songs/[id]/refresh.post.ts']) {
+      expect(files.find(f => f.path === path)!.code).toMatch(/\bextractLyrics\(/)
+    }
   })
 
   // Calendario de días de trabajo: SVAR detrás de un solo componente y el SQL en sus dos capas.

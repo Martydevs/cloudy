@@ -99,8 +99,8 @@ export function installNitro(results: unknown[] = [], overrides: Record<string, 
     ...songCollections,
     ...workDays,
     ...workDayMaterials,
-    // La frontera con Apify se reemplaza en cada prueba (`overrides.crawlLetras`): nunca hay red.
-    crawlLetras: () => { throw new Error('crawlLetras sin simular') },
+    // Obtener la letra (`cloudy-api`) se reemplaza en cada prueba (`overrides.extractLyrics`): nunca hay red.
+    extractLyrics: () => { throw new Error('extractLyrics sin simular') },
     defineEventHandler: (handler: unknown) => handler,
     useDb: () => fake.db,
     useRuntimeConfig: () => RUNTIME_CONFIG,

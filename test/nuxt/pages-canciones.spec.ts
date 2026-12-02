@@ -69,13 +69,24 @@ describe('/canciones', () => {
     wrapper.unmount()
   })
 
-  it('un 503 con código muestra el texto de ese código (sin crédito, sin configurar)', async () => {
-    mockApi('POST', '/api/songs/fetch', failWith(503, { code: 'quota' }))
+  it('un 503 con código muestra el texto de ese código (ocupado, sin configurar)', async () => {
+    mockApi('POST', '/api/songs/fetch', failWith(503, { code: 'busy' }))
     const wrapper = await mountSuspended(CancionesPage, { attachTo: document.body })
     await wrapper.get('input').setValue('https://letras.com/a/b')
     await wrapper.get('form').trigger('submit')
     await flush(10)
-    expect(wrapper.get('[role="alert"]').text()).toBe('Se agotó el crédito del servicio de rastreo. Avisa a un administrador.')
+    expect(wrapper.get('[role="alert"]').text()).toBe('El servicio de letras está ocupado. Intenta de nuevo en un momento.')
+
+    // Servicio dormido al obtener la letra: se nombra el servicio de letras, no el de presentaciones.
+    mockApi('POST', '/api/songs/fetch', failWith(503, { code: 'waking' }))
+    await wrapper.get('form').trigger('submit')
+    await flush(10)
+    expect(wrapper.get('[role="alert"]').text()).toBe('El servicio de letras está despertando o no responde. Reintenta en un momento.')
+
+    mockApi('POST', '/api/songs/fetch', failWith(502, { code: 'invalid' }))
+    await wrapper.get('form').trigger('submit')
+    await flush(10)
+    expect(wrapper.get('[role="alert"]').text()).toBe('El servicio de letras no aceptó la petición. Inténtalo de nuevo.')
 
     mockApi('POST', '/api/songs/fetch', failWith(504))
     await wrapper.get('form').trigger('submit')
@@ -85,7 +96,7 @@ describe('/canciones', () => {
   })
 
   it('un enlace nuevo avisa «Letra obtenida»', async () => {
-    mockApi('POST', '/api/songs/fetch', { song: songDetail(), crawled: true })
+    mockApi('POST', '/api/songs/fetch', { song: songDetail(), fetched: true })
     const wrapper = await mountSuspended(CancionesPage, { attachTo: document.body })
     await wrapper.get('input').setValue('https://letras.com/musiko/de-buenas')
     await wrapper.get('form').trigger('submit')
@@ -161,7 +172,7 @@ describe('/canciones/<id>', () => {
     await buttonsWithText(wrapper, 'Volver a obtener la letra')[0]!.trigger('click')
     await flush()
     const confirm = useConfirm()
-    expect(confirm.options.value?.message).toBe('¿Volver a obtener la letra? Reemplaza la guardada si el nuevo rastreo tiene éxito.')
+    expect(confirm.options.value?.message).toBe('¿Volver a obtener la letra? Reemplaza la guardada si se obtiene la nueva.')
     confirm.accept()
     await flush(10)
     expect(calls.some(c => c.method === 'POST' && c.url === `/api/songs/${ID}/refresh`)).toBe(true)
@@ -169,7 +180,7 @@ describe('/canciones/<id>', () => {
     expect(useToast().toasts.value.map(t => t.message)).toContain('Letra actualizada')
   })
 
-  it('si se cancela la confirmación no rastrea', async () => {
+  it('si se cancela la confirmación no pide la letra', async () => {
     const wrapper = await mountSong()
     await flush()
     await buttonsWithText(wrapper, 'Volver a obtener la letra')[0]!.trigger('click')
@@ -180,7 +191,7 @@ describe('/canciones/<id>', () => {
   })
 
   it('un fallo al volver a obtenerla avisa y deja la letra', async () => {
-    mockApi('POST', `/api/songs/${ID}/refresh`, failWith(502, { code: 'crawl_failed' }))
+    mockApi('POST', `/api/songs/${ID}/refresh`, failWith(502, { code: 'fetch_failed' }))
     const wrapper = await mountSong()
     await flush()
     await buttonsWithText(wrapper, 'Volver a obtener la letra')[0]!.trigger('click')
@@ -357,7 +368,7 @@ describe('/canciones · cola del .zip', () => {
   }
 
   it('en modo cola, pegar un enlace agrega la canción sin abrir la ficha y aparece el panel; luego genera el .zip', async () => {
-    mockApi('POST', '/api/songs/fetch', { song: songDetail(), crawled: true })
+    mockApi('POST', '/api/songs/fetch', { song: songDetail(), fetched: true })
     mockApi('POST', '/api/songs/presentations', zip([ID]))
     const router = useRouter()
     const push = vi.spyOn(router, 'push')
@@ -384,8 +395,8 @@ describe('/canciones · cola del .zip', () => {
     wrapper.unmount()
   })
 
-  it('con la cola llena avisa junto al campo y no rastrea', async () => {
-    mockApi('POST', '/api/songs/fetch', { song: songDetail(), crawled: false })
+  it('con la cola llena avisa junto al campo y no pide la letra', async () => {
+    mockApi('POST', '/api/songs/fetch', { song: songDetail(), fetched: false })
     useState('songs-presentation-batch-mode').value = true
     useSongPresentationQueue().replaceWith([1, 2, 3].map(item))
     const wrapper = await mountSuspended(CancionesPage, { attachTo: document.body })
@@ -407,10 +418,10 @@ describe('/canciones · cola del .zip', () => {
     wrapper.unmount()
   })
 
-  it('si la cola se llenó mientras rastreaba, la canción no entra y se avisa', async () => {
+  it('si la cola se llenó mientras se obtenía la letra, la canción no entra y se avisa', async () => {
     mockApi('POST', '/api/songs/fetch', () => {
       useSongPresentationQueue().replaceWith([1, 2, 3].map(item))
-      return { song: songDetail(), crawled: false }
+      return { song: songDetail(), fetched: false }
     })
     useState('songs-presentation-batch-mode').value = true
     const wrapper = await mountSuspended(CancionesPage, { attachTo: document.body })

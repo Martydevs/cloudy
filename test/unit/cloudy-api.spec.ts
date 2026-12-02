@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEvent } from 'h3'
 import { IncomingMessage, ServerResponse } from 'node:http'
 import { Socket } from 'node:net'
-import { cancelJob, CLOUDY_API_TIMEOUTS, createJob, createLyricsPptx, createLyricsPptxBatch, getJob, pingService, probeVideo, queuedJob } from '../../server/utils/cloudy-api'
+import { cancelJob, CLOUDY_API_TIMEOUTS, createJob, createLyricsPptx, createLyricsPptxBatch, extractLyrics, getJob, pingService, probeVideo, queuedJob } from '../../server/utils/cloudy-api'
 import { ITEM_ERROR_MESSAGES, YOUTUBE_SERVICE_MESSAGES } from '../../shared/constants/youtube'
 import { readZipEntry } from '../../server/utils/zip'
 import { expectStatus } from './helpers/nitro'
@@ -393,7 +393,7 @@ describe('plazos', () => {
     await probeVideo('okShortVid1')
     await createJob(['okShortVid1'], 'mp3')
     expect(timeout.mock.calls.map(c => c[0])).toEqual([5_000, 10_000, 10_000, 20_000, 45_000])
-    expect(CLOUDY_API_TIMEOUTS).toEqual({ ping: 5_000, job: 10_000, probe: 20_000, create: 45_000, pptx: 90_000, pptxBatch: 110_000 })
+    expect(CLOUDY_API_TIMEOUTS).toEqual({ ping: 5_000, job: 10_000, probe: 20_000, create: 45_000, lyrics: 30_000, pptx: 90_000, pptxBatch: 110_000 })
   })
 })
 
@@ -610,6 +610,158 @@ describe('createLyricsPptxBatch', () => {
     config = { cloudyApiUrl: '', cloudyApiKey: KEY }
     const error = await expectStatus(createLyricsPptxBatch(inputs), 503)
     expect(error.data).toEqual({ code: 'not_configured' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+// Letra de una canción (POST /api/lyrics/extract): el servicio abre la página de Letras.com y devuelve las estrofas. Aquí
+// se comprueba la petición, el paso a `SongContent` y la tabla de errores (por `detail.code`, nunca por el mensaje).
+describe('extractLyrics', () => {
+  const SONG = 'https://letras.com/musiko/de-buenas-part-josh-gamez'
+  const body = (changes: Record<string, unknown> = {}) => ({
+    provider: 'letras',
+    source_url: 'https://www.letras.com/musiko/de-buenas-part-josh-gamez/',
+    title: 'De Buenas',
+    artist: 'Musiko',
+    lyrics: 'uno\ndos\n\ntres',
+    stanzas: [['uno', 'dos'], ['tres']],
+    ...changes,
+  })
+  const logs = () => warn.mock.calls.map(call => call.join(' '))
+
+  it('POST /api/lyrics/extract con X-API-Key, el enlace y plazo de 30 s; devuelve título, artista y estrofas', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    fetchMock.mockResolvedValue(json(200, body()))
+    expect(await extractLyrics(SONG)).toEqual({ title: 'De Buenas', artist: 'Musiko', stanzas: [['uno', 'dos'], ['tres']] })
+    const [url, init] = lastCall()
+    expect(url).toBe(`${URL_BASE}/api/lyrics/extract`)
+    expect(init?.method).toBe('POST')
+    expect(headersOf(init)['X-API-Key']).toBe(KEY)
+    expect(headersOf(init)['content-type']).toBe('application/json')
+    expect(JSON.parse(String(init?.body))).toEqual({ url: SONG })
+    expect(timeout).toHaveBeenCalledWith(30_000)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('sin título usa uno derivado del enlace; sin artista queda null; ambos se recortan a 200', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, body({ title: null, artist: null })))
+    expect(await extractLyrics(SONG)).toMatchObject({ title: 'De buenas part josh gamez', artist: null })
+    fetchMock.mockResolvedValueOnce(json(200, body({ title: '   ', artist: 7 })))
+    expect(await extractLyrics(SONG)).toMatchObject({ title: 'De buenas part josh gamez', artist: null })
+    fetchMock.mockResolvedValueOnce(json(200, body({ title: 'T'.repeat(250), artist: 'A'.repeat(250) })))
+    expect(await extractLyrics(SONG)).toMatchObject({ title: 'T'.repeat(200), artist: 'A'.repeat(200) })
+  })
+
+  it('recorta las líneas y quita las vacías; ignora `lyrics` y `source_url`', async () => {
+    fetchMock.mockResolvedValue(json(200, body({ stanzas: [[' uno ', ''], [], ['  '], ['dos']], lyrics: 'otra cosa', source_url: 'https://otro.test/x' })))
+    expect((await extractLyrics(SONG)).stanzas).toEqual([['uno'], ['dos']])
+  })
+
+  it.each([
+    ['sin stanzas', body({ stanzas: undefined })],
+    ['stanzas vacío', body({ stanzas: [] })],
+    ['solo líneas vacías', body({ stanzas: [[''], []] })],
+    ['una estrofa que no es lista', body({ stanzas: ['uno'] })],
+    ['una línea que no es texto', body({ stanzas: [['uno', 2]] })],
+    ['stanzas como texto', body({ stanzas: 'uno' })],
+    ['un cuerpo que no es objeto', null],
+  ])('200 fuera de contrato (%s) → 502 misconfigured, registrado como shape', async (_, payload) => {
+    fetchMock.mockResolvedValue(json(200, payload))
+    const error = await expectStatus(extractLyrics(SONG), 502)
+    expect(error.data).toEqual({ code: 'misconfigured' })
+    expect(logs()).toEqual(['[cloudy-api] lyrics → shape'])
+  })
+
+  it('200 que no es JSON → 502 misconfigured', async () => {
+    fetchMock.mockResolvedValue(new Response('<html>', { status: 200 }))
+    const error = await expectStatus(extractLyrics(SONG), 502)
+    expect(error.data).toEqual({ code: 'misconfigured' })
+  })
+
+  it.each([
+    ['red caída', () => Promise.reject(new TypeError('fetch failed')), 503, 'El servicio de letras está despertando o no responde. Reintenta en un momento.'],
+    ['5xx sin código', () => Promise.resolve(new Response('Bad Gateway', { status: 502 })), 503, 'El servicio de letras está despertando o no responde. Reintenta en un momento.'],
+    ['invalid_url', () => Promise.resolve(json(422, { detail: { code: 'invalid_url', message: 'x' } })), 502, 'El servicio de letras no aceptó la petición. Inténtalo de nuevo.'],
+  ] as const)('%s: el texto nombra el servicio de letras, no el de presentaciones', async (_, response, status, message) => {
+    fetchMock.mockImplementation(response as () => Promise<Response>)
+    const error = await expectStatus(extractLyrics(SONG), status)
+    expect(error.message).toBe(message)
+    expect(error.message).not.toMatch(/presentaciones/)
+  })
+
+  it('más de 300 líneas o más de 500 000 caracteres de HTML → 422 lyrics_too_long', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, body({ stanzas: [Array.from({ length: 301 }, (_, i) => `l${i}`)] })))
+    expect((await expectStatus(extractLyrics(SONG), 422)).data).toEqual({ code: 'lyrics_too_long' })
+    fetchMock.mockResolvedValueOnce(json(200, body({ stanzas: [['a'.repeat(250_000), 'b'.repeat(250_001)]] })))
+    expect((await expectStatus(extractLyrics(SONG), 422)).data).toEqual({ code: 'lyrics_too_long' })
+    fetchMock.mockResolvedValueOnce(json(200, body({ stanzas: [Array.from({ length: 300 }, (_, i) => `l${i}`)] })))
+    expect((await extractLyrics(SONG)).stanzas[0]).toHaveLength(300)
+  })
+
+  it.each([
+    [401, 'unauthorized', 'misconfigured', 502],
+    [404, 'song_not_found', 'no_lyrics', 404],
+    [422, 'lyrics_not_found', 'no_lyrics', 404],
+    [422, 'lyrics_too_long', 'lyrics_too_long', 422],
+    [422, 'invalid_url', 'invalid', 502],
+    [422, 'unsupported_provider', 'invalid', 502],
+    [403, 'disallowed_destination', 'invalid', 502],
+    [413, 'request_too_large', 'invalid', 502],
+    [503, 'upstream_rate_limited', 'busy', 503],
+    [502, 'upstream_access_denied', 'fetch_failed', 502],
+    [502, 'upstream_unavailable', 'fetch_failed', 502],
+    [502, 'upstream_invalid_response', 'fetch_failed', 502],
+    [504, 'upstream_timeout', 'fetch_failed', 502],
+    [500, 'extraction_failed', 'fetch_failed', 502],
+  ] as const)('%i %s → %s', async (status, code, songCode, expected) => {
+    fetchMock.mockResolvedValue(json(status, { detail: { code, message: `english text with ${KEY}` } }))
+    const error = await expectStatus(extractLyrics(SONG), expected)
+    expect(error.data).toEqual({ code: songCode })
+    // El texto es el nuestro, en español: el mensaje del servicio nunca llega a la persona ni al registro.
+    expect(error.message).not.toMatch(/english/)
+    expect(logs()).toEqual([`[cloudy-api] lyrics → ${status} (${code})`])
+    expectNoKeyLeak(error)
+  })
+
+  it.each([
+    ['403 sin código', () => json(403, { detail: 'Forbidden' }), 'misconfigured', 502],
+    ['404 de FastAPI (el servicio aún no tiene la ruta)', () => json(404, { detail: 'Not Found' }), 'misconfigured', 502],
+    ['422 con la lista de validación de FastAPI', () => json(422, { detail: [{ loc: ['body', 'url'], msg: 'Field required' }] }), 'invalid', 502],
+    ['413 sin código', () => new Response('too large', { status: 413 }), 'invalid', 502],
+    ['429 sin código', () => json(429, {}), 'busy', 503],
+    ['5xx con un código desconocido', () => json(502, { detail: { code: 'algo_nuevo', message: 'x' } }), 'fetch_failed', 502],
+    ['un código que es una propiedad heredada', () => json(502, { detail: { code: 'constructor', message: 'x' } }), 'fetch_failed', 502],
+    ['502 de la plataforma, sin JSON', () => new Response('Bad Gateway', { status: 502 }), 'waking', 503],
+    ['503 sin código', () => json(503, {}), 'waking', 503],
+    ['504 de la plataforma', () => new Response('', { status: 504 }), 'waking', 503],
+  ] as const)('%s → %s', async (_, response, songCode, expected) => {
+    fetchMock.mockImplementation(async () => response())
+    const error = await expectStatus(extractLyrics(SONG), expected)
+    expect(error.data).toEqual({ code: songCode })
+    expectNoKeyLeak(error)
+  })
+
+  it.each([
+    ['red', () => Promise.reject(new TypeError('fetch failed'))],
+    ['plazo (TimeoutError)', () => Promise.reject(Object.assign(new Error('timed out'), { name: 'TimeoutError' }))],
+  ])('%s → 503 waking, registrado sin la dirección', async (_, response) => {
+    fetchMock.mockImplementation(response as () => Promise<Response>)
+    const error = await expectStatus(extractLyrics(SONG), 503)
+    expect(error.data).toEqual({ code: 'waking' })
+    expect(logs()).toHaveLength(1)
+    expect(logs()[0]).toMatch(/^\[cloudy-api\] lyrics → network \(\w+\)$/)
+    expectNoKeyLeak(error)
+  })
+
+  it.each([
+    { cloudyApiUrl: '', cloudyApiKey: KEY },
+    { cloudyApiUrl: URL_BASE, cloudyApiKey: '' },
+  ])('sin URL o sin clave → 503 not_configured, con el texto del servicio de letras, sin llamar a fetch', async (cfg) => {
+    config = cfg
+    const error = await expectStatus(extractLyrics(SONG), 503)
+    expect(error.data).toEqual({ code: 'not_configured' })
+    expect(error.message).toBe('El servicio de letras no está configurado. Avisa a un administrador.')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })

@@ -1,11 +1,11 @@
 // T067 — US4 (feature 006, quickstart § 4 Historial): historial compartido (la más reciente primero, sin duplicar, con quién y
-// cuándo), selección múltiple con generación por lotes, regenerar sin rastrear, quitar sin tocar sus colecciones y la fila
-// reciente de la ficha. Contra los stubs de Apify y `cloudy-api`.
+// cuándo), selección múltiple con generación por lotes, regenerar sin volver a pedir la letra, quitar sin tocar sus colecciones y la fila
+// reciente de la ficha. Contra el stub de `cloudy-api`.
 import { createPage, setup } from '@nuxt/test-utils/e2e'
 import type { Cookie, Page } from 'playwright-core'
 import { describe, expect, it } from 'vitest'
 import { letrasUrl } from './setup/constants'
-import { apifyStubCalls, E2E_URL, runId, signedInAs, testSql, viewports, waitForHydration } from './setup/fixtures'
+import { cloudyStubCalls, E2E_URL, runId, signedInAs, testSql, viewports, waitForHydration } from './setup/fixtures'
 
 await setup({ host: E2E_URL, browser: true })
 
@@ -58,7 +58,7 @@ describe('US4 · historial y generación por lotes', () => {
     await expect.poll(async () => (await cards(page).first().innerText()).includes(titles[0]!)).toBe(true)
     const [{ count }] = await sql`SELECT count(*)::int AS count FROM songs WHERE source_url = ${`https://letras.com/e2e/${slugs[0]}`}` as { count: number }[]
     expect(count).toBe(1)
-    expect((await apifyStubCalls()).runs.filter(q => q.includes(slugs[0]!))).toHaveLength(1)
+    expect((await cloudyStubCalls()).lyricsExtracts.filter(q => q.includes(slugs[0]!))).toHaveLength(1)
     await page.close()
   })
 
@@ -84,12 +84,12 @@ describe('US4 · historial y generación por lotes', () => {
     await confirm.getByRole('button', { name: 'Generar 3 presentaciones' }).click()
     await expect.poll(() => downloads.length).toBe(3)
     expect(maxInFlight).toBe(1)
-    const runsBefore = (await apifyStubCalls()).runs.length
-    // Regenerar desde una entrada no vuelve a rastrear.
+    const runsBefore = (await cloudyStubCalls()).lyricsExtracts.length
+    // Regenerar desde una entrada no vuelve a pedir la letra.
     await page.getByRole('button', { name: `Acciones de ${titles[0]}` }).click()
     await page.getByRole('menuitem', { name: 'Generar presentación' }).click()
     await expect.poll(() => downloads.length).toBe(4)
-    expect((await apifyStubCalls()).runs.length).toBe(runsBefore)
+    expect((await cloudyStubCalls()).lyricsExtracts.length).toBe(runsBefore)
     await page.close()
   })
 

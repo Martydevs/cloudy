@@ -1,6 +1,6 @@
 // T057 — US3 (feature 006, quickstart § 4 Colecciones): colecciones globales del equipo. Crear vacía desde la fila y desde una
 // canción, agregar sin duplicar, permisos de autor/admin, generar toda la colección (un archivo por canción, de uno en uno, con
-// fallo parcial) y eliminarla sin tocar el historial. Contra los stubs de Apify y `cloudy-api`.
+// fallo parcial) y eliminarla sin tocar el historial. Contra el stub de `cloudy-api`.
 import { createPage, setup } from '@nuxt/test-utils/e2e'
 import type { Page } from 'playwright-core'
 import { describe, expect, it } from 'vitest'

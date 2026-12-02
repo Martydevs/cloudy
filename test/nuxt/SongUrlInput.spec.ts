@@ -1,5 +1,5 @@
 // T025 — Campo del enlace de Letras.com (feature 006, FR-004–FR-006): etiqueta, envío con Enter o con el botón, el enlace
-// normalizado, el mensaje de cada rechazo, la espera del rastreo, el error del servidor junto al campo y el interruptor del modo
+// normalizado, el mensaje de cada rechazo, la espera de la búsqueda, el error del servidor junto al campo y el interruptor del modo
 // cola («Agregar a la cola»).
 import { describe, expect, it } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'

@@ -1,11 +1,11 @@
-// T045 — US2 (feature 006, quickstart § 3): generar y descargar la presentación desde la ficha. Contra los stubs de Apify y
+// T045 — US2 (feature 006, quickstart § 3): generar y descargar la presentación desde la ficha. Contra el stub de
 // `cloudy-api`: la letra va en blanco, el nombre sugerido lleva tildes, un doble clic hace una sola petición, el reparto de
-// respaldo se avisa, los 422 no ofrecen Reintentar, el servicio dormido sí, y generar otra vez no vuelve a rastrear.
+// respaldo se avisa, los 422 no ofrecen Reintentar, el servicio dormido sí, y generar otra vez no vuelve a pedir la letra.
 import { createPage, setup } from '@nuxt/test-utils/e2e'
 import type { Cookie, Page } from 'playwright-core'
 import { afterEach, describe, expect, it } from 'vitest'
 import { letrasUrl } from './setup/constants'
-import { apifyStubCalls, cloudyStubCalls, E2E_URL, runId, setCloudyStubState, signedInAs, viewports, waitForHydration } from './setup/fixtures'
+import { cloudyStubCalls, E2E_URL, runId, setCloudyStubState, signedInAs, viewports, waitForHydration } from './setup/fixtures'
 
 await setup({ host: E2E_URL, browser: true })
 
@@ -21,7 +21,7 @@ async function editorPage(): Promise<Page> {
   return page
 }
 
-/** Obtiene la canción del enlace (rastreo contra el stub) y deja la ficha abierta. */
+/** Obtiene la canción del enlace (contra el stub) y deja la ficha abierta. */
 async function openSong(page: Page, slug: string) {
   await page.goto(`${E2E_URL}/canciones`)
   await waitForHydration(page)
@@ -52,7 +52,7 @@ describe('US2 · presentación PowerPoint', () => {
     await page.close()
   })
 
-  it('un doble clic hace una sola petición y generar de nuevo no vuelve a rastrear', async () => {
+  it('un doble clic hace una sola petición y generar de nuevo no vuelve a pedir la letra', async () => {
     const slug = `doble-clic-${runId()}`
     const page = await editorPage()
     await openSong(page, slug)
@@ -69,7 +69,7 @@ describe('US2 · presentación PowerPoint', () => {
     await page.getByRole('button', { name: 'Generar presentación' }).click()
     await again
     expect(posts).toBe(2)
-    expect((await apifyStubCalls()).runs.filter(q => q.includes(slug))).toHaveLength(1)
+    expect((await cloudyStubCalls()).lyricsExtracts.filter(q => q.includes(slug))).toHaveLength(1)
     await page.close()
   })
 

@@ -1,13 +1,13 @@
 // Cola del .zip de Canciones (contracts/ui.md, contracts/api.md § 4b): en modo cola cada enlace pegado se agrega a la cola en vez
 // de abrir la ficha; «Generar N presentaciones (.zip)» hace una sola petición y descarga `canciones.zip`. Éxito parcial con el
-// porqué de cada canción, todas fallidas sin reintento, cola llena sin gastar un rastreo, servicio dormido con «Reintentar», el
-// modo apagado sigue abriendo la ficha, «Descargar en un .zip» de la barra de selección y 360 px. Contra los stubs de Apify y
-// `cloudy-api` (`POST /api/lyrics/pptx/batch`, mismos escenarios por título: «vacia», «respaldo»).
+// porqué de cada canción, todas fallidas sin reintento, cola llena sin pedir la letra, servicio dormido con «Reintentar», el
+// modo apagado sigue abriendo la ficha, «Descargar en un .zip» de la barra de selección y 360 px. Contra el stub de
+// `cloudy-api` (`POST /api/lyrics/extract` y `POST /api/lyrics/pptx/batch`, mismos escenarios por título: «vacia», «respaldo»).
 import { createPage, setup } from '@nuxt/test-utils/e2e'
 import type { Cookie, Locator, Page } from 'playwright-core'
 import { afterEach, describe, expect, it } from 'vitest'
 import { letrasUrl } from './setup/constants'
-import { apifyStubCalls, cloudyStubCalls, E2E_URL, runId, setCloudyStubState, signedInAs, viewports, waitForHydration } from './setup/fixtures'
+import { cloudyStubCalls, E2E_URL, runId, setCloudyStubState, signedInAs, viewports, waitForHydration } from './setup/fixtures'
 
 await setup({ host: E2E_URL, browser: true })
 
@@ -143,7 +143,7 @@ describe('Canciones · cola del .zip', () => {
     await page.close()
   })
 
-  it('con la cola llena avisa junto al campo y el cuarto enlace no se rastrea', async () => {
+  it('con la cola llena avisa junto al campo y la letra del cuarto enlace no se pide', async () => {
     const page = await editorPage()
     await openIndex(page)
     await batchModeOn(page)
@@ -153,7 +153,7 @@ describe('Canciones · cola del .zip', () => {
     await page.getByLabel('Enlace de Letras.com').fill(letrasUrl(slugs.four))
     await page.getByRole('button', { name: 'Agregar', exact: true }).click()
     await expect.poll(() => page.getByText('La cola está llena: admite hasta 3 canciones. Genera el .zip o quita una.').isVisible()).toBe(true)
-    expect((await apifyStubCalls()).runs.filter(q => q.includes(slugs.four))).toHaveLength(0)
+    expect((await cloudyStubCalls()).lyricsExtracts.filter(q => q.includes(slugs.four))).toHaveLength(0)
     await page.close()
   })
 

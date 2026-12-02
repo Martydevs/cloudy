@@ -1,6 +1,7 @@
 // T007 — Constantes y validadores compartidos de Canciones (feature 006, data-model.md § Validadores y § Constantes).
 import { describe, expect, it } from 'vitest'
 import {
+  SONG_PRESENTATION_ERROR_MESSAGES,
   LYRICS_MAX_CHARS,
   LYRICS_MAX_LINES,
   SONG_ARTIST_MAX,
@@ -47,15 +48,16 @@ describe('constantes', () => {
   })
 
   it('cada código de error tiene un texto en español', () => {
-    expect(SONG_ERROR_CODES).toEqual(['not_configured', 'misconfigured', 'quota', 'busy', 'crawl_failed', 'no_lyrics', 'lyrics_too_long', 'waking', 'invalid'])
+    expect(SONG_ERROR_CODES).toEqual(['not_configured', 'misconfigured', 'busy', 'fetch_failed', 'no_lyrics', 'lyrics_too_long', 'waking', 'invalid'])
     for (const code of SONG_ERROR_CODES) {
       expect(SONG_ERROR_MESSAGES[code], code).toMatch(/\S/)
       expect(SONG_ERROR_MESSAGES[code], code).not.toMatch(/\b(error|failed|not found)\b/i)
     }
     expect(SONG_ERROR_MESSAGES.no_lyrics).toBe('No encontramos una letra en ese enlace.')
-    expect(SONG_ERROR_MESSAGES.crawl_failed).toBe('No pudimos leer la página de la canción. Intenta de nuevo en un momento.')
-    expect(SONG_ERROR_MESSAGES.quota).toBe('Se agotó el crédito del servicio de rastreo. Avisa a un administrador.')
-    expect(SONG_ERROR_MESSAGES.not_configured).toBe('El rastreo de letras no está configurado. Avisa a un administrador.')
+    expect(SONG_ERROR_MESSAGES.fetch_failed).toBe('No pudimos leer la página de la canción. Intenta de nuevo en un momento.')
+    expect(SONG_ERROR_MESSAGES.busy).toBe('El servicio de letras está ocupado. Intenta de nuevo en un momento.')
+    expect(SONG_ERROR_MESSAGES).not.toHaveProperty('quota')
+    expect(SONG_ERROR_MESSAGES.not_configured).toBe('El servicio de letras no está configurado. Avisa a un administrador.')
     expect(SONG_ERROR_MESSAGES.lyrics_too_long).toBe('Eso no parece una canción: la letra pasa de 300 líneas.')
   })
 
@@ -71,6 +73,22 @@ describe('constantes', () => {
   it('los textos del servicio de presentaciones', () => {
     expect(SONG_SERVICE_MESSAGES.noLyrics).toBe('La letra guardada no tiene contenido. Vuelve a obtenerla.')
     expect(SONG_SERVICE_MESSAGES.tooLong).toBe(SONG_ERROR_MESSAGES.lyrics_too_long)
+  })
+
+  it('obtener la letra nombra el servicio de letras; generar la presentación, el de presentaciones', () => {
+    expect(SONG_ERROR_MESSAGES.waking).toBe('El servicio de letras está despertando o no responde. Reintenta en un momento.')
+    expect(SONG_ERROR_MESSAGES.invalid).toBe('El servicio de letras no aceptó la petición. Inténtalo de nuevo.')
+    expect(SONG_SERVICE_MESSAGES.waking).toBe('El servicio de presentaciones está despertando o no responde. Reintenta en un momento.')
+    expect(SONG_SERVICE_MESSAGES.invalid).toBe('El servicio de presentaciones no aceptó la petición. Inténtalo de nuevo.')
+    for (const code of ['not_configured', 'misconfigured', 'busy', 'waking', 'invalid'] as const) {
+      expect(SONG_ERROR_MESSAGES[code], code).not.toMatch(/presentaciones/)
+    }
+    // El cliente muestra el texto del código en los 5xx: las presentaciones tienen su propia tabla.
+    expect(Object.keys(SONG_PRESENTATION_ERROR_MESSAGES).sort()).toEqual([...SONG_ERROR_CODES].sort())
+    for (const code of ['not_configured', 'misconfigured', 'waking', 'invalid'] as const) {
+      expect(SONG_PRESENTATION_ERROR_MESSAGES[code], code).toMatch(/servicio de presentaciones/)
+    }
+    expect(SONG_PRESENTATION_ERROR_MESSAGES.lyrics_too_long).toBe(SONG_ERROR_MESSAGES.lyrics_too_long)
     for (const text of Object.values(SONG_SERVICE_MESSAGES)) expect(text).toMatch(/\S/)
   })
 })

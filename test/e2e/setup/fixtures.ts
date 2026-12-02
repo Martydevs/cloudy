@@ -312,6 +312,8 @@ export interface CloudyStubCalls {
   probes: number
   unauthorized: number
   formats: string[]
+  /** Enlace de cada letra pedida (`POST /api/lyrics/extract`), en orden. */
+  lyricsExtracts: string[]
   /** Presentaciones pedidas (feature 006): título y color de letra recibidos. */
   pptx: { title: string, fontColor: string | null, html: string }[]
   /** Lotes pedidos (`POST /api/lyrics/pptx/batch`): las canciones de cada uno, en orden. */
@@ -464,20 +466,3 @@ export async function seedPrayerTranscript(fileId: string, owner: string, { text
   `
 }
 
-// ---------------------------------------------------------------- Canciones (feature 006)
-
-async function apifyStubRequest<T>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`${inject('apifyStubUrl')}${path}`, body === undefined
-    ? {}
-    : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-  return res.json() as Promise<T>
-}
-
-export interface ApifyStubCalls {
-  /** Enlace (`query`) de cada run creado, en orden. */
-  runs: string[]
-  aborts: number
-}
-
-export const apifyStubCalls = () => apifyStubRequest<ApifyStubCalls>('/__stub/calls')
-export const resetApifyStub = () => apifyStubRequest('/__stub/reset', {})

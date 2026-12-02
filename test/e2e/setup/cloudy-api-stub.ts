@@ -1,7 +1,8 @@
 // Stub local del servicio de descargas `cloudy-api` para los e2e (feature 005, research D17). La app de pruebas lo
 // usa vía `NUXT_CLOUDY_API_URL`; los e2e nunca llaman a YouTube ni al servicio real. Implementa el contrato del servicio
-// (`/healthz` en la raíz y, bajo `/api`, `/videos/:id`, `/jobs`, `/jobs/:id`, `/jobs/:id/file`, `/lyrics/pptx` y
-// `/lyrics/pptx/batch`) con escenarios por ID de video. Como el servicio, las rutas viejas `/v1/*` y `/v2/*` responden 404.
+// (`/healthz` en la raíz y, bajo `/api`, `/videos/:id`, `/jobs`, `/jobs/:id`, `/jobs/:id/file`, `/lyrics/extract`,
+// `/lyrics/pptx` y `/lyrics/pptx/batch`) con escenarios por ID de video (y, para las letras, por el último segmento del enlace:
+// `LYRICS_SCENARIOS` en `constants.ts`; los e2e nunca llaman a Letras.com). Como el servicio, las rutas viejas `/v1/*` y `/v2/*` responden 404.
 // Los archivos son fixtures reproducibles diminutos (`test/fixtures/files/stub-video.mp4` y `stub-audio.mp3`,
 // H.264/AAC y MP3); el `.zip` de un lote se arma en código (STORED).
 import { createHmac, randomBytes } from 'node:crypto'
@@ -15,6 +16,46 @@ const SIGNING = 'stub-signing-secret'
 
 const VIDEO = readFileSync(new URL('../../fixtures/files/stub-video.mp4', import.meta.url))
 const AUDIO = readFileSync(new URL('../../fixtures/files/stub-audio.mp3', import.meta.url))
+
+/** Letra de una canción real (la del enlace de ejemplo), tal como la devuelve `POST /api/lyrics/extract`. */
+const REAL_SONG = JSON.parse(readFileSync(new URL('./letras-song.json', import.meta.url), 'utf8')) as { title: string, artist: string, stanzas: string[][] }
+const REAL_SLUG = 'de-buenas-part-josh-gamez'
+
+const slugOf = (link: string) => link.replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() ?? ''
+
+/** «cancion-uno-ab12» → «Cancion uno ab12»; el escenario `con-tildes` prueba nombres de archivo con tildes. */
+function songTitle(slug: string): string {
+  if (slug.includes('con-tildes')) return 'Canción del Señor'
+  const words = slug.replace(/-+/g, ' ').trim()
+  return words ? words[0]!.toUpperCase() + words.slice(1) : 'Canción'
+}
+
+/** Fallo de `POST /api/lyrics/extract` según el enlace pedido, o `null` si la canción tiene letra. */
+function lyricsFailure(slug: string): [number, string, string] | null {
+  if (slug.includes('sin-letra')) return [422, 'lyrics_not_found', 'The page has no lyrics']
+  if (slug.includes('muy-larga')) return [422, 'lyrics_too_long', 'Lyrics exceed 300 lines']
+  // Letras.com redirige un enlace inexistente a otra canción: el servicio lo detecta y responde que no existe.
+  if (slug.includes('redirige')) return [404, 'song_not_found', 'Song not found']
+  if (slug.includes('fallo-del-run')) return [502, 'upstream_unavailable', 'Upstream request failed']
+  if (slug.includes('ocupado')) return [503, 'upstream_rate_limited', 'Upstream rate limited the request']
+  return null
+}
+
+function extractedSong(link: string) {
+  const slug = slugOf(link)
+  const title = songTitle(slug)
+  const song = slug === REAL_SLUG
+    ? REAL_SONG
+    : { title, artist: 'Artista E2E', stanzas: [[`Primera línea de ${title}`, 'Segunda línea'], [`Coro de ${title}`, 'Aleluya (x2)']] }
+  return {
+    provider: 'letras',
+    source_url: `${link.replace('://letras.com', '://www.letras.com').replace(/\/+$/, '')}/`,
+    title: song.title,
+    artist: song.artist,
+    lyrics: song.stanzas.map(stanza => stanza.join('\n')).join('\n\n'),
+    stanzas: song.stanzas,
+  }
+}
 
 /** Tiempo de cada video de un trabajo (corto) y el de `slowJobVid1`. */
 const ITEM_MS = 400
@@ -222,6 +263,8 @@ export interface CloudyStubCalls {
   unauthorized: number
   /** Formatos de cada trabajo creado, en orden. */
   formats: string[]
+  /** Enlace de cada letra pedida (`POST /api/lyrics/extract`), en orden. */
+  lyricsExtracts: string[]
   /** Presentaciones pedidas (`POST /api/lyrics/pptx`, feature 006): título y color de letra recibidos. */
   pptx: { title: string, fontColor: string | null, html: string }[]
   /** Lotes pedidos (`POST /api/lyrics/pptx/batch`): las canciones de cada uno, en orden. */
@@ -229,7 +272,7 @@ export interface CloudyStubCalls {
 }
 
 const noCalls = (): CloudyStubCalls =>
-  ({ jobsCreated: 0, createAttempts: 0, probes: 0, unauthorized: 0, formats: [], pptx: [], pptxBatch: [] })
+  ({ jobsCreated: 0, createAttempts: 0, probes: 0, unauthorized: 0, formats: [], lyricsExtracts: [], pptx: [], pptxBatch: [] })
 
 export async function startCloudyApiStub(): Promise<{ url: string, close: () => Promise<void> }> {
   const jobs = new Map<string, Job>()
@@ -313,6 +356,17 @@ export async function startCloudyApiStub(): Promise<{ url: string, close: () => 
     if (req.headers['x-api-key'] !== STUB_API_KEY) {
       calls.unauthorized++
       return detail(401, 'unauthorized', 'Invalid or missing API key')
+    }
+
+    // Letra de una canción. Escenarios por el último segmento del enlace (`lyricsFailure`); un cuerpo sin `url` → 422 de
+    // validación. Nunca devuelve HTML.
+    if (req.method === 'POST' && route === '/lyrics/extract') {
+      const body = (raw ? JSON.parse(raw) : {}) as { url?: unknown }
+      if (typeof body.url !== 'string' || body.url === '') return json(422, { detail: [{ loc: ['body', 'url'], msg: 'Field required' }] })
+      calls.lyricsExtracts.push(body.url)
+      const failure = lyricsFailure(slugOf(body.url))
+      if (failure) return detail(...failure)
+      return json(200, extractedSong(body.url))
     }
 
     // Presentación de una letra (feature 006, research D9). Escenarios por el título: «vacia» → 422 no_lyrics,

@@ -1,11 +1,12 @@
 // T027 — US1 (feature 006, quickstart § 2): pegar un enlace de Letras.com → espera → ficha con la letra; el mismo enlace con
-// parámetros o sin `www.` abre la misma canción sin rastrear; los inválidos no llegan al servidor; sin letra, sin crédito y
-// run fallido muestran su mensaje; **Volver a obtener la letra** pide confirmación. Contra el stub de Apify: nunca Letras.com.
+// parámetros o sin `www.` abre la misma canción sin pedir la letra de nuevo; los inválidos no llegan al servidor; sin letra, servicio ocupado y
+// página que no responde muestran su mensaje; **Volver a obtener la letra** pide confirmación. Contra el stub de `cloudy-api`
+// (`POST /api/lyrics/extract`): nunca Letras.com.
 import { createPage, setup } from '@nuxt/test-utils/e2e'
 import type { Cookie, Page } from 'playwright-core'
 import { describe, expect, it } from 'vitest'
-import { APIFY_SCENARIOS, letrasUrl } from './setup/constants'
-import { apifyStubCalls, E2E_URL, runId, signedInAs, testSql, viewports, waitForHydration } from './setup/fixtures'
+import { LYRICS_SCENARIOS, letrasUrl } from './setup/constants'
+import { cloudyStubCalls, E2E_URL, runId, signedInAs, testSql, viewports, waitForHydration } from './setup/fixtures'
 
 await setup({ host: E2E_URL, browser: true })
 
@@ -32,13 +33,13 @@ async function paste(page: Page, url: string) {
   await page.getByRole('button', { name: 'Ver letra' }).click()
 }
 
-const runsFor = async (fragment: string) => (await apifyStubCalls()).runs.filter(q => q.includes(fragment)).length
+const runsFor = async (fragment: string) => (await cloudyStubCalls()).lyricsExtracts.filter(q => q.includes(fragment)).length
 
 describe('US1 · enlace → letra', () => {
-  it('pegar el enlace real lleva a la ficha con título y estrofas; repetirlo normalizado no rastrea de nuevo', async () => {
+  it('pegar el enlace real lleva a la ficha con título y estrofas; repetirlo normalizado no vuelve a pedir la letra', async () => {
     const page = await editorPage()
     await openIndex(page)
-    await paste(page, APIFY_SCENARIOS.real)
+    await paste(page, LYRICS_SCENARIOS.real)
     await page.waitForURL(url => /^\/canciones\/[0-9a-f-]{36}$/.test(url.pathname))
     const id = new URL(page.url()).pathname.split('/').pop()
     await expect.poll(() => page.getByRole('heading', { name: 'De Buenas (part. Josh Gamez)', level: 1 }).isVisible()).toBe(true)
@@ -46,7 +47,7 @@ describe('US1 · enlace → letra', () => {
     expect(await page.getByText('Musiko', { exact: true }).first().isVisible()).toBe(true)
     expect(await runsFor('de-buenas-part-josh-gamez')).toBe(1)
 
-    for (const variant of [`${APIFY_SCENARIOS.real}?utm_source=x`, 'https://letras.com/musiko/de-buenas-part-josh-gamez']) {
+    for (const variant of [`${LYRICS_SCENARIOS.real}?utm_source=x`, 'https://letras.com/musiko/de-buenas-part-josh-gamez']) {
       await openIndex(page)
       await paste(page, variant)
       await page.waitForURL(url => url.pathname === `/canciones/${id}`)
@@ -82,9 +83,9 @@ describe('US1 · enlace → letra', () => {
   it('sin letra: mensaje junto al campo, el texto se conserva y no queda canción guardada', async () => {
     const page = await editorPage()
     await openIndex(page)
-    await paste(page, APIFY_SCENARIOS.noLyrics)
+    await paste(page, LYRICS_SCENARIOS.noLyrics)
     await expect.poll(() => page.getByRole('alert').innerText()).toBe('No encontramos una letra en ese enlace.')
-    expect(await page.getByLabel('Enlace de Letras.com').inputValue()).toBe(APIFY_SCENARIOS.noLyrics)
+    expect(await page.getByLabel('Enlace de Letras.com').inputValue()).toBe(LYRICS_SCENARIOS.noLyrics)
     expect(new URL(page.url()).pathname).toBe('/canciones')
     const [{ count }] = await sql`SELECT count(*)::int AS count FROM songs WHERE source_url LIKE '%sin-letra%'` as { count: number }[]
     expect(count).toBe(0)
@@ -94,15 +95,15 @@ describe('US1 · enlace → letra', () => {
   it('un enlace que Letras redirige a otra canción tampoco se guarda', async () => {
     const page = await editorPage()
     await openIndex(page)
-    await paste(page, APIFY_SCENARIOS.redirects)
+    await paste(page, LYRICS_SCENARIOS.redirects)
     await expect.poll(() => page.getByRole('alert').innerText()).toBe('No encontramos una letra en ese enlace.')
     await page.close()
   })
 
   it.each([
-    [APIFY_SCENARIOS.runFailed, 'No pudimos leer la página de la canción. Intenta de nuevo en un momento.'],
-    [APIFY_SCENARIOS.noCredit, 'Se agotó el crédito del servicio de rastreo. Avisa a un administrador.'],
-    [APIFY_SCENARIOS.tooLong, 'Eso no parece una canción: la letra pasa de 300 líneas.'],
+    [LYRICS_SCENARIOS.runFailed, 'No pudimos leer la página de la canción. Intenta de nuevo en un momento.'],
+    [LYRICS_SCENARIOS.busy, 'El servicio de letras está ocupado. Intenta de nuevo en un momento.'],
+    [LYRICS_SCENARIOS.tooLong, 'Eso no parece una canción: la letra pasa de 300 líneas.'],
   ])('%s muestra su mensaje y se puede reintentar', async (url, message) => {
     const page = await editorPage()
     await openIndex(page)
@@ -112,7 +113,7 @@ describe('US1 · enlace → letra', () => {
     await page.close()
   })
 
-  it('Volver a obtener la letra pide confirmación y vuelve a rastrear', async () => {
+  it('Volver a obtener la letra pide confirmación y vuelve a pedir la letra', async () => {
     const slug = `refrescar-${runId()}`
     const page = await editorPage()
     await openIndex(page)
@@ -123,7 +124,7 @@ describe('US1 · enlace → letra', () => {
 
     await page.getByRole('button', { name: 'Volver a obtener la letra' }).click()
     const dialog = page.getByRole('dialog')
-    await expect.poll(() => dialog.innerText()).toContain('Reemplaza la guardada si el nuevo rastreo tiene éxito.')
+    await expect.poll(() => dialog.innerText()).toContain('Reemplaza la guardada si se obtiene la nueva.')
     await dialog.getByRole('button', { name: 'Volver a obtener' }).click()
     await expect.poll(() => page.getByText('Letra actualizada').isVisible()).toBe(true)
     expect(await runsFor(slug)).toBe(2)
@@ -133,7 +134,7 @@ describe('US1 · enlace → letra', () => {
   it('a 360 px la ficha no tiene desplazamiento horizontal', async () => {
     const page = await editorPage(viewports.phone)
     await openIndex(page)
-    await paste(page, APIFY_SCENARIOS.real)
+    await paste(page, LYRICS_SCENARIOS.real)
     await page.waitForURL(url => /^\/canciones\/[0-9a-f-]{36}$/.test(url.pathname))
     await expect.poll(() => page.getByRole('heading', { level: 1 }).isVisible()).toBe(true)
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
