@@ -56,12 +56,19 @@ function fileIdList(): Field<string[]> {
   }
 }
 
+export const PRAYER_REPLACE_NEEDS_GENERATION_MESSAGE = 'Para reemplazar una imagen indica su generación'
+
 /**
  * Cuerpo de `POST /api/peticiones/imagenes`: los ids y, si la imagen es parte de una generación, su id (los ids deben ser
  * uno de sus grupos). El texto nunca viaja en el cuerpo: el servidor carga el verificado de cada petición, comprueba que
- * cada id siga siendo una imagen aprobada y visible y fija el orden.
+ * cada id siga siendo una imagen aprobada y visible y fija el orden. Con `replaceImageId` («Generar de nuevo») la imagen
+ * nueva reemplaza a esa, que debe ser de la misma generación: sin `generationId` es 422.
  */
-export const prayerImageInput = object({ fileIds: fileIdList(), generationId: optional(uuid()) })
+export const prayerImageInput = object({
+  fileIds: fileIdList(),
+  generationId: optional(uuid()),
+  replaceImageId: optional(uuid()),
+}, raw => raw.replaceImageId != null && raw.generationId == null ? { generationId: PRAYER_REPLACE_NEEDS_GENERATION_MESSAGE } : null)
 
 /** 1–10 grupos (uno por imagen) de 1–4 ids; una petición no se repite en toda la generación. */
 function generationGroups(): Field<string[][]> {

@@ -274,6 +274,11 @@ export interface PrayerGenerationGroup {
   fileIds: string[]
   /** La más reciente guardada con esas peticiones; `null` si todavía no se generó o falló. */
   image: PrayerGeneratedImage | null
+  /**
+   * Las peticiones del grupo que siguen disponibles (aprobadas, visibles), en el orden de las imágenes: «Generar de nuevo»
+   * abre su revisión. Menos que `fileIds` = alguna ya no está y no se puede regenerar.
+   */
+  requests: PrayerRequest[]
 }
 
 /** Todo lo que produjo un clic en «Generar imágenes» (`GET /api/peticiones/generaciones/:id`). */

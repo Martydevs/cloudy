@@ -19,6 +19,8 @@ export interface PrayerImageItem {
   fileIds: string[]
   /** Generación a la que pertenece (`/peticiones/generaciones/:id`); sin ella, `null` o ausente. */
   generationId?: string | null
+  /** «Generar de nuevo»: la imagen que esta reemplaza (se borra cuando la nueva se guarda). */
+  replaceImageId?: string | null
   status: PrayerImageStatus
   error?: string
   errorCode?: PrayerErrorCode | null
@@ -36,6 +38,15 @@ const controllers = new Map<string, AbortController>()
 /** Ids retirados por un `409`: la página los quita de la selección. Tupla: con `string[]` VueUse leería cada id como un argumento. */
 const unavailable = createEventHook<[ids: string[]]>()
 
+/** Solo los campos que el item tiene: el servidor exige `generationId` junto a `replaceImageId`. */
+function requestBody(item: PrayerImageItem) {
+  return {
+    fileIds: item.fileIds,
+    ...(item.generationId ? { generationId: item.generationId } : {}),
+    ...(item.generationId && item.replaceImageId ? { replaceImageId: item.replaceImageId } : {}),
+  }
+}
+
 const isCode = (value: unknown): value is PrayerErrorCode => typeof value === 'string' && value in PRAYER_ERROR_MESSAGES
 
 export function usePrayerImages() {
@@ -43,6 +54,7 @@ export function usePrayerImages() {
   const toast = useToast()
   const items = useState<PrayerImageItem[]>('prayer-images', () => [])
   const added = useState<PrayerGeneratedImage[]>(PRAYER_HISTORY_ADDED_KEY, () => [])
+  const used = useState<string[]>(PRAYER_REQUESTS_USED_KEY, () => [])
   /** Último aviso para la región viva del historial (lista o fallida). */
   const announcement = useState('prayer-images-announcement', () => '')
   const m = messages.prayers
@@ -79,7 +91,7 @@ export function usePrayerImages() {
     try {
       const request = api<PrayerGeneratedImage>('/api/peticiones/imagenes', {
         method: 'POST',
-        body: item.generationId ? { fileIds: item.fileIds, generationId: item.generationId } : { fileIds: item.fileIds },
+        body: requestBody(item),
         signal: controller.signal,
       })
       // Cancelar o vencer el plazo libera la cola aunque el transporte no respete la señal.
@@ -92,7 +104,11 @@ export function usePrayerImages() {
       if (!current()) return
       // Guardada: sale de la cola y entra arriba en el historial.
       items.value = items.value.filter(other => other.key !== item.key)
-      added.value = [image, ...added.value.filter(other => other.id !== image.id)]
+      added.value = [image, ...added.value.filter(other => other.id !== image.id && other.id !== item.replaceImageId)]
+      // Sus peticiones ya están usadas: salen de la lista de aprobadas.
+      used.value = [...new Set([...used.value, ...item.fileIds])]
+      // La reemplazada ya no existe: sale del historial de esta visita y de las colecciones que la tenían.
+      if (item.replaceImageId) void refreshNuxtData([PRAYER_COLLECTIONS_KEY, PRAYER_HISTORY_KEY])
       announcement.value = m.generated(item.index)
       toast.success(m.generated(item.index))
     }
@@ -136,8 +152,14 @@ export function usePrayerImages() {
   /** Numeración continua en la sesión: no se repite aunque las anteriores ya hayan salido de la cola. */
   const counter = useState('prayer-images-counter', () => 0)
 
-  /** Una imagen por grupo (1–4 peticiones), ligada a `generationId` si se da. */
-  function enqueue(groups: readonly (readonly Pick<PrayerRequest, 'id'>[])[], { generationId = null }: { generationId?: string | null } = {}): number {
+  /**
+   * Una imagen por grupo (1–4 peticiones), ligada a `generationId` si se da. `replaceImageId` («Generar de nuevo», con un
+   * solo grupo) es la imagen de la generación que la nueva reemplaza.
+   */
+  function enqueue(
+    groups: readonly (readonly Pick<PrayerRequest, 'id'>[])[],
+    { generationId = null, replaceImageId = null }: { generationId?: string | null, replaceImageId?: string | null } = {},
+  ): number {
     const fresh = groups.filter(group => group.length > 0).map((group): PrayerImageItem => {
       counter.value++
       return {
@@ -145,6 +167,7 @@ export function usePrayerImages() {
         index: counter.value,
         fileIds: group.map(request => request.id),
         generationId,
+        replaceImageId,
         status: 'queued',
       }
     })

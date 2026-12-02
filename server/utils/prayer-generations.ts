@@ -8,7 +8,7 @@ import type { PrayerGeneration, PrayerGenerationCreated } from '#shared/types/ap
 import { prayerGenerations, profiles } from '../db/schema'
 import { listGenerationImages } from './prayer-gallery'
 import { prayerError } from './prayer-errors'
-import { loadEligibleRequests } from './prayer-requests'
+import { loadEligibleRequests, loadGenerationRequests } from './prayer-requests'
 import { loadVerifiedTexts } from './prayer-transcripts'
 import { toSongPerson } from './songs'
 
@@ -43,11 +43,12 @@ export async function assertPrayerGenerationGroup(id: string, fileIds: readonly 
 }
 
 /**
- * La generación con sus grupos y, para cada uno, la imagen guardada más reciente con esas peticiones (o `null`). Dos
- * sentencias en paralelo, sin N+1. `404 generation_not_found` si no existe.
+ * La generación con sus grupos y, para cada uno, la imagen guardada más reciente con esas peticiones (o `null`) y las
+ * peticiones que siguen disponibles («Generar de nuevo»). Tres sentencias en paralelo, sin N+1. `404 generation_not_found`
+ * si no existe.
  */
 export async function getPrayerGeneration(id: string): Promise<PrayerGeneration> {
-  const [rows, images] = await Promise.all([
+  const [rows, images, requests] = await Promise.all([
     useDb()
       .select({
         id: prayerGenerations.id,
@@ -62,6 +63,7 @@ export async function getPrayerGeneration(id: string): Promise<PrayerGeneration>
       .where(eq(prayerGenerations.id, id))
       .limit(1),
     listGenerationImages(id),
+    loadGenerationRequests(id),
   ])
   const row = rows[0]
   if (!row) throw prayerError('generation_not_found')
@@ -74,6 +76,7 @@ export async function getPrayerGeneration(id: string): Promise<PrayerGeneration>
       index: i + 1,
       fileIds,
       image: images.find(image => sameRequests(image.fileIds, fileIds)) ?? null,
+      requests: requests.filter(request => fileIds.includes(request.id)),
     })),
   }
 }

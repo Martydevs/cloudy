@@ -4,6 +4,12 @@ import type { MaybeRefOrGetter } from 'vue'
 import type { Paginated, PrayerRequest } from '#shared/types/api'
 import type { PrayersQuery } from '#shared/validation/prayers'
 
+/**
+ * Ids de peticiones que entraron en una imagen guardada en esta visita (los escribe `usePrayerImages`): la página las quita
+ * de la lista aunque su primera página se cargara antes. El servidor ya las excluye en la próxima carga.
+ */
+export const PRAYER_REQUESTS_USED_KEY = 'prayer-requests-used'
+
 export function usePrayerRequests(query: MaybeRefOrGetter<PrayersQuery>) {
   const api = useApi()
   const params = computed(() => toValue(query))

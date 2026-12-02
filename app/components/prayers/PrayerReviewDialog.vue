@@ -19,7 +19,11 @@ const props = withDefaults(defineProps<{
   requests: PrayerRequest[]
   /** La página está creando la generación. */
   busy?: boolean
-}>(), { busy: false })
+  /** Texto del botón de generar («Generar de nuevo» en la página de una generación). */
+  submitLabel?: string
+  /** Se puede «Quitar de la selección»; no en «Generar de nuevo», donde el grupo es fijo. */
+  removable?: boolean
+}>(), { busy: false, submitLabel: undefined, removable: true })
 const emit = defineEmits<{ close: [], generate: [], remove: [id: string] }>()
 
 const m = messages.prayers.review
@@ -281,7 +285,7 @@ async function close() {
                     <Icon name="lucide:pencil" class="size-4" aria-hidden="true" />
                     {{ m.writeByHand }}
                   </button>
-                  <button v-if="active.errorCode === 'unreadable_image'" type="button" class="btn btn-ghost" @click="emit('remove', active.fileId)">
+                  <button v-if="removable && active.errorCode === 'unreadable_image'" type="button" class="btn btn-ghost" @click="emit('remove', active.fileId)">
                     <Icon name="lucide:x" class="size-4" aria-hidden="true" />
                     {{ m.removeFromSelection }}
                   </button>
@@ -359,7 +363,7 @@ async function close() {
           >
             <span v-if="busy" class="loading loading-spinner loading-sm motion-reduce:animate-none" aria-hidden="true" />
             <Icon v-else name="lucide:sparkles" class="size-5" aria-hidden="true" />
-            {{ p.generate }}
+            {{ submitLabel ?? p.generate }}
           </button>
         </div>
       </footer>

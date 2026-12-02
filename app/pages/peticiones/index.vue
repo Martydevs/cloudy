@@ -21,7 +21,15 @@ const { copyGuestLink } = useGuestLink()
 // Cambiar un filtro reinicia la lista; la selección no se toca (FR-031).
 const filters = usePrayerFilters()
 const requests = usePrayerRequests(filters.query)
-const { items, firstPage, error, pending, loadingMore, moreError, done } = requests
+const { firstPage, error, pending, loadingMore, moreError, done } = requests
+// Las peticiones que ya entraron en una imagen guardada salen de la lista: el servidor las filtra al cargar y, en esta
+// visita, las de las imágenes recién guardadas (`usePrayerImages`) se quitan aquí aunque la lista ya estuviera cargada.
+const usedIds = useState<string[]>(PRAYER_REQUESTS_USED_KEY, () => [])
+const items = computed(() => {
+  if (usedIds.value.length === 0) return requests.items.value
+  const used = new Set(usedIds.value)
+  return requests.items.value.filter(item => !used.has(item.id))
+})
 const selection = usePrayerSelection()
 const images = usePrayerImages()
 const review = usePrayerReview()
