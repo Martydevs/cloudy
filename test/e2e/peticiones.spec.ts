@@ -656,9 +656,13 @@ describe('US5 · revisar el texto de cada petición antes de generar', () => {
     expect(call!.prompt).not.toContain('Nota privada')
     await expect.poll(() => page.getByText('1 de 1 lista').isVisible(), { timeout: 30_000 }).toBe(true)
 
-    // De vuelta en Peticiones (y tras recargar), los textos siguen guardados y verificados: no se vuelve a leer nada.
-    await openPage(page)
-    await openReview(page, seeded.map(s => s.name))
+    // Tras recargar, los textos siguen guardados y verificados: no se vuelve a leer nada. Las peticiones usadas ya no salen en
+    // /peticiones, así que la revisión se vuelve a abrir desde «Generar de nuevo» de la generación.
+    await page.reload()
+    const regenerate = page.getByRole('button', { name: 'Generar de nuevo', exact: true })
+    await expect.poll(() => regenerate.isEnabled(), { timeout: 15_000 }).toBe(true)
+    await regenerate.click()
+    await expect.poll(() => review(page).isVisible()).toBe(true)
     for (const { name } of seeded) await expect.poll(() => reviewCard(page, name, 'verificada').isVisible(), { timeout: 15_000 }).toBe(true)
     expect(await text(page).inputValue()).toBe('Por la salud de mi mamá\ny de mi abuela')
     expect(await transcriptCalls()).toHaveLength(3)
@@ -1146,7 +1150,7 @@ describe('US7 · peticiones usadas y «Generar de nuevo»', () => {
     const old = ids[0]!
 
     // La imagen anterior está en una colección: al reemplazarla sale de ella.
-    const [collection] = await testSql()`INSERT INTO prayer_image_collections (name, created_by) VALUES (${`Domingo ${runId()}`}, ${owner}) RETURNING id` as { id: string }[]
+    const [collection] = await testSql()`INSERT INTO prayer_image_collections (name, created_by) VALUES (${`Reemplazo ${runId()}`}, ${owner}) RETURNING id` as { id: string }[]
     await testSql()`INSERT INTO prayer_image_collection_items (collection_id, image_id, added_by) VALUES (${collection!.id}, ${old.id}, ${owner})`
 
     await expect.poll(() => regenerateButton(page).isEnabled(), { timeout: 15_000 }).toBe(true)
