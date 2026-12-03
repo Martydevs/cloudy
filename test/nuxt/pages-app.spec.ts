@@ -525,7 +525,7 @@ describe('shell', () => {
     expect(wrapper.find('[role="status"][aria-live="polite"]').exists()).toBe(true)
     const pending = useConfirm().confirm({ title: '¿Seguro?' })
     await nextTick()
-    expect(wrapper.find('dialog h2').text()).toBe('¿Seguro?')
+    expect(wrapper.find('dialog[open] h2').text()).toBe('¿Seguro?')
     useConfirm().cancel()
     expect(await pending).toBe(false)
     // Si queda montada, sus metas (`useSeoMeta`) siguen en `document.head` para las pruebas siguientes.
@@ -591,15 +591,21 @@ describe('shell', () => {
     expect(wrapper.get('main#contenido').text()).toBe('página')
     expect(wrapper.get('a[href="#contenido"]').text()).toBe('Saltar al contenido')
 
-    const toggle = wrapper.get('input.drawer-toggle').element as HTMLInputElement
-    await wrapper.get('button[aria-label="Abrir menú"]').trigger('click')
-    expect(toggle.checked).toBe(true)
-    await wrapper.get('button[aria-label="Cerrar menú"]').trigger('click')
-    expect(toggle.checked).toBe(false)
-    await wrapper.get('button[aria-label="Abrir menú"]').trigger('click')
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    // El menú móvil es una hoja inferior (un `<dialog>`): se abre con «Abrir menú» y pide cerrarse con su botón o con Esc.
+    const sheet = wrapper.get('dialog#app-mobile-menu')
+    const trigger = wrapper.get('button[aria-label="Abrir menú"]')
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    await trigger.trigger('click')
     await nextTick()
-    expect(toggle.checked).toBe(false)
+    expect((sheet.element as HTMLDialogElement).open).toBe(true)
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+    await sheet.get('button[aria-label="Cerrar menú"]').trigger('click')
+    await nextTick()
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    await trigger.trigger('click')
+    await sheet.trigger('keydown', { key: 'Escape' })
+    await nextTick()
+    expect(trigger.attributes('aria-expanded')).toBe('false')
 
     wrapper.unmount()
   })
@@ -622,13 +628,101 @@ describe('shell', () => {
     await wrapper.get('form[role="search"]').trigger('submit')
     expect(navigateToMock).toHaveBeenLastCalledWith({ path: '/archivos', query: {} })
 
-    await wrapper.get('button[aria-label="Abrir menú"]').trigger('click')
+    const menu = wrapper.get('button[aria-label="Abrir menú"]')
+    await menu.trigger('click')
     expect(wrapper.emitted('toggleMenu')).toHaveLength(1)
+    // Anuncia la hoja que controla y si está abierta.
+    expect(menu.attributes()).toMatchObject({ 'aria-controls': 'app-mobile-menu', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' })
+    await wrapper.setProps({ menuOpen: true })
+    expect(menu.attributes('aria-expanded')).toBe('true')
 
     // El menú de usuario y el tema se movieron al pie de la barra lateral.
     expect(wrapper.find('button[aria-label="Menú de usuario"]').exists()).toBe(false)
     expect(wrapper.find('button[aria-label^="Cambiar a tema"]').exists()).toBe(false)
     wrapper.unmount()
+  })
+
+  describe('barra flotante bajo lg', () => {
+    const { happyDOM } = window as unknown as { happyDOM: { setViewport: (viewport: { width: number, height: number }) => void } }
+    const navHeight = () => document.documentElement.style.getPropertyValue('--mobile-nav-h')
+
+    beforeEach(() => {
+      // happy-dom no hace layout: la barra mide 62 px (campo de 44 + relleno + borde).
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(62)
+    })
+    afterEach(() => {
+      vi.restoreAllMocks()
+      Reflect.deleteProperty(window, 'visualViewport')
+      happyDOM.setViewport({ width: 1024, height: 768 })
+    })
+
+    it('es un solo header con un «Abrir menú» y una búsqueda; flota abajo bajo lg y es la barra superior desde lg', async () => {
+      const wrapper = await mountSuspended(AppTopbar, { route: '/' })
+      expect(wrapper.findAll('header')).toHaveLength(1)
+      expect(wrapper.findAll('button[aria-label="Abrir menú"]')).toHaveLength(1)
+      expect(wrapper.findAll('input[aria-label="Buscar archivos"]')).toHaveLength(1)
+      const classes = wrapper.get('header').classes()
+      expect(classes).toEqual(expect.arrayContaining(['fixed', 'inset-x-3', 'rounded-box', 'border', 'shadow-lg']))
+      expect(classes).toEqual(expect.arrayContaining(['lg:sticky', 'lg:top-0', 'lg:h-16', 'lg:rounded-none', 'lg:shadow-none']))
+      // Objetivos táctiles: el botón por defecto del tema (45 px) y el campo con `min-h-11`.
+      expect(wrapper.get('button[aria-label="Abrir menú"]').classes().join(' ')).not.toMatch(/\bbtn-(sm|xs)\b/)
+      expect(wrapper.get('label.input').classes()).toContain('min-h-11')
+      wrapper.unmount()
+    })
+
+    it('publica su alto en --mobile-nav-h solo bajo lg y lo retira en escritorio y al desmontarse', async () => {
+      happyDOM.setViewport({ width: 360, height: 800 })
+      const wrapper = await mountSuspended(AppTopbar, { attachTo: document.body, route: '/' })
+      await flush()
+      expect(navHeight()).toBe('62px')
+
+      happyDOM.setViewport({ width: 1280, height: 800 })
+      await flush()
+      expect(navHeight()).toBe('')
+
+      happyDOM.setViewport({ width: 360, height: 800 })
+      await flush()
+      expect(navHeight()).toBe('62px')
+      wrapper.unmount()
+      expect(navHeight()).toBe('')
+    })
+
+    it('con el teclado virtual abierto y la búsqueda enfocada, la barra sube lo que el teclado quita; sin foco vuelve a su sitio', async () => {
+      happyDOM.setViewport({ width: 360, height: 800 })
+      const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0 })
+      Object.defineProperty(window, 'visualViewport', { value: viewport, configurable: true })
+      const wrapper = await mountSuspended(AppTopbar, { attachTo: document.body, route: '/' })
+      await flush()
+      const header = wrapper.get('header').element as HTMLElement
+      const inset = () => header.style.getPropertyValue('--keyboard-inset')
+      const search = wrapper.get('input[aria-label="Buscar archivos"]')
+
+      // El viewport visual se encoge sin foco en la búsqueda (zoom con los dedos): la barra no se mueve.
+      viewport.height = 500
+      viewport.dispatchEvent(new Event('resize'))
+      await nextTick()
+      expect(inset()).toBe('')
+
+      await search.trigger('focus')
+      await nextTick()
+      expect(inset()).toBe('300px')
+      // El alto publicado no incluye el teclado: bandejas y barras de selección no saltan al escribir.
+      expect(navHeight()).toBe('62px')
+
+      viewport.height = 800
+      viewport.dispatchEvent(new Event('resize'))
+      await nextTick()
+      expect(inset()).toBe('')
+
+      viewport.height = 500
+      viewport.dispatchEvent(new Event('resize'))
+      await nextTick()
+      expect(inset()).toBe('300px')
+      await search.trigger('blur')
+      await nextTick()
+      expect(inset()).toBe('')
+      wrapper.unmount()
+    })
   })
 })
 

@@ -33,15 +33,18 @@ describe('layout calendar', () => {
     expect(main.classes()).not.toContain('mx-auto')
     expect(wrapper.get('a[href="#contenido"]').text()).toBe('Saltar al contenido')
     expect(wrapper.find('button[aria-label="Abrir menú"]').exists()).toBe(true)
-    expect(wrapper.find('.drawer-side nav').exists()).toBe(true)
+    // El menú lateral (desde `lg`) y la hoja del menú móvil (bajo `lg`) son los del armazón común.
+    expect(wrapper.find('aside nav').exists()).toBe(true)
+    expect(wrapper.find('dialog#app-mobile-menu').exists()).toBe(true)
+    expect(main.classes()).toContain('pb-[calc(var(--mobile-nav-h,0px)+1rem)]')
     wrapper.unmount()
   })
 
-  it('publica la altura del calendario: el 80 % del alto bajo la barra, con un mínimo de 28 rem', async () => {
+  it('publica la altura del calendario: el 80 % del alto que deja la barra (arriba desde lg, flotando abajo en pantallas angostas), con un mínimo de 28 rem', async () => {
     const wrapper = await mountSuspended(CalendarLayout, { slots: { default: () => 'página' } })
     await flush()
-    const root = wrapper.get('.drawer').element as HTMLElement
-    expect(root.style.getPropertyValue('--calendar-h')).toBe('max(calc((100dvh - 4rem) * 0.8), 28rem)')
+    const root = wrapper.element as HTMLElement
+    expect(root.style.getPropertyValue('--calendar-h')).toBe('max(calc((100dvh - var(--app-header-h, 4rem) - var(--mobile-nav-h, 0px)) * 0.8), 28rem)')
     // La variable del menú lateral (del armazón) sigue ahí.
     expect(root.style.getPropertyValue('--app-sidebar-w')).not.toBe('')
     wrapper.unmount()
@@ -63,7 +66,7 @@ describe('layout dashboard', () => {
     await flush()
     const main = wrapper.get('main')
     expect(main.classes()).toEqual(expect.arrayContaining(['mx-auto', 'w-full', 'max-w-7xl']))
-    expect((wrapper.get('.drawer').element as HTMLElement).style.getPropertyValue('--calendar-h')).toBe('')
+    expect((wrapper.element as HTMLElement).style.getPropertyValue('--calendar-h')).toBe('')
     wrapper.unmount()
   })
 })

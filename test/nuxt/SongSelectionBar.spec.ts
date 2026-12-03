@@ -24,7 +24,7 @@ describe('SongSelectionBar', () => {
 
   it('se apoya sobre las bandejas de YouTube y de Canciones', async () => {
     const wrapper = await mountSuspended(SongSelectionBar, { props: { count: 2 } })
-    expect(wrapper.get('[role="region"]').classes().join(' ')).toContain('bottom-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,0px))]')
+    expect(wrapper.get('[role="region"]').classes().join(' ')).toContain('bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+0.5rem)]')
   })
 
   it.each([[1, false], [2, true], [3, true], [4, false]])('con %i seleccionadas, «Descargar en un .zip» visible: %s', async (count, visible) => {

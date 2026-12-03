@@ -87,7 +87,7 @@ describe('AppToast', () => {
     const wrapper = await mountSuspended(AppToast)
     // La región viva es un envoltorio sin alto, pegajoso dentro de la columna de contenido (`h-16` de AppTopbar + 1rem).
     const region = wrapper.get('[role="status"]')
-    expect(region.classes()).toEqual(expect.arrayContaining(['sticky', 'top-20', 'h-0']))
+    expect(region.classes()).toEqual(expect.arrayContaining(['sticky', 'top-4', 'lg:top-20', 'h-0']))
     // La pila se centra respecto a ese envoltorio (no al viewport) y desde `sm` es compacta.
     const stack = region.get('.toast')
     expect(stack.classes()).toEqual(expect.arrayContaining(['toast-top', 'toast-center', 'absolute', 'sm:max-w-md']))

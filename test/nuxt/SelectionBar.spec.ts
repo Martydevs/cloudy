@@ -36,9 +36,10 @@ describe('SelectionBar (base de las barras de selección)', () => {
     const wrapper = await mountSuspended(SelectionBar, { props: { count: 2 } })
     const classes = wrapper.get('[role="region"]').classes().join(' ')
     expect(classes).toContain('fixed')
-    expect(classes).toContain('inset-x-0')
-    // Regresión: solo sumaba la bandeja de YouTube y la de presentaciones (z-40) la tapaba en teléfono.
-    expect(classes).toContain('bottom-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,0px))]')
+    expect(classes).toContain('inset-x-3')
+    // Regresión: solo sumaba la bandeja de YouTube y la de presentaciones (z-40) la tapaba en teléfono. Bajo `lg` va además
+    // sobre la barra flotante del panel (`--mobile-nav-h`).
+    expect(classes).toContain('bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+0.5rem)]')
     // Nunca `btn-sm`/`btn-xs` como tamaño base (objetivos táctiles de 44 px).
     for (const control of wrapper.findAll('button')) expect(control.classes().join(' ')).not.toMatch(/\bbtn-(sm|xs)\b/)
   })
