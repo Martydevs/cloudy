@@ -20,23 +20,25 @@ describe('US5 · dashboard responsivo', () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     expect(overflow).toBeLessThanOrEqual(0)
 
-    const sidebar = page.getByRole('navigation', { name: 'Secciones' })
+    // Bajo `lg` el menú es una hoja inferior (un `<dialog>` modal) con las secciones del rol.
+    const sidebar = page.getByRole('dialog', { name: 'Menú' }).getByRole('navigation', { name: 'Secciones' })
     await page.getByRole('button', { name: 'Abrir menú' }).click()
     await expect.poll(() => sidebar.isVisible()).toBe(true)
     expect(await page.getByRole('link', { name: 'Usuarios' }).count()).toBe(0)
 
-    // Teclado (T162, defecto 5): al abrirse, el foco va al primer enlace del panel, cuando ya es visible
-    // (daisyUI anima `visibility`; happy-dom no lo reproduce, por eso se comprueba aquí). Esc lo devuelve.
+    // Teclado (T162, defecto 5): al abrirse, el foco va al primer enlace del menú. Esc lo devuelve a quien lo abrió.
     const focused = () => page.evaluate(() => {
       const el = document.activeElement
       return el instanceof HTMLElement ? `${el.tagName.toLowerCase()} ${el.getAttribute('aria-label') ?? el.textContent?.trim()}` : 'none'
     })
     await expect.poll(focused).toBe('a Inicio')
-    expect(await page.evaluate(() => document.querySelector('.drawer-content')?.hasAttribute('inert'))).toBe(true)
+    // La página de detrás queda fuera de alcance: lo que hay bajo el puntero, arriba de la pantalla, es el diálogo.
+    const behind = () => page.evaluate(() => !!document.elementFromPoint(180, 40)?.closest('dialog[open]'))
+    expect(await behind()).toBe(true)
     await page.keyboard.press('Escape')
     await expect.poll(() => sidebar.isVisible()).toBe(false)
     await expect.poll(focused).toBe('button Abrir menú')
-    expect(await page.evaluate(() => document.querySelector('.drawer-content')?.hasAttribute('inert'))).toBe(false)
+    expect(await behind()).toBe(false)
     await page.getByRole('button', { name: 'Abrir menú' }).click()
     await expect.poll(() => sidebar.isVisible()).toBe(true)
 
@@ -51,15 +53,13 @@ describe('US5 · dashboard responsivo', () => {
     await page.keyboard.press('Escape')
     await expect.poll(() => sidebar.isVisible()).toBe(false)
 
-    // Tocar fuera (el overlay) también.
+    // Tocar fuera (el fondo oscurecido, por encima de la hoja) también.
     await page.getByRole('button', { name: 'Abrir menú' }).click()
     await expect.poll(() => sidebar.isVisible()).toBe(true)
-    // Se toca el overlay a la derecha del panel; Playwright espera a que termine la animación.
-    await page.getByRole('button', { name: 'Cerrar menú' }).click({ position: { x: 340, y: 400 } })
+    await page.mouse.click(180, 20)
     await expect.poll(() => sidebar.isVisible()).toBe(false)
 
-    // Con `prefers-reduced-motion: reduce` no hay transición y el enlace tarda unos cuadros más en ser
-    // enfocable que el panel: el foco debe quedar igualmente en el primer enlace.
+    // Con `prefers-reduced-motion: reduce` no hay transición: el foco debe quedar igualmente en el primer enlace.
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.getByRole('button', { name: 'Abrir menú' }).click()
     await expect.poll(() => sidebar.isVisible()).toBe(true)
@@ -84,8 +84,8 @@ describe('US5 · dashboard responsivo', () => {
 // Regresiones de la prueba humana del MVP (T110a–T110d).
 describe('US5 · bugs visuales del shell', () => {
   const metrics = (page: Awaited<ReturnType<typeof createPage>>) => page.evaluate(() => {
-    const side = document.querySelector('.drawer-side')!
-    const aside = side.querySelector('aside')!
+    const aside = document.querySelector('aside')!
+    const side = aside.parentElement!
     const button = document.querySelector<HTMLElement>('button[aria-label="Menú de usuario"]')!
     const avatar = button.querySelector('span')!
     return {
@@ -127,18 +127,22 @@ describe('US5 · bugs visuales del shell', () => {
     await page.close()
   })
 
-  it('a 360 px el panel abierto no se desplaza y los filtros no muestran barras', async () => {
+  it('a 360 px el menú abierto cabe en la pantalla, con la cuenta a la vista, y los filtros no muestran barras', async () => {
     const page = await createPage(undefined, { viewport: viewports.phone })
     await signedInAs(page, 'editor', 'shell-bugs-phone')
     await page.getByRole('button', { name: 'Abrir menú' }).click()
-    await expect.poll(() => page.getByRole('navigation', { name: 'Secciones' }).isVisible()).toBe(true)
+    const menu = page.getByRole('dialog', { name: 'Menú' })
+    await expect.poll(() => menu.getByRole('navigation', { name: 'Secciones' }).isVisible()).toBe(true)
 
-    // El cajón siempre va expandido: la fila de cuenta queda al pie del panel.
-    const m = await metrics(page)
-    expect(m.sideOverflow).toBeLessThanOrEqual(0)
-    expect(m.asideHeight).toBe(m.viewport)
-    expect(m.button.height).toBeGreaterThanOrEqual(44)
+    // La hoja no se sale de la pantalla y la cuenta va a la vista al pie, sin submenú, con alto táctil.
+    const logout = menu.getByRole('button', { name: 'Cerrar sesión' })
+    await expect.poll(async () => {
+      const box = await logout.boundingBox()
+      return !!box && box.height >= 44 && box.y >= 0 && box.y + box.height <= viewports.phone.height
+    }).toBe(true)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
     await page.keyboard.press('Escape')
+    await expect.poll(() => menu.isVisible()).toBe(false)
 
     await page.goto(`${E2E_URL}/archivos`)
     await waitForHydration(page)
