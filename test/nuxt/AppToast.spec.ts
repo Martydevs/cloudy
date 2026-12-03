@@ -36,7 +36,7 @@ describe('AppToast', () => {
     await settled(() => expect(wrapper.text()).toContain('Guardado'))
     const region = wrapper.get(REGION)
     expect(region.attributes()).toMatchObject({ 'role': 'status', 'aria-live': 'polite' })
-    expect(region.classes()).toEqual(expect.arrayContaining(['sticky', 'top-20']))
+    expect(region.classes()).toEqual(expect.arrayContaining(['sticky', 'top-4', 'lg:top-20']))
     expect(document.querySelectorAll(REGION)).toHaveLength(1)
   })
 

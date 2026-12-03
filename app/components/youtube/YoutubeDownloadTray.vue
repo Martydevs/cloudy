@@ -13,12 +13,13 @@ const m = messages.youtube
 const collapsed = ref(false)
 const titleId = useId()
 
-// La barra de selección del historial se coloca encima de la bandeja: se publica su alto (más el margen de escritorio).
+// La barra de selección del historial se coloca encima de la bandeja: se publica su alto más su separación (16 px en
+// escritorio; 8 px bajo `lg`, donde la bandeja va sobre la barra flotante del panel, `--mobile-nav-h`).
 const tray = useTemplateRef<HTMLElement>('tray')
 const { height } = useElementSize(tray, undefined, { box: 'border-box' })
-const isDesktop = useBreakpoints(breakpointsTailwind).greaterOrEqual('sm')
+const isDesktop = useBreakpoints(breakpointsTailwind).greaterOrEqual('lg')
 watchEffect(() => {
-  if (import.meta.client) document.documentElement.style.setProperty('--youtube-tray-h', `${Math.ceil(height.value) + (isDesktop.value ? 16 : 0)}px`)
+  if (import.meta.client) document.documentElement.style.setProperty('--youtube-tray-h', `${Math.ceil(height.value) + (isDesktop.value ? 16 : 8)}px`)
 })
 onScopeDispose(() => {
   if (import.meta.client) document.documentElement.style.removeProperty('--youtube-tray-h')
@@ -82,7 +83,7 @@ watch(() => drive.list.value.map(item => ({ videoId: item.videoId, title: item.t
 <template>
   <section
     ref="tray"
-    class="fixed inset-x-0 bottom-0 z-40 border-t border-base-300 bg-base-100 shadow-2xl sm:inset-x-auto sm:bottom-4 sm:right-4 sm:w-96 sm:rounded-box sm:border"
+    class="fixed inset-x-3 bottom-[calc(var(--mobile-nav-h,0px)+0.5rem)] z-40 rounded-box border border-base-300 bg-base-100 shadow-2xl sm:left-auto sm:w-96 lg:inset-x-auto lg:bottom-4 lg:right-4"
     :aria-labelledby="titleId"
   >
     <header class="flex items-center gap-2 px-4 py-2">
@@ -102,7 +103,7 @@ watch(() => drive.list.value.map(item => ({ videoId: item.videoId, title: item.t
       </button>
     </header>
     <p class="sr-only" role="status" aria-live="polite">{{ announcement }}</p>
-    <ul v-show="!collapsed" class="flex max-h-[45dvh] flex-col gap-3 overflow-y-auto px-4 pb-4 sm:max-h-[60dvh]" aria-label="Trabajos de descarga">
+    <ul v-show="!collapsed" class="flex max-h-[20dvh] flex-col gap-3 overflow-y-auto px-4 pb-4 lg:max-h-[60dvh]" aria-label="Trabajos de descarga">
       <li v-for="row in downloads.rows.value" :key="row.id" class="flex flex-col gap-2 rounded-box border border-base-300 p-3">
         <div class="flex items-start gap-2">
           <div class="flex min-w-0 flex-1 flex-col">

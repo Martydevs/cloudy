@@ -7,12 +7,8 @@ const route = useRoute()
 const router = useRouter()
 const { profile } = useMe()
 
-// Por rol y solo secciones con página: las historias pendientes no dejan enlaces rotos.
-const items = computed(() => {
-  const role = profile.value?.role
-  if (!role) return []
-  return navItems.filter(item => item.roles.includes(role) && router.resolve(item.to).matched.length > 0)
-})
+// Por rol y solo secciones con página (la misma regla que el menú móvil).
+const items = useNavItems()
 
 // El globo de daisyUI vive dentro del nav y ensancha su scroll. Este aviso se pinta en `body`.
 const tip = shallowRef<{ label: string, top: number, left: number } | null>(null)

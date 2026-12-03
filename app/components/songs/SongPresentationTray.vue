@@ -2,6 +2,7 @@
 // Bandeja de presentaciones de Canciones (feature 006, research D10): una fila por canción con su estado, las diapositivas, la
 // nota del reparto de respaldo y sus acciones. Va diferida en el layout `dashboard` (`LazySongPresentationTray`). Si la bandeja
 // de YouTube también está abierta, se apoya encima (`--youtube-tray-h`) y publica su propio alto en `--song-tray-h`.
+// Bajo `lg` las dos van sobre la barra flotante del panel (`--mobile-nav-h`); desde `lg`, en la esquina inferior derecha.
 import { breakpointsTailwind } from '@vueuse/core'
 import type { PresentationItem } from '~/composables/useSongPresentations'
 
@@ -13,9 +14,9 @@ const titleId = useId()
 
 const tray = useTemplateRef<HTMLElement>('tray')
 const { height } = useElementSize(tray, undefined, { box: 'border-box' })
-const isDesktop = useBreakpoints(breakpointsTailwind).greaterOrEqual('sm')
+const isDesktop = useBreakpoints(breakpointsTailwind).greaterOrEqual('lg')
 watchEffect(() => {
-  if (import.meta.client) document.documentElement.style.setProperty('--song-tray-h', `${Math.ceil(height.value) + (isDesktop.value ? 16 : 0)}px`)
+  if (import.meta.client) document.documentElement.style.setProperty('--song-tray-h', `${Math.ceil(height.value) + (isDesktop.value ? 16 : 8)}px`)
 })
 onScopeDispose(() => {
   if (import.meta.client) document.documentElement.style.removeProperty('--song-tray-h')
@@ -46,7 +47,7 @@ watch(() => presentations.items.value.map(item => ({ songId: item.songId, title:
 <template>
   <section
     ref="tray"
-    class="fixed inset-x-0 bottom-[var(--youtube-tray-h,0px)] z-40 border-t border-base-300 bg-base-100 shadow-2xl sm:inset-x-auto sm:bottom-[calc(var(--youtube-tray-h,0px)+1rem)] sm:right-4 sm:w-96 sm:rounded-box sm:border"
+    class="fixed inset-x-3 bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+0.5rem)] z-40 rounded-box border border-base-300 bg-base-100 shadow-2xl sm:left-auto sm:w-96 lg:inset-x-auto lg:bottom-[calc(var(--youtube-tray-h,0px)+1rem)] lg:right-4"
     :aria-labelledby="titleId"
   >
     <header class="flex items-center gap-2 px-4 py-2">
@@ -66,7 +67,7 @@ watch(() => presentations.items.value.map(item => ({ songId: item.songId, title:
       </button>
     </header>
     <p class="sr-only" role="status" aria-live="polite">{{ announcement }}</p>
-    <ul v-show="!collapsed" class="flex max-h-[40dvh] flex-col gap-3 overflow-y-auto px-4 pb-4 sm:max-h-[50dvh]" aria-label="Presentaciones de canciones">
+    <ul v-show="!collapsed" class="flex max-h-[20dvh] flex-col gap-3 overflow-y-auto px-4 pb-4 lg:max-h-[50dvh]" aria-label="Presentaciones de canciones">
       <li v-for="item in presentations.items.value" :key="item.songId" class="flex flex-col gap-2 rounded-box border border-base-300 p-3">
         <div class="flex min-w-0 flex-col">
           <span class="break-words font-medium">{{ item.title }}</span>

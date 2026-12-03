@@ -25,14 +25,14 @@ const control = 'btn btn-ghost -my-1.5 text-current hover:bg-current/15 focus-vi
 <template>
   <!--
     La región viva existe siempre para que los lectores de pantalla anuncien cada aviso. Cada layout la
-    monta dentro de su columna de contenido: el envoltorio sin alto queda pegado bajo la barra superior
-    (`h-16` de AppTopbar + 1rem = `top-20`) y la pila se centra respecto a él, es decir, sobre el
+    monta dentro de su columna de contenido: el envoltorio sin alto queda pegado arriba (`top-4`; bajo `lg` no hay
+    barra superior, AppTopbar flota abajo) y, desde `lg`, bajo la barra superior (`h-16` de AppTopbar + 1rem = `lg:top-20`) y la pila se centra respecto a él, es decir, sobre el
     contenido y no sobre el viewport, con la barra lateral expandida o contraída. Abajo tapaba los
     botones de acción de los formularios («Comentar») y a la derecha los de la cabecera («Subir»).
     En teléfono ocupa casi todo el ancho; desde `sm` es compacta (dos líneas como máximo).
     Dentro de un modal queda fija arriba y centrada en el viewport; el envoltorio sigue sin alto, así que no tapa el modal.
   -->
-  <div :class="inModal ? 'fixed inset-x-0 top-4 z-50 h-0' : 'sticky top-20 z-50 h-0 w-full'" role="status" aria-live="polite" data-toast-region>
+  <div :class="inModal ? 'fixed inset-x-0 top-4 z-50 h-0' : 'sticky top-4 z-50 h-0 w-full lg:top-20'" role="status" aria-live="polite" data-toast-region>
     <div class="toast toast-top toast-center absolute top-0 max-w-[calc(100%-2rem)] sm:max-w-md">
       <!-- 48 px en una línea: relleno corto y los botones (45 px, área táctil intacta) con margen negativo. -->
       <div

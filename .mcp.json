@@ -10,13 +10,6 @@
         "-y",
         "@regle/mcp-server"
       ]
-    },
-    "schedule-x": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "@schedule-x/mcp"
-      ]
     }
   }
 }

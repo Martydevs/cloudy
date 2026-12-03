@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Barra de la selección múltiple del historial de Canciones (feature 006, FR-030; forma de `YoutubeSelectionBar`): fija abajo,
-// al alcance del pulgar, con el área segura inferior y apoyada encima de las bandejas (`--youtube-tray-h` + `--song-tray-h`).
+// al alcance del pulgar; bajo `lg` apoyada encima de la barra flotante del panel (`--mobile-nav-h`) y de las bandejas
+// (`--youtube-tray-h` + `--song-tray-h`).
 // Con 2 o 3 canciones ofrece también «Descargar en un .zip» (`zip`); `busy` es el lote del .zip en curso.
 import { SONG_PRESENTATION_BATCH_MAX } from '#shared/constants/songs'
 
@@ -14,8 +15,7 @@ const canZip = computed(() => props.count >= 2 && props.count <= SONG_PRESENTATI
 
 <template>
   <div
-    class="@container fixed inset-x-0 bottom-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,0px))] z-30 border-t border-base-300 bg-base-100 px-4 pt-3 shadow-2xl md:bottom-4 md:left-4 md:right-[26rem] md:mx-auto md:max-w-3xl md:rounded-box md:border lg:left-[calc(var(--app-sidebar-w,16rem)+1rem)]"
-    :style="{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }"
+    class="@container fixed inset-x-3 bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+0.5rem)] z-30 rounded-box border border-base-300 bg-base-100 px-4 py-3 shadow-2xl lg:bottom-4 lg:left-[calc(var(--app-sidebar-w,16rem)+1rem)] lg:right-[26rem] lg:mx-auto lg:max-w-3xl"
     role="region"
     aria-label="Selección"
   >

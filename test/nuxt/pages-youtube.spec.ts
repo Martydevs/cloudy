@@ -373,14 +373,14 @@ describe('YoutubeSelectionBar', () => {
     expect(bar.emitted('download')).toEqual([['mp4_1080']])
   })
 
-  it('desde md siempre deja libre la esquina de la bandeja: el mismo sitio con o sin ella, sin saltos al abrirla o cerrarla', async () => {
+  it('desde lg siempre deja libre la esquina de la bandeja: el mismo sitio con o sin ella, sin saltos al abrirla o cerrarla', async () => {
     const downloads = useState<{ rows: unknown[], groups: unknown[] }>('youtube-downloads')
     const before = downloads.value
-    const docked = ['md:bottom-4', 'md:right-[26rem]', 'md:max-w-3xl']
+    const docked = ['lg:bottom-4', 'lg:right-[26rem]', 'lg:max-w-3xl']
     downloads.value = { rows: [], groups: [] }
     const bar = await mountSuspended(YoutubeSelectionBar, { props: { count: 1 } })
     expect(bar.classes()).toEqual(expect.arrayContaining(docked))
-    expect(bar.classes()).not.toContain('md:right-4')
+    expect(bar.classes()).not.toContain('lg:right-4')
 
     downloads.value = { rows: [{ id: 1 }], groups: [] }
     await nextTick()
@@ -394,7 +394,7 @@ describe('YoutubeSelectionBar', () => {
   it('en pantallas angostas se apoya encima de las dos bandejas: la de descargas y la de presentaciones de Canciones', async () => {
     // Regresión: solo sumaba `--youtube-tray-h` y la bandeja de presentaciones (z-40, apilada sobre la de descargas) la tapaba.
     const bar = await mountSuspended(YoutubeSelectionBar, { props: { count: 1 } })
-    expect(bar.classes()).toContain('bottom-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,0px))]')
+    expect(bar.classes()).toContain('bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+0.5rem)]')
   })
 })
 
