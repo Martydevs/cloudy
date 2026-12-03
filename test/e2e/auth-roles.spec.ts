@@ -67,7 +67,7 @@ describe('US2 · registro y acceso por rol', () => {
   it('credenciales incorrectas muestran un error claro', async () => {
     const page = await createPage('/login')
     await page.getByLabel('Correo electrónico').fill(admin.email)
-    await page.getByLabel('Contraseña').fill('contraseña-equivocada')
+    await page.getByLabel('Contraseña', { exact: true }).fill('contraseña-equivocada')
     await page.getByRole('button', { name: 'Iniciar sesión' }).click()
     await expect.poll(() => page.getByText('Correo o contraseña incorrectos').isVisible()).toBe(true)
     await page.close()

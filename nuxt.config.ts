@@ -94,6 +94,16 @@ export default defineNuxtConfig({
     // (`useStorage('assets:peticiones')`); para cambiarla se reemplaza el archivo y se vuelve a desplegar.
     serverAssets: [{ baseName: 'peticiones', dir: './server/assets/peticiones' }],
   },
+  hooks: {
+    // El paisaje de las páginas de acceso (`AuthHero`) elige su archivo con `<picture media>` solo desde `lg`. Como recurso
+    // del chunk del layout, Nuxt lo anunciaría en el HTML y los teléfonos descargarían los cuatro archivos igual: se quitan
+    // de los `assets` del manifiesto (siguen con huella y caché inmutable; la precarga de escritorio la pone el componente).
+    'build:manifest'(manifest) {
+      for (const chunk of Object.values(manifest)) {
+        if (chunk.assets) chunk.assets = chunk.assets.filter(asset => !/(?:^|\/)sunset-\d+\./.test(asset));
+      }
+    },
+  },
   compatibilityDate: '2025-07-15',
   devtools: { enabled: true },
   vite: {

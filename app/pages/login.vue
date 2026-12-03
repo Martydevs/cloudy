@@ -6,8 +6,8 @@ definePageMeta({ layout: 'auth', access: 'guest-only' })
 useHead({ title: 'Iniciar sesión · Cloudy' })
 
 const fields: FormField[] = [
-  { name: 'email', label: 'Correo electrónico', type: 'email', autocomplete: 'email' },
-  { name: 'password', label: 'Contraseña', type: 'password', autocomplete: 'current-password' },
+  { name: 'email', label: 'Correo electrónico', type: 'email', autocomplete: 'email', icon: 'lucide:mail' },
+  { name: 'password', label: 'Contraseña', type: 'password', autocomplete: 'current-password', icon: 'lucide:lock' },
 ]
 
 const route = useRoute()
@@ -46,23 +46,25 @@ async function onSubmit(data: LoginForm) {
     :server-error="serverError"
     @submit="onSubmit"
   >
+    <template #intro>
+      <p class="text-base text-base-content/70">Inicia sesión para entrar al drive del equipo.</p>
+    </template>
+    <template #after-password>
+      <div class="flex justify-end">
+        <NuxtLink to="/recuperar" class="link link-primary inline-flex min-h-11 items-center text-sm">¿Olvidaste tu contraseña?</NuxtLink>
+      </div>
+    </template>
     <template #footer>
-      <div class="flex flex-col items-center gap-2 text-center">
-        <NuxtLink to="/recuperar" class="link link-primary">¿Olvidaste tu contraseña?</NuxtLink>
-        <p>
-          ¿No tienes cuenta?
-          <NuxtLink to="/registro" class="link link-primary">Regístrate</NuxtLink>
-        </p>
-      </div>
-      <!-- Invitados (feature 003, FR-001): piden acceso en /upload sin cuenta. -->
-      <div class="divider my-1" />
-      <div class="flex flex-col items-center gap-2 text-center">
-        <p>¿Eres invitado?</p>
-        <NuxtLink to="/upload" class="btn btn-outline btn-block">
-          <Icon name="lucide:cloud-upload" class="size-4" aria-hidden="true" />
-          Enviar archivos
-        </NuxtLink>
-      </div>
+      <p class="text-center">
+        ¿No tienes cuenta?
+        <NuxtLink to="/registro" class="link link-primary">Regístrate</NuxtLink>
+      </p>
+      <!-- Invitados (feature 003, FR-001): envían archivos en /upload sin cuenta. -->
+      <div class="divider my-1">¿Eres invitado?</div>
+      <NuxtLink to="/upload" class="btn btn-outline btn-block">
+        <Icon name="lucide:cloud-upload" class="size-4" aria-hidden="true" />
+        Enviar archivos
+      </NuxtLink>
     </template>
   </AuthForm>
 </template>

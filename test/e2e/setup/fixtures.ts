@@ -107,7 +107,7 @@ export async function registerViaUi(page: Page, { name = 'Persona de prueba', em
   await page.getByLabel('Nombre').fill(name)
   await page.getByLabel('Correo electrónico').fill(email)
   await page.getByLabel('Contraseña', { exact: true }).fill(password)
-  await page.getByLabel('Confirmar contraseña').fill(password)
+  await page.getByLabel('Confirmar contraseña', { exact: true }).fill(password)
   await paceAuthRequest('sign-up')
   await page.getByRole('button', { name: 'Crear cuenta' }).click()
   const alert = page.getByRole('alert')
@@ -123,7 +123,7 @@ export async function login(page: Page, { email, password = PASSWORD }: Credenti
   await page.goto(`${E2E_URL}${path}`)
   await waitForHydration(page)
   await page.getByLabel('Correo electrónico').fill(email)
-  await page.getByLabel('Contraseña').fill(password)
+  await page.getByLabel('Contraseña', { exact: true }).fill(password)
   const alert = page.getByRole('alert')
   // `path` puede traer query (`/login?redirect=…`): se compara solo la ruta.
   const loginPath = new URL(path, E2E_URL).pathname

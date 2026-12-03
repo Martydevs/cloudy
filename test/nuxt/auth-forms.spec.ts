@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { h } from 'vue'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import type { VueWrapper } from '@vue/test-utils'
 import AuthForm from '~/components/auth/AuthForm.vue'
@@ -181,5 +182,94 @@ describe('formulario de restablecer contraseña', () => {
     expect(wrapper.text()).toContain('Debe tener al menos 8 caracteres')
     expect(wrapper.text()).toContain('Las contraseñas no coinciden')
     expect(submitButton(wrapper).attributes('disabled')).toBeDefined()
+  })
+})
+
+describe('AuthForm: íconos y mostrar la contraseña (cambio rediseno-pantallas-acceso)', () => {
+  const fields = [
+    { name: 'email', label: 'Correo electrónico', type: 'email' as const, icon: 'lucide:mail' },
+    { name: 'password', label: 'Contraseña', type: 'password' as const, icon: 'lucide:lock' },
+    { name: 'confirm', label: 'Confirmar contraseña', type: 'password' as const },
+  ]
+  const mountForm = (options: Record<string, unknown> = {}) => mountSuspended(AuthForm, {
+    props: { legend: 'Crear cuenta', fields, schema: registerSchema, submitLabel: 'Crear cuenta' },
+    ...options,
+  })
+  const toggle = (wrapper: VueWrapper, name: string) => wrapper.get(`button[aria-label="${name}"]`)
+
+  it('el ícono es decorativo y el campo conserva su etiqueta y su clase', async () => {
+    const wrapper = await mountForm()
+    const icons = wrapper.findAll('[data-field-icon]')
+    expect(icons).toHaveLength(2)
+    for (const icon of icons) expect(icon.attributes('aria-hidden')).toBe('true')
+    const email = field(wrapper, 'Correo electrónico')
+    expect(email.classes()).toEqual(expect.arrayContaining(['input', 'w-full', 'ps-11']))
+    // Sin ícono no hay sangría.
+    expect(field(wrapper, 'Confirmar contraseña').classes()).not.toContain('ps-11')
+  })
+
+  it('cada contraseña tiene su propio botón, con un nombre distinto', async () => {
+    const wrapper = await mountForm()
+    const password = toggle(wrapper, 'Mostrar contraseña')
+    const confirm = toggle(wrapper, 'Mostrar confirmar contraseña')
+    for (const button of [password, confirm]) {
+      expect(button.attributes('type')).toBe('button')
+      expect(button.attributes('aria-pressed')).toBe('false')
+    }
+    expect(password.attributes('aria-controls')).toBe(field(wrapper, 'Contraseña').attributes('id'))
+    expect(wrapper.findAll('button[aria-label^="Mostrar"]')).toHaveLength(2)
+  })
+
+  it('muestra y oculta solo su campo, conserva el valor y no envía', async () => {
+    const wrapper = await mountForm()
+    await field(wrapper, 'Contraseña').setValue('secreta-123')
+
+    await toggle(wrapper, 'Mostrar contraseña').trigger('click')
+    expect(field(wrapper, 'Contraseña').attributes('type')).toBe('text')
+    expect((field(wrapper, 'Contraseña').element as HTMLInputElement).value).toBe('secreta-123')
+    expect(field(wrapper, 'Confirmar contraseña').attributes('type')).toBe('password')
+    const pressed = toggle(wrapper, 'Ocultar contraseña')
+    expect(pressed.attributes('aria-pressed')).toBe('true')
+    expect(wrapper.emitted('submit')).toBeUndefined()
+
+    await pressed.trigger('click')
+    expect(field(wrapper, 'Contraseña').attributes('type')).toBe('password')
+    expect(toggle(wrapper, 'Mostrar contraseña').attributes('aria-pressed')).toBe('false')
+  })
+
+  it('pulsarlo no quita el foco del campo (no dispara la validación por blur)', async () => {
+    const wrapper = await mountForm()
+    const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    toggle(wrapper, 'Mostrar contraseña').element.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  it('al volver a montarse la contraseña vuelve a estar oculta', async () => {
+    const first = await mountForm()
+    await toggle(first, 'Mostrar contraseña').trigger('click')
+    expect(field(first, 'Contraseña').attributes('type')).toBe('text')
+    first.unmount()
+    const second = await mountForm()
+    expect(field(second, 'Contraseña').attributes('type')).toBe('password')
+    expect(toggle(second, 'Mostrar contraseña').attributes('aria-pressed')).toBe('false')
+  })
+
+  it('la ranura after-<campo> va justo después de ese campo', async () => {
+    const wrapper = await mountForm({ slots: { 'after-password': () => h('a', { href: '/recuperar' }, 'Olvidé la contraseña') } })
+    const link = wrapper.get('a[href="/recuperar"]').element
+    const password = field(wrapper, 'Contraseña').element
+    const confirm = field(wrapper, 'Confirmar contraseña').element
+    expect(password.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(link.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('el título grande es solo para las páginas de acceso; en Mi perfil (h2) queda como antes', async () => {
+    const page = await mountForm()
+    expect(page.get('legend').classes()).toEqual(expect.arrayContaining(['text-2xl', 'font-bold']))
+    const nested = await mountForm({
+      props: { legend: 'Cambiar contraseña', fields, schema: registerSchema, submitLabel: 'Guardar', headingLevel: 2 },
+    })
+    expect(nested.get('legend').classes()).toContain('text-xl')
+    expect(nested.get('legend').classes()).not.toContain('text-2xl')
   })
 })

@@ -5,10 +5,10 @@ definePageMeta({ layout: 'auth', access: 'guest-only' })
 useHead({ title: 'Crear cuenta · Cloudy' })
 
 const fields: FormField[] = [
-  { name: 'name', label: 'Nombre', autocomplete: 'name' },
-  { name: 'email', label: 'Correo electrónico', type: 'email', autocomplete: 'email' },
-  { name: 'password', label: 'Contraseña', type: 'password', autocomplete: 'new-password', hint: 'Mínimo 8 caracteres.' },
-  { name: 'confirm', label: 'Confirmar contraseña', type: 'password', autocomplete: 'new-password' },
+  { name: 'name', label: 'Nombre', autocomplete: 'name', icon: 'lucide:user' },
+  { name: 'email', label: 'Correo electrónico', type: 'email', autocomplete: 'email', icon: 'lucide:mail' },
+  { name: 'password', label: 'Contraseña', type: 'password', autocomplete: 'new-password', hint: 'Mínimo 8 caracteres.', icon: 'lucide:lock' },
+  { name: 'confirm', label: 'Confirmar contraseña', type: 'password', autocomplete: 'new-password', icon: 'lucide:lock-keyhole' },
 ]
 
 const { signUp } = useAuthClient()
@@ -42,7 +42,7 @@ async function onSubmit(data: RegisterForm) {
     @submit="onSubmit"
   >
     <template #intro>
-      <p class="text-base-content/70">Un administrador revisará tu cuenta antes de darte acceso.</p>
+      <p class="text-base text-base-content/70">Un administrador revisará tu cuenta antes de darte acceso.</p>
     </template>
     <template #footer>
       <p class="text-center">

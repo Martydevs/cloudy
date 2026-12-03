@@ -269,6 +269,40 @@ describe('inicio de sesión y registro', () => {
     const link = wrapper.get('a[href="/upload"]')
     expect(link.text()).toBe('Enviar archivos')
     expect(link.classes()).toEqual(expect.arrayContaining(['btn', 'btn-outline', 'btn-block']))
+    // El divisor lleva la pregunta (cambio rediseno-pantallas-acceso).
+    expect(wrapper.get('.divider').text()).toBe('¿Eres invitado?')
+  })
+
+  it('login: subtítulo, íconos y «¿Olvidaste tu contraseña?» justo después de la contraseña (rediseno-pantallas-acceso)', async () => {
+    const wrapper = await mountSuspended(LoginPage)
+    expect(wrapper.get('legend h1').text()).toBe('Iniciar sesión')
+    expect(wrapper.text()).toContain('Inicia sesión para entrar al drive del equipo.')
+    expect(wrapper.findAll('[data-field-icon]')).toHaveLength(2)
+
+    const forgot = wrapper.get('a[href="/recuperar"]')
+    expect(forgot.text()).toBe('¿Olvidaste tu contraseña?')
+    const password = wrapper.get('input[name="password"]').element
+    const submit = wrapper.get('button[type="submit"]').element
+    expect(password.compareDocumentPosition(forgot.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(forgot.element.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(wrapper.get('a[href="/registro"]').text()).toBe('Regístrate')
+  })
+
+  it('login y registro no ofrecen funciones que no existen (recordarme, redes, términos)', async () => {
+    for (const page of [LoginPage, RegistroPage]) {
+      const wrapper = await mountSuspended(page)
+      expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false)
+      expect(wrapper.text()).not.toMatch(/Recordarme|Google|GitHub|Términos/i)
+    }
+  })
+
+  it('registro: aviso de revisión, íconos en los cuatro campos y la pista de 8 caracteres', async () => {
+    const wrapper = await mountSuspended(RegistroPage)
+    expect(wrapper.get('legend h1').text()).toBe('Crear cuenta')
+    expect(wrapper.text()).toContain('Un administrador revisará tu cuenta antes de darte acceso.')
+    expect(wrapper.findAll('[data-field-icon]')).toHaveLength(4)
+    expect(wrapper.text()).toContain('Mínimo 8 caracteres.')
+    expect(wrapper.get('a[href="/login"]').text()).toBe('Inicia sesión')
   })
 
   it('login muestra el error traducido', async () => {

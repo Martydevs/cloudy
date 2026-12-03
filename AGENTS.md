@@ -56,7 +56,7 @@ bun run storage:setup    # bucket CORS, development · storage:setup:test · sto
 ## Project layout
 
 ```text
-app/        pages · layouts (auth, public, dashboard) · components · composables · middleware · utils
+app/        pages · layouts (auth = access frame, public, dashboard, calendar, player) · components · composables · middleware · utils
 shared/     rules used by BOTH client and server: validation, permissions, file constants, API types
 server/     db/schema.ts · utils/ (db, auth, session, storage, …) · middleware/ · api/ · routes/api/auth
             ai/ (providers/, one folder per AI use case, index.ts = only public API; imported as #server/ai)
@@ -517,6 +517,25 @@ Never print or commit their values.
   hydration records its own placeholder as the target anchor (Vue 3.5 `hydrateTeleport`), moves it into the dialog on the first target change and then breaks the
   component when it has to come back; component tests (no hydration) do not catch it, the e2e does. E2E assert with `elementFromPoint` on the toast's centre
   (`toastState` in `peticiones.spec.ts`), not with visibility: a covered toast is still "visible" to Playwright. Select toasts with `[data-toast-region] .alert`.
+- Access frame (change `rediseno-pantallas-acceso`): `layouts/auth.vue` (login, registro, recuperar, restablecer, pendiente) is a grid
+  `lg:grid-cols-[minmax(0,7fr)_minmax(24rem,3fr)]`: the decorative landscape (`AuthHero`) on 70 % and the form column on 30 % from 1280 px;
+  between 1024 and 1279 px the form keeps 24 rem. Below `lg` the page is form-only. The form column is the page's only `<main id="contenido">`
+  and comes **first in the DOM** (the hero is placed before it with `lg:order-first`, `aria-hidden`, nothing focusable); `AppToast` lives inside
+  it (a grid item would steal a column). **Phones never download the hero**: `<picture>` sources carry `media="(min-width: 64rem)"` and the
+  `<img>` `src` is a 1×1 data URI, and because Nuxt lists imported files as `assets` of the importing chunk (which become resource hints
+  for every viewport) a `build:manifest` hook in `nuxt.config.ts` drops the `sunset-*` files from the manifest; the only hint left is
+  `AuthHero`'s own media-gated AVIF preload (the desktop LCP). Files: `app/assets/img/auth/sunset-{960,1440}.{avif,webp}` (master
+  1452 × 1083, not in the repo), budgets AVIF ≤ 90 / 180 KB, WebP ≤ 150 / 300 KB; regenerate with a one-off script using the `sharp` already
+  in `node_modules` (`resize({ width })`, AVIF `quality: 50, effort: 6`, WebP `quality: 72, effort: 6`; not a `package.json` script).
+  `sizes="max(70vw, 134vh)"` because with `object-cover` at full height the height usually decides the painted width.
+  `AuthForm` fields take an optional decorative `icon` and every password field gets a show/hide button named «Mostrar|Ocultar <label in lower
+  case>» (`aria-pressed`, `aria-controls`, 45 px, `mousedown.prevent` so it never blurs the input, state resets on unmount; Mi perfil gets it
+  too); a per-field slot `after-<name>` holds the login's «¿Olvidaste tu contraseña?». Icons inside the form use `size-5!` (the per-icon rule
+  of `@nuxt/icon` is unlayered and the fieldset is `text-xs`). The icon and button are positioned over a normal `input.input`, not a
+  daisyUI `label.input` wrapper: the extra label would pollute the input's accessible name. Because the button's name contains
+  «contraseña», e2e must use `getByLabel('Contraseña', { exact: true })` (also for «Confirmar contraseña»): Playwright's `getByLabel` is a
+  substring match that includes `aria-label`. E2E: `test/e2e/auth-pages.spec.ts` (ratios, no hero request below `lg`, one AVIF ≤ 180 KB,
+  keyboard order, toggle).
 - `guest_submissions.completed_at` is stamped with the server clock, like the pulse cursor: with Postgres' `now()` a
   skew of seconds would drop the live toast.
 - The guest access-request layer was removed (migration `drizzle/0008_*`: drops `guest_access_requests`,

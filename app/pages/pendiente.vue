@@ -58,7 +58,7 @@ watch(approved, async (isApproved) => {
     <!-- Región viva presente desde el SSR: el lector de pantalla anuncia el cambio de estado. -->
     <div class="flex flex-col items-center gap-4" aria-live="polite" aria-atomic="true" data-account-state>
       <Icon :name="content.icon" class="size-12" :class="content.tone" aria-hidden="true" />
-      <h1 class="text-xl font-semibold">{{ content.title }}</h1>
+      <h1 class="text-2xl font-bold">{{ content.title }}</h1>
       <p class="text-base-content/70">{{ content.text }}</p>
     </div>
     <p v-if="profile" class="text-sm text-base-content/70">{{ profile.email }}</p>

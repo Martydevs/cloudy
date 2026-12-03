@@ -5,8 +5,8 @@ definePageMeta({ layout: 'auth', access: 'public' })
 useHead({ title: 'Restablecer contraseña · Cloudy' })
 
 const fields: FormField[] = [
-  { name: 'password', label: 'Nueva contraseña', type: 'password', autocomplete: 'new-password', hint: 'Mínimo 8 caracteres.' },
-  { name: 'confirm', label: 'Confirmar contraseña', type: 'password', autocomplete: 'new-password' },
+  { name: 'password', label: 'Nueva contraseña', type: 'password', autocomplete: 'new-password', hint: 'Mínimo 8 caracteres.', icon: 'lucide:lock' },
+  { name: 'confirm', label: 'Confirmar contraseña', type: 'password', autocomplete: 'new-password', icon: 'lucide:lock-keyhole' },
 ]
 
 const route = useRoute()
@@ -39,7 +39,7 @@ async function onSubmit(data: ResetForm) {
 
 <template>
   <div v-if="expired" class="flex flex-col gap-4">
-    <h1 class="text-xl font-semibold">El enlace caducó o ya se usó</h1>
+    <h1 class="text-2xl font-bold">El enlace caducó o ya se usó</h1>
     <p class="text-base-content/70">Pide un enlace nuevo para restablecer tu contraseña.</p>
     <NuxtLink to="/recuperar" class="btn btn-primary">Pedir un enlace nuevo</NuxtLink>
   </div>

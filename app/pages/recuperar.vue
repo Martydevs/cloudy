@@ -6,7 +6,7 @@ definePageMeta({ layout: 'auth', access: 'guest-only' })
 useHead({ title: 'Recuperar contraseña · Cloudy' })
 
 const fields: FormField[] = [
-  { name: 'email', label: 'Correo electrónico', type: 'email', autocomplete: 'email' },
+  { name: 'email', label: 'Correo electrónico', type: 'email', autocomplete: 'email', icon: 'lucide:mail' },
 ]
 
 const { requestPasswordReset } = useAuthClient()
@@ -36,7 +36,7 @@ async function onSubmit(data: ForgotForm) {
 
 <template>
   <div v-if="sent" class="flex flex-col gap-4">
-    <h1 class="text-xl font-semibold">Revisa tu correo</h1>
+    <h1 class="text-2xl font-bold">Revisa tu correo</h1>
     <div role="status" class="alert alert-success alert-soft">
       <Icon name="lucide:mail-check" class="size-5 shrink-0" aria-hidden="true" />
       <span>Si el correo existe, te enviamos un enlace para restablecer tu contraseña. Puede tardar unos minutos.</span>
@@ -54,7 +54,7 @@ async function onSubmit(data: ForgotForm) {
     @submit="onSubmit"
   >
     <template #intro>
-      <p class="text-base-content/70">Te enviaremos un enlace para crear una contraseña nueva.</p>
+      <p class="text-base text-base-content/70">Te enviaremos un enlace para crear una contraseña nueva.</p>
     </template>
     <template #footer>
       <NuxtLink to="/login" class="link link-primary text-center">Volver a iniciar sesión</NuxtLink>
