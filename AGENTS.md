@@ -256,10 +256,10 @@ Never print or commit their values.
   round, primary-coloured and filled with `base-100` when unchecked, so they read on photos and thumbnails without a backing chip
   (`bg-base-100/80`) or per-use `bg-*` overrides. A selectable **card** marks its selected state with `border-primary ring-2 ring-primary`
   (rows use `bg-primary/10`; a pending account keeps its warning border or row tint), never with a border colour alone (hover/focus already use `border-primary`). The fixed bar is `ui/SelectionBar.vue` (count in
-  `role="status"`, "Limpiar", safe-area padding); `FilesSelectionBar` and `UsersSelectionBar` only add their actions. Every selection
-  bar (this one, `YoutubeSelectionBar`, `SongSelectionBar`) sits above **both** trays, which can be open on any dashboard page:
-  `bottom-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,0px))]` below `md` (the Canciones tray stacks on the YouTube one, `z-40`
-  over the bar's `z-30`), then `md:bottom-4 md:right-[26rem]` beside them; write the full class literal (Tailwind only sees whole names).
+  `role="status"`, "Limpiar"); `FilesSelectionBar` and `UsersSelectionBar` only add their actions. Every selection
+  bar (this one, `YoutubeSelectionBar`, `SongSelectionBar`, `PrayerSelectionBar`) sits above the floating navigation bar and **both** trays, which can be open on any dashboard page:
+  `bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+0.5rem)]` below `lg` (the Canciones tray stacks on the YouTube one, `z-40`
+  over the bar's `z-30`), then `lg:bottom-4 lg:right-[26rem]` beside them (see "Mobile navigation" below for the whole stack); write the full class literal (Tailwind only sees whole names).
   While something is selected the page gets bottom padding at least as tall as its bar: `pb-40 sm:pb-24` in Archivos, `pb-56 sm:pb-24`
   in Usuarios (three stacked actions, ~208 px at 360 px); the layout adds the trays' height on top. Bulk endpoints never fail the whole request for one
   item: `POST /api/items/trash` (editor; ≤ 100 ids; one `db.batch`; `{ trashed, skipped }`) reuses `trashFileOps`/`trashFolderOps`
@@ -454,9 +454,9 @@ Never print or commit their values.
   own element, so overrides use `.cloudy-calendar .wx-willow-theme`, each `--wx-*` pointing at a daisyUI token (one theme for dark and light, no
   `WillowDark`). Month data is cached per month in `useState('work-calendar-months')` with the neighbours preloaded (`useWorkCalendar`); every write refetches
   the known months and the list. Component tests mock `@svar-ui/vue-calendar` and `@svar-ui/vue-core` (`test/nuxt/WorkCalendar.spec.ts`).
-  **Layout and pages**: the dashboard frame (drawer, top bar, toast, side menu, trays) lives in `app/components/app/AppShell.vue`; `layouts/dashboard.vue` is
+  **Layout and pages**: the dashboard frame (top bar or floating bottom bar, toast, side menu or mobile menu sheet, trays) lives in `app/components/app/AppShell.vue`; `layouts/dashboard.vue` is
   `<AppShell>` and `layouts/calendar.vue` is `<AppShell fluid>` (no `max-w-7xl`: the whole content column), used only by `/calendario`. That layout sets
-  `--calendar-h: max(calc((100dvh - 4rem) * 0.8), 28rem)` (80 % of the height under the 4 rem top bar; computed from the viewport, so skeleton and calendar
+  `--calendar-h: max(calc((100dvh - var(--app-header-h, 4rem) - var(--mobile-nav-h, 0px)) * 0.8), 28rem)` (80 % of the height left by the bar: the 4 rem top bar from `lg`, the floating bottom bar below it; computed from the viewport, so skeleton and calendar
   match without depending on a parent's height; on short screens the 28 rem minimum wins and the page scrolls). `app/pages/calendario/index.vue` has the top
   strip (title, the **Calendario / Lista** switch, «Agendar día» as a link) and one box of that height showing the calendar or, with `?vista=lista`, the SSR
   list **Próximos días** scrolling inside it (the switch uses `navigateTo(..., { replace: true })`); `?fecha=AAAA-MM-DD` (validated with `parseIsoDate`) sets the
@@ -486,6 +486,29 @@ Never print or commit their values.
   aprobada!» / «Tu cuenta vuelve a estar activa» inside an `aria-live` container present from the SSR, focuses «Entrar a Cloudy»
   (`navigateTo('/')`, no second sign-in: the session is still valid), shows a toast (`messages.account`) and changes the tab title.
   No e-mail or other notification, no server change. Component tests fake only `setInterval`/`clearInterval` and must `unmount()`.
+- Mobile navigation (change `mobile-bottom-navigation`): below `lg` there is no top header and no side menu. `AppTopbar` is **one** `<header>` (one «Abrir menú»,
+  one search; never render a second copy): `fixed inset-x-3`, rounded, above the bottom safe area below `lg`, and the usual `lg:sticky lg:top-0 lg:h-16` from `lg`.
+  It publishes `--mobile-nav-h` (its `offsetHeight` + resting bottom offset, in px) on `<html>` **only below `lg`**; `globals.css` holds the SSR fallback
+  (`calc(4rem + max(0.75rem, env(safe-area-inset-bottom)))`) and the `0px` that wins from `lg`, plus `--app-header-h` (`0px` / `4rem`). While the search is focused it
+  also sets `--keyboard-inset` on itself from `window.visualViewport`, so the bar rises above a virtual keyboard (not while unfocused: pinch-zoom shrinks the visual
+  viewport too); that inset is **not** part of `--mobile-nav-h`. **Bottom stack below `lg`** (gap `0.5rem`; from `lg` nothing changed: trays `bottom-4 right-4 w-96`,
+  selection bars a card beside them): bar `bottom: max(0.75rem, safe-area)` → YouTube tray `bottom-[calc(var(--mobile-nav-h,0px)+0.5rem)]` → Canciones tray
+  `+var(--youtube-tray-h,0px)` → selection bars `+var(--song-tray-h,0px)`. The tray variables hold **only their own height plus their gap** (8 px below `lg`, 16 px
+  from `lg`; the breakpoint inside both trays is `lg`, not `sm`), so every consumer adds `--mobile-nav-h` exactly once; `AppShell` pads `<main>` with
+  `pb-[calc(var(--mobile-nav-h,0px)+1rem)]` and adds the tray heights when they are open. Tray lists cap at `max-h-[20dvh]` below `lg`; selection bars have no
+  `max-h`/`overflow` (their pickers open upward, outside the bar, and would be clipped): on a short screen the trays collapse. Toasts are `sticky top-4 lg:top-20`.
+  **Menu**: `AppShell` keeps only `mobileOpen`; «Abrir menú» (`aria-expanded`, `aria-controls="app-mobile-menu"`) opens `ui/BottomDrawer.vue`, a native `<dialog>`
+  (`modal modal-bottom`) that owns the focus trap, Escape, scroll lock (daisyUI `:root:has(.modal[open])`) and top layer: no `inert`, `useScrollLock` or key handler in the
+  shell. `BottomDrawer` is controlled (`open`, emits `close`; its button, backdrop and Escape only emit) and has a `data-phase` (`closed` | `open` | `closing`): on close the
+  dialog **stays `open`** while the box slides down and is closed on the box's `transitionend` (`translate`), a 350 ms fallback, or at once under reduced motion; reopening
+  while closing never calls `showModal()` twice. So `useOpenModal`/`AppToast` keep toasts inside it until it is really closed. Initial focus goes to `[data-autofocus]`
+  in the slot (retried per frame for up to 600 ms: daisyUI transitions `visibility` and a hidden link refuses focus); on close focus returns to the opener, or to
+  `fallbackFocus` (`#contenido`) when the opener is no longer rendered (the `lg:hidden` trigger after a resize). The content is `LazyAppMobileMenu` behind `menuOpened`
+  (set on the first open, never unset, so it survives the closing animation); its module is imported from `onNuxtReady` below `lg` and it emits `ready` so the sheet can
+  focus its first link. `AppMobileMenu` and `AppSidebar` share `useNavItems()` (role + resolvable route); counts are announced through the link's `aria-label`
+  («Solicitudes, 3 pendientes»). `AppSidebar` is only shown from `lg` (`hidden lg:block`), after the content in the DOM. Component tests: happy-dom applies no CSS, so
+  scope menu selectors to `dialog#app-mobile-menu`, mock `usePreferredReducedMotion` (`'reduce'` closes synchronously) and dispatch `transitionend` by hand; in e2e a
+  collapsed tray hides its list, so locate trays with `section:has(ul[aria-label=…])`, not `getByRole('list')`.
 - Toasts and modals: every dialog is a `<dialog>` opened with `showModal()` (top layer), so nothing outside it is painted above it, clickable or announced.
   `AppToast` (one per layout) therefore mounts the stack (`AppToastStack`, the markup and the live region) **inside the topmost open dialog** while one is open:
   `useOpenModal()` keeps the opening order with a single `MutationObserver` on `document.body` (the `open` attribute, plus dialogs removed while open), so stacked
