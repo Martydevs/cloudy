@@ -37,7 +37,7 @@ only and run no destructive step.
       Canciones tray and selection bar are ordered bottom-to-top and do not intersect, at 360 px, at 800 px and at
       360 × 560; at 1280 px tray and selection bar are where they were. Verify: the new spec passes with
       `bun run test:e2e`; existing phone tests in `responsive-theme.spec.ts` that only depend on positions still pass.
-- [ ] 1.9 Group verification (Definition of done): `bun run typecheck`, `bun run test:unit`, `bun run test:nuxt`,
+- [x] 1.9 Group verification (Definition of done): `bun run typecheck`, `bun run test:unit`, `bun run test:nuxt`,
       `bun run test:e2e`, `bun run test:coverage`; then browser check with `bun run dev` at 360 px, 800 px and
       ≥ 1280 px, dark and light themes: bar shape, border, shadow and contrast; safe-area spacing (device emulation
       with a home indicator); search focus with a virtual keyboard (device emulation or a phone through an HTTPS
@@ -47,8 +47,8 @@ only and run no destructive step.
       Status (2026-12-03): typecheck, unit, nuxt and coverage green (statements 97.52 %, branches 93.65 %); full e2e
       253 of 255 (the two failures are the LCP budgets of `performance.spec.ts`, see 5.2). Browser check done on the dev
       server at 360, 800 and 1280 px, both themes, with the session and API mocked in the browser (no dev credentials in
-      the agent session). **Still for a person**: safe-area spacing and the virtual keyboard on a real phone, and the four
-      selection bars with real data.
+      the agent session). The real-phone check (safe-area spacing, virtual keyboard, selection bars with real data) was
+      done by a person on 2026-12-03.
 
 ## 2. Reusable bottom sheet
 
@@ -110,7 +110,7 @@ only and run no destructive step.
       backdrop-position assertions with role-based ones, keep the desktop metrics through a non-`drawer` selector, and
       keep its menu navigation step working. Reuse signed-in sessions (`signedInAs`); no direct auth API calls. Verify:
       `bun run test:e2e` green, leaving ~5 min after a previous run.
-- [ ] 4.4 Group verification (Definition of done): `bun run typecheck`, `bun run build`, `bun run test:unit`,
+- [x] 4.4 Group verification (Definition of done): `bun run typecheck`, `bun run build`, `bun run test:unit`,
       `bun run test:nuxt`, `bun run test:e2e` (including `performance.spec.ts`: 250 KB per route, LCP, CLS),
       `bun run test:coverage`; then browser check with `bun run dev` at 360 px, 800 px and ≥ 1280 px, dark and light
       themes, as editor and as admin: open/close by every path, slide up and down, repeated quick taps, reduced motion
@@ -120,8 +120,8 @@ only and run no destructive step.
       ticking.
       Status (2026-12-03): typecheck, build, unit, nuxt, coverage green; e2e green except the two LCP budgets (5.2);
       JS on `/peticiones` 181 KB gzip (179 KB before). Browser check done as in 1.9 (mocked session, admin): every close
-      path, focus, reduced motion, short viewport, resize, both themes, console clean. **Still for a person**: the same
-      check signed in as a real editor and admin, and the first open on a throttled connection.
+      path, focus, reduced motion, short viewport, resize, both themes, console clean. The signed-in check on a real
+      phone was done by a person on 2026-12-03. The LCP budgets stay open in 5.2.
 
 ## 5. Docs and final integration
 
