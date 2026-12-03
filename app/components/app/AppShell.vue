@@ -1,12 +1,17 @@
 <script setup lang="ts">
-// Armazón de las páginas del equipo: menú lateral, barra superior, avisos, bandejas y el contenido. Lo usan los layouts
-// `dashboard` (contenido centrado, hasta `max-w-7xl`) y `calendar` (`fluid`: todo el ancho de la columna).
+// Armazón de las páginas del equipo: menú, barra, avisos, bandejas y el contenido. Lo usan los layouts `dashboard`
+// (contenido centrado, hasta `max-w-7xl`) y `calendar` (`fluid`: todo el ancho de la columna).
+// Desde `lg`: menú lateral (`AppSidebar`) y barra superior. Bajo `lg`: la barra flota abajo (`AppTopbar`) y su
+// «Abrir menú» abre el menú móvil (`AppMobileMenu`) en una hoja inferior (`BottomDrawer`, un `<dialog>` nativo: el
+// foco atrapado, Esc y el bloqueo del scroll son suyos; aquí solo se guarda si está abierto).
 import { breakpointsTailwind } from '@vueuse/core'
 
 const props = withDefaults(defineProps<{ fluid?: boolean }>(), { fluid: false })
 
 const router = useRouter()
 const mobileOpen = ref(false)
+// El menú móvil se carga con la primera apertura y ya no se desmonta: sigue ahí mientras la hoja baja y al reabrir.
+const menuOpened = ref(false)
 // `initOnMounted` evita un desajuste de hidratación: el SSR no conoce el localStorage.
 const collapsed = useLocalStorage('cloudy-sidebar-collapsed', false, { initOnMounted: true })
 const isDesktop = useBreakpoints(breakpointsTailwind).greaterOrEqual('lg')
@@ -25,13 +30,14 @@ const youtubeDrive = useYoutubeDriveImport()
 const presentations = useSongPresentations()
 // Relleno inferior del alto real de las bandejas abiertas para que no tapen el último contenido (la de Canciones se apoya
 // encima de la de YouTube: su relleno suma las dos).
+// Bajo `lg` siempre se suma la barra flotante (`--mobile-nav-h`, que vale 0 desde `lg`): cada alto se cuenta una sola vez.
 const trayPadding = computed(() => {
-  if (presentations.hasItems.value) return 'pb-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+1.5rem)] lg:pb-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+1.5rem)]'
-  if (youtubeDownloads.active.value || youtubeDrive.hasImports.value) return 'pb-[calc(var(--youtube-tray-h,18rem)+1.5rem)] lg:pb-[calc(var(--youtube-tray-h,18rem)+1.5rem)]'
-  return ''
+  if (presentations.hasItems.value) return 'pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+1.5rem)] lg:pb-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+1.5rem)]'
+  if (youtubeDownloads.active.value || youtubeDrive.hasImports.value) return 'pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,18rem)+1.5rem)] lg:pb-[calc(var(--youtube-tray-h,18rem)+1.5rem)]'
+  return 'pb-[calc(var(--mobile-nav-h,0px)+1rem)]'
 })
 
-// El panel móvil se cierra al navegar, con Esc y al pasar a escritorio (edge case).
+// El menú móvil se cierra al navegar y al pasar a escritorio; volver a un ancho menor no lo reabre.
 // `afterEach` y no `useRoute()`: la ruta se actualiza recién cuando la página nueva terminó de
 // cargar, y para entonces la persona pudo haber vuelto a abrir el menú.
 onScopeDispose(router.afterEach(() => {
@@ -40,63 +46,33 @@ onScopeDispose(router.afterEach(() => {
 watch(isDesktop, (desktop) => {
   if (desktop) mobileOpen.value = false
 })
-onKeyStroke('Escape', () => {
-  mobileOpen.value = false
+watch(mobileOpen, (open) => {
+  if (open) menuOpened.value = true
 })
 
-const scrollLocked = useScrollLock(import.meta.client ? document.body : null)
-const phoneOpen = computed(() => mobileOpen.value && !isDesktop.value)
-watch(phoneOpen, (locked) => {
-  scrollLocked.value = locked
+// El contenido del menú va en su propio chunk (no pesa en la carga inicial). Bajo `lg` se pide con la página ya lista,
+// para que la primera apertura no muestre la hoja vacía.
+onNuxtReady(() => {
+  if (!isDesktop.value) import('~/components/app/AppMobileMenu.vue')
 })
 
-// Teclado en el cajón móvil (T162, defecto 5): al abrirse, el foco pasa al primer enlace del panel y la
-// página de detrás queda `inert` (Tab no sale del cajón); al cerrarse, vuelve a quien lo abrió («Abrir menú»).
-// `inert` se alterna a mano: como atributo booleano, Vue lo dejaría en "false" al desactivarlo.
-const content = useTemplateRef<HTMLElement>('content')
-const drawerSide = useTemplateRef<HTMLElement>('drawerSide')
-let opener: HTMLElement | null = null
-
-/**
- * daisyUI anima `visibility` al abrir el cajón y enfocar un elemento oculto no hace nada; además el
- * enlace puede seguir oculto unos cuadros después de que el panel ya se vea (con `prefers-reduced-motion`
- * incluido). Se intenta cuadro a cuadro hasta que el foco realmente queda en el enlace o vence el plazo.
- */
-function focusFirstLinkWhenVisible(deadline = performance.now() + 600) {
-  const link = drawerSide.value?.querySelector<HTMLElement>('nav a')
-  if (!link || !phoneOpen.value) return
-  link.focus()
-  if (document.activeElement !== link && performance.now() < deadline) requestAnimationFrame(() => focusFirstLinkWhenVisible(deadline))
-}
-
-watch(phoneOpen, async (open) => {
-  content.value?.toggleAttribute('inert', open)
-  if (open) {
-    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    await nextTick()
-    focusFirstLinkWhenVisible()
-  }
-  else {
-    opener?.focus()
-    opener = null
-  }
-})
+const drawer = useTemplateRef<{ focusContent: () => void }>('drawer')
 </script>
 
 <template>
-  <div class="drawer min-h-dvh bg-base-200 lg:drawer-open" :style="{ '--app-sidebar-w': sidebarWidth }">
-    <input id="app-drawer" v-model="mobileOpen" type="checkbox" class="drawer-toggle" tabindex="-1" aria-hidden="true">
-    <div ref="content" class="drawer-content relative flex min-w-0 flex-col">
+  <div class="flex min-h-dvh flex-col bg-base-200 lg:grid lg:grid-cols-[auto_minmax(0,1fr)]" :style="{ '--app-sidebar-w': sidebarWidth }">
+    <!-- En el DOM el contenido va antes que el menú lateral (así se tabula desde siempre); la rejilla los coloca desde `lg`. -->
+    <div class="relative flex min-w-0 flex-1 flex-col lg:col-start-2 lg:row-start-1">
       <a
         href="#contenido"
         class="btn btn-primary absolute left-2 top-2 z-50 -translate-y-20 focus:translate-y-0"
       >Saltar al contenido</a>
-      <AppTopbar @toggle-menu="mobileOpen = !mobileOpen" />
-      <!-- Justo bajo la barra: los avisos se centran sobre esta columna, no sobre el viewport. -->
+      <AppTopbar :menu-open="mobileOpen" @toggle-menu="mobileOpen = !mobileOpen" />
+      <!-- Arriba de la columna (bajo la barra superior desde `lg`): los avisos se centran sobre ella, no sobre el viewport. -->
       <AppToast />
       <!-- Aviso «Día activo»: lo llena el pulso; sin días en proceso no ocupa espacio. -->
       <ActiveWorkDayBanner />
-      <!-- Con la bandeja abierta, relleno inferior del alto real de la bandeja (`--youtube-tray-h`) para que no tape el último contenido. -->
+      <!-- Relleno inferior: bajo `lg`, la barra flotante (`--mobile-nav-h`); con una bandeja abierta, además su alto real. -->
       <main
         id="contenido"
         tabindex="-1"
@@ -106,16 +82,25 @@ watch(phoneOpen, async (open) => {
         <slot />
       </main>
     </div>
-    <div ref="drawerSide" class="drawer-side z-40 lg:sticky lg:top-0 lg:h-dvh lg:overflow-hidden">
-      <!-- En escritorio el overlay (inline-block de 24 px de línea) empujaba el aside hacia abajo. -->
-      <button type="button" class="drawer-overlay lg:hidden" aria-label="Cerrar menú" tabindex="-1" @click="mobileOpen = false" />
+    <!-- Solo desde `lg`: `hidden` lo saca del orden de tabulación y del árbol de accesibilidad en pantallas angostas. -->
+    <div class="z-40 hidden lg:sticky lg:top-0 lg:col-start-1 lg:row-start-1 lg:block lg:h-dvh lg:overflow-hidden">
       <AppSidebar
         :collapsed="collapsed && isDesktop"
         :badges="badges"
-        @navigate="mobileOpen = false"
         @toggle-collapse="collapsed = !collapsed"
       />
     </div>
+    <BottomDrawer
+      id="app-mobile-menu"
+      ref="drawer"
+      :open="mobileOpen"
+      title="Menú"
+      close-label="Cerrar menú"
+      fallback-focus="#contenido"
+      @close="mobileOpen = false"
+    >
+      <LazyAppMobileMenu v-if="menuOpened" :badges="badges" @navigate="mobileOpen = false" @ready="drawer?.focusContent()" />
+    </BottomDrawer>
     <LazyUploadDialog v-if="upload.isOpen.value" :folder-id="upload.folderId.value" @close="upload.close()" @uploaded="upload.notifyUploaded()" />
     <LazyYoutubeDownloadTray v-if="youtubeDownloads.active.value || youtubeDrive.hasImports.value" />
     <LazySongPresentationTray v-if="presentations.hasItems.value" />
