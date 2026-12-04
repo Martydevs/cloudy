@@ -90,10 +90,17 @@ export const folders = pgTable('folders', {
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
   deletedBy: text('deleted_by').references(() => profiles.userId),
   trashRootId: uuid('trash_root_id'),
+  /**
+   * Carpeta que crea el sistema y vuelve a encontrar por esta clave (`'soundboard'`: el audio del panel de sonidos).
+   * Es una carpeta normal: se puede renombrar, mover o mandar a la papelera; entonces se crea otra.
+   */
+  systemKey: text('system_key'),
 }, t => [
   index('folders_parent_idx').on(t.parentId),
   index('folders_deleted_at_idx').on(t.deletedAt),
   index('folders_trash_root_idx').on(t.trashRootId),
+  // Una sola carpeta viva por clave; la que está en la papelera no cuenta.
+  uniqueIndex('folders_system_key_key').on(t.systemKey).where(sql`${t.systemKey} IS NOT NULL AND ${t.deletedAt} IS NULL`),
 ])
 
 /**
@@ -435,6 +442,65 @@ export const prayerImageCollectionItems = pgTable('prayer_image_collection_items
   index('prayer_image_collection_items_image_idx').on(t.imageId),
 ])
 
+// ---------------------------------------------------------------- panel de sonidos (`/soundboard`)
+
+/**
+ * Efecto de sonido del panel. El audio es un archivo normal del drive (carpeta «Soundboard»); esta fila solo agrega lo
+ * del panel. Mandar el archivo a la papelera lo oculta en todas partes; purgarlo borra el sonido por cascada.
+ */
+export const sounds = pgTable('sounds', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  /** 1–60 car., sin espacios al borde */
+  name: text('name').notNull(),
+  /** 1–40 car.; se reutiliza la escritura de una categoría existente (sin distinguir mayúsculas ni acentos) */
+  category: text('category').notNull(),
+  fileId: uuid('file_id').notNull().references(() => files.id, { onDelete: 'cascade' }),
+  /** La informa el navegador (1 … 30 000 ms); solo sirve para mostrar el tiempo. */
+  durationMs: integer('duration_ms').notNull(),
+  createdBy: text('created_by').notNull().references(() => profiles.userId),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  uniqueIndex('sounds_file_id_key').on(t.fileId),
+  // Lista completa del panel en su orden (categoría, nombre, id).
+  index('sounds_category_name_idx').on(t.category, t.name, t.id),
+  check('sounds_name_length', sql`char_length(${t.name}) BETWEEN 1 AND 60 AND ${t.name} = btrim(${t.name})`),
+  check('sounds_category_length', sql`char_length(${t.category}) BETWEEN 1 AND 40 AND ${t.category} = btrim(${t.category})`),
+  check('sounds_duration', sql`${t.durationMs} BETWEEN 1 AND 30000`),
+])
+
+/** Favoritos de cada persona: siguen a la cuenta en cualquier dispositivo. */
+export const soundFavorites = pgTable('sound_favorites', {
+  userId: text('user_id').notNull().references(() => profiles.userId),
+  soundId: uuid('sound_id').notNull().references(() => sounds.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  primaryKey({ columns: [t.userId, t.soundId] }),
+  index('sound_favorites_sound_idx').on(t.soundId),
+])
+
+/** Pack de sonidos del equipo; los nombres pueden repetirse. */
+export const soundCollections = pgTable('sound_collections', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  /** 1–60 car., sin espacios al borde */
+  name: text('name').notNull(),
+  createdBy: text('created_by').notNull().references(() => profiles.userId),
+  ...timestamps,
+}, t => [
+  index('sound_collections_updated_idx').on(t.updatedAt.desc(), t.id),
+  check('sound_collections_name_length', sql`char_length(${t.name}) BETWEEN 1 AND 60 AND ${t.name} = btrim(${t.name})`),
+])
+
+/** Un sonido una sola vez por pack. Borrar el pack o el sonido borra el elemento. */
+export const soundCollectionItems = pgTable('sound_collection_items', {
+  collectionId: uuid('collection_id').notNull().references(() => soundCollections.id, { onDelete: 'cascade' }),
+  soundId: uuid('sound_id').notNull().references(() => sounds.id, { onDelete: 'cascade' }),
+  addedBy: text('added_by').notNull().references(() => profiles.userId),
+  addedAt: timestamp('added_at', { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  primaryKey({ columns: [t.collectionId, t.soundId] }),
+  index('sound_collection_items_sound_idx').on(t.soundId),
+])
+
 // ---------------------------------------------------------------- calendario de días de trabajo (`/calendario`)
 
 export const workDayKind = pgEnum('work_day_kind', ['normal', 'special'])
@@ -492,8 +558,9 @@ export const workDayMembers = pgTable('work_day_members', {
 ])
 
 /**
- * Material adjunto a un día: una referencia (no una copia) a una colección de canciones, una lista de YouTube o una
- * carpeta del drive. Exactamente una de las tres. Borrar lo referido (o purgar la carpeta) elimina el adjunto.
+ * Material adjunto a un día: una referencia (no una copia) a una colección de canciones, una lista de YouTube, una
+ * carpeta del drive o un pack de sonidos. Exactamente una de las cuatro. Borrar lo referido (o purgar la carpeta) elimina
+ * el adjunto.
  */
 export const workDayMaterials = pgTable('work_day_materials', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -501,18 +568,21 @@ export const workDayMaterials = pgTable('work_day_materials', {
   songCollectionId: uuid('song_collection_id').references(() => songCollections.id, { onDelete: 'cascade' }),
   youtubePlaylistId: uuid('youtube_playlist_id').references(() => youtubePlaylists.id, { onDelete: 'cascade' }),
   folderId: uuid('folder_id').references(() => folders.id, { onDelete: 'cascade' }),
+  soundCollectionId: uuid('sound_collection_id').references(() => soundCollections.id, { onDelete: 'cascade' }),
   addedBy: text('added_by').notNull().references(() => profiles.userId),
   addedAt: timestamp('added_at', { withTimezone: true }).notNull().defaultNow(),
 }, t => [
-  check('work_day_materials_one_ref', sql`num_nonnulls(${t.songCollectionId}, ${t.youtubePlaylistId}, ${t.folderId}) = 1`),
+  check('work_day_materials_one_ref', sql`num_nonnulls(${t.songCollectionId}, ${t.youtubePlaylistId}, ${t.folderId}, ${t.soundCollectionId}) = 1`),
   // Una misma colección, lista o carpeta solo una vez por día; el primero sirve también para leer los adjuntos de un día.
   uniqueIndex('work_day_materials_song_collection_key').on(t.workDayId, t.songCollectionId).where(sql`${t.songCollectionId} IS NOT NULL`),
   uniqueIndex('work_day_materials_youtube_playlist_key').on(t.workDayId, t.youtubePlaylistId).where(sql`${t.youtubePlaylistId} IS NOT NULL`),
   uniqueIndex('work_day_materials_folder_key').on(t.workDayId, t.folderId).where(sql`${t.folderId} IS NOT NULL`),
-  // Las cascadas al borrar una colección, lista o carpeta buscan por estas columnas.
+  uniqueIndex('work_day_materials_sound_collection_key').on(t.workDayId, t.soundCollectionId).where(sql`${t.soundCollectionId} IS NOT NULL`),
+  // Las cascadas al borrar una colección, lista, carpeta o pack buscan por estas columnas.
   index('work_day_materials_song_collection_idx').on(t.songCollectionId),
   index('work_day_materials_youtube_playlist_idx').on(t.youtubePlaylistId),
   index('work_day_materials_folder_idx').on(t.folderId),
+  index('work_day_materials_sound_collection_idx').on(t.soundCollectionId),
 ])
 
 // ---------------------------------------------------------------- relations

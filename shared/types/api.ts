@@ -429,6 +429,49 @@ export interface SongPresentationBatchItem {
   errorCode: SongPresentationItemError | null
 }
 
+// ---------------------------------------------------------------- panel de sonidos (`/soundboard`)
+
+/** Un sonido del panel: su audio es un archivo del drive (`GET /api/files/:fileId/content`). */
+export interface Sound {
+  id: string
+  name: string
+  category: string
+  fileId: string
+  /** Extensión del audio en minúsculas (`mp3`, `wav`, …): el reproductor la necesita porque la URL no la lleva. */
+  extension: string
+  durationMs: number
+  author: SongPerson
+  /** Favorito de quien pide la lista (cada persona tiene los suyos). */
+  isFavorite: boolean
+  createdAt: string
+}
+
+export interface SoundList { items: Sound[] }
+
+/** Pack de sonidos del equipo, con los ids de sus sonidos visibles (como mucho 100). */
+export interface SoundPack {
+  id: string
+  name: string
+  author: SongPerson
+  /** Sin contar los sonidos cuyo audio está en la papelera. */
+  itemCount: number
+  /** En el orden en que se agregaron. */
+  soundIds: string[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SoundPackList { items: SoundPack[] }
+
+/** Borrado de sonidos: los que no se pudieron (ajenos o que ya no están) van en `skipped`, sin fallar el resto. */
+export interface SoundTrashResult {
+  trashed: number
+  skipped: string[]
+}
+
+/** La carpeta del drive donde se sube el audio. */
+export interface SoundboardFolder { folderId: string }
+
 // ---------------------------------------------------------------- calendario de días de trabajo (`/calendario`)
 
 export type { WorkDayKind, WorkDayMaterialType, WorkDayStatus }
@@ -478,14 +521,14 @@ export interface WorkDaySearchHit {
 
 export interface WorkDaySearchPage { items: WorkDaySearchHit[], nextCursor: string | null }
 
-/** Material adjunto ya resuelto: el nombre actual de la colección, lista o carpeta y, salvo en carpetas, sus elementos. */
+/** Material adjunto ya resuelto: el nombre actual de la colección, lista, carpeta o pack y, salvo en carpetas, sus elementos. */
 export interface WorkDayMaterial {
   type: WorkDayMaterialType
-  /** Id de la colección, lista o carpeta. */
+  /** Id de la colección, lista, carpeta o pack. */
   refId: string
   name: string
   itemCount: number
-  /** Hasta 50: canciones (`id` = canción) o videos (`id` = id de YouTube). Vacío en carpetas. */
+  /** Hasta 50: canciones (`id` = canción), videos (`id` = id de YouTube) o sonidos (`id` = sonido). Vacío en carpetas. */
   items: { id: string, title: string }[]
 }
 

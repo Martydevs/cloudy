@@ -146,6 +146,7 @@ export const workDayInput = object({
   songCollectionIds: materialIds(),
   youtubePlaylistIds: materialIds(),
   folderIds: materialIds(),
+  soundCollectionIds: materialIds(),
 })
 
 export type WorkDayInput = typeof workDayInput extends Validator<infer T> ? T : never

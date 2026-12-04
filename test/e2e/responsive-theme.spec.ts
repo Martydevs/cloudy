@@ -225,6 +225,8 @@ const PRIVATE_ROUTES = [
   '/peticiones', '/peticiones/generaciones/:id',
   // Calendario (cambio calendario-dias-de-trabajo): `:id` es un día de trabajo sembrado en esta corrida.
   '/calendario', '/calendario/nuevo', '/calendario/:id/editar',
+  // Panel de sonidos (cambio soundboard).
+  '/soundboard',
 ]
 const PUBLIC_ROUTES = ['/login', '/registro', '/recuperar', '/restablecer', '/upload', '/acceso-denegado']
 const PENDING_ROUTES = ['/pendiente']
@@ -483,13 +485,13 @@ describe('US9 · recorrido de rutas (T151)', () => {
 
       for (const theme of THEMES) {
         await page.context().addCookies([{ name: 'cloudy-theme', value: theme, url: E2E_URL }])
-        // El último enlace del menú de la administradora es Canciones.
-        for (const [path, current] of [['/', null], ['/canciones', 'page']] as const) {
+        // El último enlace del menú de la administradora es Soundboard.
+        for (const [path, current] of [['/', null], ['/soundboard', 'page']] as const) {
           await page.goto(`${E2E_URL}${path}`)
           await waitForHydration(page)
           const ring = await ringOnLastLink()
           expectRing(ring, `${path} · ${theme}`)
-          expect(ring!.label).toBe('Canciones')
+          expect(ring!.label).toBe('Soundboard')
           expect(ring!.current).toBe(current)
         }
       }

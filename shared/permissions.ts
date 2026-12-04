@@ -16,6 +16,8 @@ export type Action =
   | 'songs.moderate'
   /** Eliminar una imagen de peticiones ajena o renombrar/eliminar una colección de imágenes ajena (feature 007). */
   | 'prayers.moderate'
+  /** Eliminar un sonido ajeno del panel, o renombrar/eliminar un pack de sonidos ajeno (`/soundboard`). */
+  | 'sounds.moderate'
   /**
    * Agendar, editar y borrar días de trabajo del calendario (`/calendario`). Los editores ven. El estado de los turnos lo
    * cambia solo quien está asignado al día (también si administra): lo decide `canSetWorkDayStatus`, no esta matriz.
@@ -30,6 +32,7 @@ const ADMIN_ONLY: ReadonlySet<Action> = new Set<Action>([
   'youtube.moderate',
   'songs.moderate',
   'prayers.moderate',
+  'sounds.moderate',
   'calendar.manage',
 ])
 

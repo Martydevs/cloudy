@@ -5,7 +5,7 @@ import { createError, setResponseStatus } from 'h3'
 import type { H3Event } from 'h3'
 import type { DOMWrapper } from '@vue/test-utils'
 
-type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE'
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 type Impl = (event: H3Event) => unknown
 
 const current = new Map<string, Impl>()

@@ -8,9 +8,9 @@ export const WORK_DAY_AUDITORIUM_MAX = 80
 /** Rangos de hora por día. */
 export const WORK_DAY_MAX_SLOTS = 6
 export const WORK_DAY_MAX_MEMBERS = 30
-/** Adjuntos por tipo (colecciones, listas o carpetas) en un día. */
+/** Adjuntos por tipo (colecciones, listas, carpetas o packs de sonidos) en un día. */
 export const WORK_DAY_MAX_MATERIALS = 20
-/** Elementos que el detalle muestra de cada colección o lista adjunta. */
+/** Elementos que el detalle muestra de cada colección, lista o pack adjunto. */
 export const WORK_DAY_MATERIAL_ITEMS = 50
 /** Días que admite una consulta por rango: un mes completo con holgura para dos. */
 export const CALENDAR_MAX_RANGE_DAYS = 62
@@ -40,7 +40,7 @@ export const WORK_DAY_STATUS_LABELS: Record<WorkDayStatus, string> = {
 export const WORK_SLOT_TARGET_STATUSES = ['in_progress', 'finished'] as const
 export type WorkSlotTargetStatus = (typeof WORK_SLOT_TARGET_STATUSES)[number]
 
-export const WORK_DAY_MATERIAL_TYPES = ['song_collection', 'youtube_playlist', 'folder'] as const
+export const WORK_DAY_MATERIAL_TYPES = ['song_collection', 'youtube_playlist', 'folder', 'sound_collection'] as const
 export type WorkDayMaterialType = (typeof WORK_DAY_MATERIAL_TYPES)[number]
 
 export const USUAL_WORK_DAY_HINT = 'Los miércoles y domingos suelen ser días normales'

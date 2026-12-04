@@ -22,6 +22,7 @@ export const navItems: NavItem[] = [
   { to: '/actividad', label: 'Actividad', icon: 'lucide:activity', roles: ['admin'] },
   {to: '/youtube', label: 'YouTube', icon: 'lucide:circle-play', roles: TEAM},
   { to: '/canciones', label: 'Canciones', icon: 'lucide:music', roles: TEAM },
+  { to: '/soundboard', label: 'Soundboard', icon: 'lucide:audio-lines', roles: TEAM },
 ]
 
 /** `/` solo es activo en el inicio; el resto también en sus subrutas (p. ej. /archivos/:id). */

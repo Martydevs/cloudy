@@ -18,7 +18,7 @@ import {
   WORK_DAY_STATUS_LABELS,
 } from '#shared/constants/calendar'
 import { canSetWorkDayStatus } from '#shared/permissions'
-import type { CalendarMember, FolderTreeNode, SongCollection, WorkDayDetail, WorkDayKind, WorkDayMaterialType, WorkDayStatus, YoutubePlaylist } from '#shared/types/api'
+import type { CalendarMember, FolderTreeNode, SongCollection, SoundPackList, WorkDayDetail, WorkDayKind, WorkDayMaterialType, WorkDayStatus, YoutubePlaylist } from '#shared/types/api'
 import { usualWorkDay, validateSlots } from '#shared/validation/calendar'
 import { workDaySchema } from '~/utils/form-schemas'
 
@@ -91,7 +91,7 @@ const canStatus = computed(() => !!props.day
 /** «En proceso» siempre se puede elegir; «Sin iniciar» solo si el día sigue así; «Finalizado» nunca desde aquí. */
 const statusDisabled = (option: WorkDayStatus) => option === 'finished' || (option === 'not_started' && props.day?.status !== 'not_started')
 
-// ---- material (referencias a colecciones, listas y carpetas)
+// ---- material (referencias a colecciones, listas, carpetas y packs de sonidos)
 interface MaterialOption { id: string, name: string }
 interface MaterialTab {
   type: WorkDayMaterialType
@@ -136,6 +136,13 @@ const TABS: MaterialTab[] = [
     loadFailed: m.load.folders,
     load: async () => folderOptions(await api<FolderTreeNode[]>('/api/folders/tree')),
   },
+  {
+    type: 'sound_collection',
+    label: 'Sonidos',
+    empty: 'Aún no hay packs de sonidos',
+    loadFailed: m.load.soundPacks,
+    load: async () => (await api<SoundPackList>('/api/soundboard/packs')).items.map(({ id, name }) => ({ id, name })),
+  },
 ]
 
 const tab = ref<WorkDayMaterialType | null>(null)
@@ -144,11 +151,13 @@ const lists = reactive<Record<WorkDayMaterialType, { status: 'idle' | 'loading' 
   song_collection: { status: 'idle', items: [] },
   youtube_playlist: { status: 'idle', items: [] },
   folder: { status: 'idle', items: [] },
+  sound_collection: { status: 'idle', items: [] },
 })
 const chosen = reactive<Record<WorkDayMaterialType, MaterialOption[]>>({
   song_collection: [],
   youtube_playlist: [],
   folder: [],
+  sound_collection: [],
 })
 for (const material of props.day?.materials ?? []) chosen[material.type].push({ id: material.refId, name: material.name })
 const chosenAll = computed(() => TABS.flatMap(item => chosen[item.type].map(option => ({ ...option, type: item.type, kind: item.label }))))
@@ -211,6 +220,7 @@ async function submit() {
     songCollectionIds: chosen.song_collection.map(option => option.id),
     youtubePlaylistIds: chosen.youtube_playlist.map(option => option.id),
     folderIds: chosen.folder.map(option => option.id),
+    soundCollectionIds: chosen.sound_collection.map(option => option.id),
   }, props.day?.id)
   if (!saved) {
     saving.value = false
@@ -428,7 +438,8 @@ if (import.meta.client) {
                 </button>
               </li>
             </ul>
-            <div role="tablist" class="tabs tabs-box" aria-label="Tipo de material">
+            <!-- Cuatro pestañas no caben en una fila a 360 px («Canciones» necesita ~98 px): 2 × 2 en teléfono, una fila desde `sm`. -->
+            <div role="tablist" class="tabs tabs-box grid grid-cols-2 sm:flex" aria-label="Tipo de material">
               <button
                 v-for="item in TABS"
                 :id="`${uid}-tab-${item.type}`"

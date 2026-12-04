@@ -1,17 +1,21 @@
 // Material adjunto a un día de trabajo (`/calendario`): referencias, nunca copias, a colecciones de canciones, listas de
-// YouTube y carpetas del drive. Todo el SQL de `work_day_materials` vive aquí (los endpoints no tocan drizzle;
+// YouTube, carpetas del drive y packs de sonidos. Todo el SQL de `work_day_materials` vive aquí (los endpoints no tocan drizzle;
 // `architecture.spec.ts`). Las lecturas se agrupan por tipo, sin N+1, y se componen en el `db.batch` de `work-days.ts`.
 // Una carpeta en la papelera no se muestra ni se cuenta; al purgarla (o al borrar una colección o lista) la cascada quita
-// el adjunto.
+// el adjunto. Un sonido cuyo audio está en la papelera no se muestra ni se cuenta dentro de su pack.
 import type { SQL } from 'drizzle-orm'
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { WORK_DAY_MATERIAL_ITEMS } from '#shared/constants/calendar'
 import type { WorkDayMaterial, WorkDayMaterialType } from '#shared/types/api'
 import {
+  files,
   folders,
   songCollectionItems,
   songCollections,
   songs,
+  soundCollectionItems,
+  soundCollections,
+  sounds,
   workDayMaterials,
   youtubePlaylistItems,
   youtubePlaylists,
@@ -22,6 +26,7 @@ export interface MaterialRefs {
   songCollectionIds: string[]
   youtubePlaylistIds: string[]
   folderIds: string[]
+  soundCollectionIds: string[]
 }
 
 /**
@@ -45,13 +50,14 @@ export function existingMaterialQueries(refs: MaterialRefs) {
     db.select({ id: songCollections.id }).from(songCollections).where(inArray(songCollections.id, refs.songCollectionIds)),
     db.select({ id: youtubePlaylists.id }).from(youtubePlaylists).where(inArray(youtubePlaylists.id, refs.youtubePlaylistIds)),
     db.select({ id: folders.id }).from(folders).where(and(inArray(folders.id, refs.folderIds), isNull(folders.deletedAt))),
+    db.select({ id: soundCollections.id }).from(soundCollections).where(inArray(soundCollections.id, refs.soundCollectionIds)),
   ] as const
 }
 
 /** Ids elegidos que ya no existen (o, si es una carpeta, que está en la papelera). */
 export function missingMaterials(refs: MaterialRefs, found: readonly (readonly { id: string }[])[]): string[] {
   const existing = new Set(found.flat().map(row => row.id))
-  return [...refs.songCollectionIds, ...refs.youtubePlaylistIds, ...refs.folderIds].filter(id => !existing.has(id))
+  return [...refs.songCollectionIds, ...refs.youtubePlaylistIds, ...refs.folderIds, ...refs.soundCollectionIds].filter(id => !existing.has(id))
 }
 
 /** Una sola sentencia con todos los adjuntos del día, o `null` si no eligió ninguno. */
@@ -61,6 +67,7 @@ export function insertMaterialsQuery(workDayId: string, refs: MaterialRefs, user
     ...refs.songCollectionIds.map(songCollectionId => ({ ...base, songCollectionId })),
     ...refs.youtubePlaylistIds.map(youtubePlaylistId => ({ ...base, youtubePlaylistId })),
     ...refs.folderIds.map(folderId => ({ ...base, folderId })),
+    ...refs.soundCollectionIds.map(soundCollectionId => ({ ...base, soundCollectionId })),
   ]
   return rows.length > 0 ? useDb().insert(workDayMaterials).values(rows) : null
 }
@@ -69,7 +76,7 @@ export function deleteMaterialsQuery(workDayId: string) {
   return useDb().delete(workDayMaterials).where(eq(workDayMaterials.workDayId, workDayId))
 }
 
-/** Las cinco lecturas del material de un día: los adjuntos de cada tipo y los elementos de colecciones y listas. */
+/** Las siete lecturas del material de un día: los adjuntos de cada tipo y los elementos de colecciones, listas y packs. */
 export function dayMaterialQueries(workDayId: string) {
   const db = useDb()
   const ofDay = eq(workDayMaterials.workDayId, workDayId)
@@ -116,19 +123,42 @@ export function dayMaterialQueries(workDayId: string) {
       .innerJoin(youtubeVideos, eq(youtubePlaylistItems.videoId, youtubeVideos.videoId))
       .where(ofDay)
       .orderBy(desc(youtubePlaylistItems.addedAt), asc(youtubeVideos.videoId)),
+    db.select({
+      refId: soundCollections.id,
+      name: soundCollections.name,
+      itemCount: sql<number>`(
+        SELECT count(*)::int FROM sound_collection_items i
+        INNER JOIN sounds s ON s.id = i.sound_id
+        INNER JOIN files x ON x.id = s.file_id
+        WHERE i.collection_id = ${soundCollections.id} AND x.deleted_at IS NULL AND x.upload_status = 'ready'
+      )`,
+    })
+      .from(workDayMaterials)
+      .innerJoin(soundCollections, eq(workDayMaterials.soundCollectionId, soundCollections.id))
+      .where(ofDay)
+      .orderBy(asc(workDayMaterials.addedAt), asc(soundCollections.id)),
+    db.select({ refId: soundCollectionItems.collectionId, id: sounds.id, title: sounds.name })
+      .from(workDayMaterials)
+      .innerJoin(soundCollectionItems, eq(soundCollectionItems.collectionId, workDayMaterials.soundCollectionId))
+      .innerJoin(sounds, eq(soundCollectionItems.soundId, sounds.id))
+      .innerJoin(files, and(eq(files.id, sounds.fileId), isNull(files.deletedAt), eq(files.uploadStatus, 'ready')))
+      .where(ofDay)
+      .orderBy(asc(soundCollectionItems.addedAt), asc(sounds.id)),
   ] as const
 }
 
 interface MaterialRow { refId: string, name: string, itemCount: number | string | null }
 interface MaterialItemRow { refId: string, id: string, title: string }
 
-/** Arma el material del detalle: colecciones, listas y carpetas, cada una con hasta 50 de sus elementos. */
+/** Arma el material del detalle: colecciones, listas, carpetas y packs, cada uno con hasta 50 de sus elementos. */
 export function toWorkDayMaterials(
   collections: readonly MaterialRow[],
   playlists: readonly MaterialRow[],
   folderRows: readonly MaterialRow[],
   collectionSongs: readonly MaterialItemRow[],
   playlistVideos: readonly MaterialItemRow[],
+  packs: readonly MaterialRow[],
+  packSounds: readonly MaterialItemRow[],
 ): WorkDayMaterial[] {
   const build = (type: WorkDayMaterialType, rows: readonly MaterialRow[], items: readonly MaterialItemRow[]) =>
     rows.map((row): WorkDayMaterial => ({
@@ -142,5 +172,6 @@ export function toWorkDayMaterials(
     ...build('song_collection', collections, collectionSongs),
     ...build('youtube_playlist', playlists, playlistVideos),
     ...build('folder', folderRows, []),
+    ...build('sound_collection', packs, packSounds),
   ]
 }

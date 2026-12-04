@@ -2,15 +2,17 @@
 import { eq } from 'drizzle-orm'
 import { createError } from 'h3'
 import type { FileItem } from '#shared/types/api'
+import { SOUNDBOARD_FOLDER_KEY } from '#shared/constants/soundboard'
 import { youtubeImportSource } from '#shared/validation/youtube'
 import { files } from '../../../db/schema'
 import { deleteMany, head, readRange } from '../../../utils/storage'
 
 export default defineEventHandler(async (event): Promise<FileItem> => {
   const { profile } = requireRole(event, 'editor')
-  // Opcional: una importación de YouTube declara su origen para el registro de actividad.
+  // Opcional: una importación de YouTube o el panel de sonidos declaran su origen para el registro de actividad.
   const body = await readBody<{ source?: unknown } | null>(event).catch(() => null)
-  const source = body?.source === undefined ? null : unwrap(youtubeImportSource(body.source))
+  const soundboard = body?.source === SOUNDBOARD_FOLDER_KEY
+  const source = body?.source === undefined || soundboard ? null : unwrap(youtubeImportSource(body.source))
   const row = await getOwnUpload(paramId(event, 'fileId'), profile.userId)
 
   const object = await head(row.storageKey)
@@ -43,6 +45,7 @@ export default defineEventHandler(async (event): Promise<FileItem> => {
       activityInsert(profile, 'file.upload', { type: 'file', id: row.id, label: finalName }, {
         size: Number(row.sizeBytes),
         ...(source ? { source: 'youtube', videoId: source.videoId, format: source.format } : {}),
+        ...(soundboard ? { source: SOUNDBOARD_FOLDER_KEY } : {}),
       }),
     ])
     return rows[0]!

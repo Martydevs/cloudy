@@ -24,6 +24,8 @@ import { PRAYER_TEXT_MAX_LENGTH } from '#shared/constants/prayers'
 import { PRAYER_TEXT_REQUIRED_MESSAGE } from '#shared/validation/prayers'
 import { CALENDAR_MESSAGES, WORK_DAY_AUDITORIUM_MAX, WORK_DAY_KINDS, WORK_DAY_TITLE_MAX } from '#shared/constants/calendar'
 import { parseIsoDate } from '#shared/validation/calendar'
+import { SOUND_CATEGORY_MAX, SOUND_NAME_MAX, SOUND_PACK_NAME_MAX } from '#shared/constants/soundboard'
+import { normalizeCategory } from '#shared/validation/soundboard'
 
 /**
  * Obligatorio: un texto de solo espacios cuenta como vacío. Va siempre primero en cada campo, que es el error que se
@@ -163,6 +165,21 @@ export const workDaySchema = z.object({
   kind: z.string().check(z.refine<string>(value => (WORK_DAY_KINDS as readonly string[]).includes(value), { error: CALENDAR_MESSAGES.kindRequired })),
   auditorium: z.string().check(filled, maxChars(WORK_DAY_AUDITORIUM_MAX)),
 })
+
+/**
+ * Subir un sonido (`SoundUploadDialog`), como `soundInput` del servidor: nombre de 1–60 caracteres y categoría de 1–40 tras
+ * juntar los espacios repetidos (`normalizeCategory`). El audio se revisa aparte (`soundFileProblem`).
+ */
+export const soundUploadSchema = z.object({
+  name: z.string().check(filled, maxChars(SOUND_NAME_MAX)),
+  category: z.string().check(
+    filled,
+    z.refine<string>(value => normalizeCategory(value).length <= SOUND_CATEGORY_MAX, { error: maxMessage(SOUND_CATEGORY_MAX) }),
+  ),
+})
+
+/** Nombre de un pack de sonidos: 1–60 caracteres tras recortar, como `soundPackName()` del servidor. */
+export const soundPackSchema = z.object({ name: z.string().check(filled, maxChars(SOUND_PACK_NAME_MAX)) })
 
 export type RegisterForm = z.infer<typeof registerSchema>
 export type LoginForm = z.infer<typeof loginSchema>
