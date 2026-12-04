@@ -15,6 +15,8 @@ const PRIVATE_ROUTES = [
   '/peticiones',
   // Calendario de días de trabajo.
   '/calendario', '/calendario/nuevo', '/calendario/00000000-0000-0000-0000-000000000000/editar',
+  // Panel de sonidos.
+  '/soundboard', '/soundboard?pack=00000000-0000-0000-0000-000000000000',
 ]
 
 describe('US6 · protección de rutas', () => {

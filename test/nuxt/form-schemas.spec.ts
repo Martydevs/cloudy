@@ -16,6 +16,7 @@ import { SONG_URL_MESSAGES } from '#shared/constants/songs'
 import { parseLetrasUrl, songCollectionName } from '#shared/validation/songs'
 import { prayerCollectionName, prayerTranscriptSaveInput } from '#shared/validation/prayers'
 import { workDayFieldsInput } from '#shared/validation/calendar'
+import { soundCategory, soundName, soundPackName } from '#shared/validation/soundboard'
 import { useFormSchema } from '~/utils/form-schema'
 import {
   changePasswordSchema,
@@ -34,6 +35,8 @@ import {
   prayerTranscriptSchema,
   songCollectionSchema,
   songUrlSchema,
+  soundPackSchema,
+  soundUploadSchema,
   workDaySchema,
   youtubePlaylistSchema,
   youtubeUrlSchema,
@@ -180,6 +183,27 @@ const cases: Case[] = [
     validator: object({ name: prayerCollectionName() }),
     schema: prayerCollectionSchema,
     samples: [{ name: 'Domingo' }, { name: '' }, { name: '   ' }, { name: pad(L(80)) }, { name: L(81) }],
+  },
+  {
+    // La categoría cuenta tras juntar espacios repetidos (`normalizeCategory`); el audio se revisa aparte.
+    name: 'subir un sonido',
+    validator: object({ name: soundName(), category: soundCategory() }),
+    schema: soundUploadSchema,
+    samples: [
+      { name: 'Aplausos', category: 'Juegos' },
+      { name: '', category: '' },
+      { name: '   ', category: '   ' },
+      { name: pad(L(60)), category: pad(L(40)) },
+      { name: L(61), category: L(41) },
+      { name: 'Aplausos', category: `${L(20)}     ${L(19)}` },
+      { name: 'Aplausos', category: `${L(21)}     ${L(20)}` },
+    ],
+  },
+  {
+    name: 'nombre de pack de sonidos',
+    validator: object({ name: soundPackName() }),
+    schema: soundPackSchema,
+    samples: [{ name: 'Juegos' }, { name: '' }, { name: '   ' }, { name: pad(L(60)) }, { name: L(61) }],
   },
   {
     // El tipo empieza vacío y es obligatorio, sea el día que sea; el resto son listas que no pasan por el esquema.

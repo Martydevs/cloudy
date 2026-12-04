@@ -33,7 +33,7 @@ describe('AppMobileMenu', () => {
     setRole('editor')
     const editor = await mountSuspended(AppMobileMenu)
     const labels = sections(editor).map(a => a.text())
-    expect(labels).toEqual(expect.arrayContaining(['Inicio', 'Archivos', 'Solicitudes', 'Peticiones', 'Calendario', 'Papelera', 'YouTube', 'Canciones']))
+    expect(labels).toEqual(expect.arrayContaining(['Inicio', 'Archivos', 'Solicitudes', 'Peticiones', 'Calendario', 'Papelera', 'YouTube', 'Canciones', 'Soundboard']))
     expect(labels.join(' ')).not.toMatch(/Usuarios|Actividad/)
     expect(editor.get('nav').attributes('aria-label')).toBe('Secciones')
 

@@ -4,9 +4,9 @@ import { can, canSetWorkDayStatus } from '../../shared/permissions'
 
 const ACTIONS: Action[] = [
   'content.read', 'content.write', 'submissions.review', 'trash.empty',
-  'users.manage', 'activity.read', 'comments.moderate', 'youtube.moderate', 'songs.moderate', 'prayers.moderate', 'calendar.manage',
+  'users.manage', 'activity.read', 'comments.moderate', 'youtube.moderate', 'songs.moderate', 'prayers.moderate', 'sounds.moderate', 'calendar.manage',
 ]
-const ADMIN_ONLY = new Set<Action>(['trash.empty', 'users.manage', 'activity.read', 'comments.moderate', 'youtube.moderate', 'songs.moderate', 'prayers.moderate', 'calendar.manage'])
+const ADMIN_ONLY = new Set<Action>(['trash.empty', 'users.manage', 'activity.read', 'comments.moderate', 'youtube.moderate', 'songs.moderate', 'prayers.moderate', 'sounds.moderate', 'calendar.manage'])
 
 describe('can(role, action)', () => {
   it.each(ACTIONS)('admin puede %s', (action) => {
@@ -35,6 +35,13 @@ describe('can(role, action)', () => {
     expect(can('editor', 'songs.moderate')).toBe(false)
     expect(can(null, 'songs.moderate')).toBe(false)
     expect(can(undefined, 'songs.moderate')).toBe(false)
+  })
+
+  it('sounds.moderate (eliminar un sonido ajeno o cambiar un pack ajeno) es solo del admin', () => {
+    expect(can('admin', 'sounds.moderate')).toBe(true)
+    expect(can('editor', 'sounds.moderate')).toBe(false)
+    expect(can(null, 'sounds.moderate')).toBe(false)
+    expect(can(undefined, 'sounds.moderate')).toBe(false)
   })
 
   it('calendar.manage (agendar, editar y borrar días de trabajo, y el estado de cualquiera) es solo del admin', () => {

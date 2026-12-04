@@ -40,6 +40,8 @@ import * as youtubeDownloads from '../../../server/utils/youtube-downloads'
 import * as lyricsParser from '../../../server/utils/lyrics-parser'
 import * as songsUtils from '../../../server/utils/songs'
 import * as songCollections from '../../../server/utils/song-collections'
+import * as soundCollections from '../../../server/utils/sound-collections'
+import * as soundsUtils from '../../../server/utils/sounds'
 import * as workDays from '../../../server/utils/work-days'
 import * as workDayMaterials from '../../../server/utils/work-day-materials'
 import type { AuthContext, ProfileRow } from '../../../server/utils/session'
@@ -99,6 +101,8 @@ export function installNitro(results: unknown[] = [], overrides: Record<string, 
     ...lyricsParser,
     ...songsUtils,
     ...songCollections,
+    ...soundsUtils,
+    ...soundCollections,
     ...workDays,
     ...workDayMaterials,
     // Obtener la letra (`cloudy-api`) se reemplaza en cada prueba (`overrides.extractLyrics`): nunca hay red.

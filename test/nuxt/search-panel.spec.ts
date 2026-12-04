@@ -1,6 +1,6 @@
 // Panel de búsqueda de la barra (change `search-redesign`): combobox, modos, etiquetas, estados, «Mostrar más», la página
 // que sigue al panel, mostrar un registro en la página y buscar en la página.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { getQuery } from 'h3'
 import { nextTick } from 'vue'
@@ -40,6 +40,12 @@ async function openAndType(wrapper: Wrapper, text: string) {
   await settle()
 }
 
+// El panel es un componente diferido (`LazySearchPanel`): con toda la suite en paralelo, la primera transformación de su
+// módulo (y de sus fuentes) puede tardar más que la pausa de la primera prueba. Se carga una vez antes, sin cambiar qué se prueba.
+beforeAll(async () => {
+  await import('~/components/search/SearchPanel.vue')
+}, 60_000)
+
 let contenido: HTMLElement
 beforeEach(() => {
   resetCalls()
@@ -58,6 +64,9 @@ beforeEach(() => {
       nextCursor: 'c2',
     }
   })
+  // «Global» también busca en el panel de sonidos (listas completas); aquí vacías salvo en sus propias pruebas.
+  mockApi('GET', '/api/soundboard/sonidos', { items: [] })
+  mockApi('GET', '/api/soundboard/packs', { items: [] })
 })
 
 afterEach(() => {
@@ -113,7 +122,7 @@ describe('combobox y modos', () => {
     expect(wrapper.findAll('[data-category]').map(b => b.text())).toEqual(['Petición', 'Colección'])
 
     await wrapper.get('input[value="global"]').setValue(true)
-    expect(wrapper.get('[data-search-scope]').text()).toBe('Archivos y carpetas de todo el drive')
+    expect(wrapper.get('[data-search-scope]').text()).toBe('Archivos y carpetas de todo el drive, y los sonidos')
     expect(wrapper.findAll('[data-category]').map(b => b.text())).toEqual(['Carpeta', 'Imagen', 'Video', 'Audio', 'Presentación', 'Documento'])
 
     await useRouter().push('/usuarios')
@@ -238,6 +247,23 @@ describe('Global', () => {
     await flush()
     expect(navigateToMock).toHaveBeenCalledWith(`/archivos/${FOLDER}`)
     expect(input.attributes('aria-expanded')).toBe('false')
+    wrapper.unmount()
+  })
+
+  it('también lista sonidos y packs del soundboard; elegir uno abre /soundboard', async () => {
+    mockApi('GET', '/api/soundboard/sonidos', { items: [{ id: 's1', name: 'Domingo alegre', category: 'Celebración' }] })
+    mockApi('GET', '/api/soundboard/packs', { items: [{ id: 'k1', name: 'Juegos del domingo', itemCount: 2 }] })
+    const wrapper = await mountAt('/')
+    await openAndType(wrapper, 'domingo')
+    const rows = options(wrapper).map(r => r.text())
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^Domingo alegre\s*Celebración\s*Sonido$/),
+      expect.stringMatching(/^Juegos del domingo\s*2 sonidos\s*Pack$/),
+    ]))
+    const pack = options(wrapper).find(r => r.text().startsWith('Juegos del domingo'))!
+    await pack.trigger('click')
+    await flush()
+    expect(navigateToMock).toHaveBeenCalledWith('/soundboard?pack=k1')
     wrapper.unmount()
   })
 

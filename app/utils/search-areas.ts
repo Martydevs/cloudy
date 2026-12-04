@@ -4,7 +4,7 @@ import type { FileKind } from '#shared/validation/files'
 
 export type SearchCategoryId =
   | 'folder' | 'image' | 'video' | 'audio' | 'presentation' | 'document' | 'file'
-  | 'prayer' | 'collection' | 'song' | 'playlist' | 'submission' | 'person' | 'activity' | 'workday'
+  | 'prayer' | 'collection' | 'song' | 'playlist' | 'submission' | 'person' | 'activity' | 'workday' | 'sound' | 'pack'
 
 /** Token de color de daisyUI de cada categoría (solo el punto decorativo; el significado va en el texto). */
 export type SearchTone = 'primary' | 'secondary' | 'accent' | 'info' | 'success' | 'warning' | 'neutral'
@@ -32,6 +32,8 @@ export const SEARCH_CATEGORIES: Record<SearchCategoryId, SearchCategory> = {
   person: { id: 'person', label: 'Persona', icon: 'lucide:user', tone: 'neutral' },
   activity: { id: 'activity', label: 'Actividad', icon: 'lucide:activity', tone: 'neutral' },
   workday: { id: 'workday', label: 'Día', icon: 'lucide:calendar-days', tone: 'neutral' },
+  sound: { id: 'sound', label: 'Sonido', icon: 'lucide:audio-lines', tone: 'accent' },
+  pack: { id: 'pack', label: 'Pack', icon: 'lucide:package', tone: 'primary' },
 }
 
 /** Clases completas del punto de color (Tailwind solo ve nombres enteros). */
@@ -50,7 +52,7 @@ export const DRIVE_CATEGORIES = ['folder', 'image', 'video', 'audio', 'presentat
 
 export type SearchAreaId =
   | 'drive' | 'archivos' | 'peticiones' | 'canciones' | 'youtube' | 'solicitudes'
-  | 'usuarios' | 'actividad' | 'papelera' | 'calendario' | 'find'
+  | 'usuarios' | 'actividad' | 'papelera' | 'calendario' | 'soundboard' | 'find'
 
 export type SearchMode = 'global' | 'page'
 
@@ -79,6 +81,7 @@ export const SEARCH_AREAS: Record<SearchAreaId, SearchArea> = {
   actividad: area('actividad', 'Actividad', ['activity']),
   papelera: area('papelera', 'la papelera', ['folder', 'file']),
   calendario: area('calendario', 'el calendario', ['workday'], { syncsPage: false }),
+  soundboard: area('soundboard', 'el soundboard', ['sound', 'pack']),
   find: area('find', 'esta página', [], { syncsPage: false }),
 }
 
@@ -93,6 +96,7 @@ const AREA_BY_PATH: Record<string, SearchAreaId> = {
   '/actividad': 'actividad',
   '/papelera': 'papelera',
   '/calendario': 'calendario',
+  '/soundboard': 'soundboard',
 }
 
 const FOLDER_PAGE_RE = /^\/archivos\/[0-9a-f-]{36}$/i

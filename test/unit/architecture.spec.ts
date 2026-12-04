@@ -271,6 +271,30 @@ describe('arquitectura de las capas', () => {
     expect(endpoints.filter(f => imports(f.code).some(spec => spec.startsWith('drizzle-orm') || spec.includes('db/schema'))).map(f => f.path)).toEqual([])
   })
 
+  // Panel de sonidos: el SQL de cada tabla en su capa y los endpoints sin drizzle.
+  it('el SQL de sounds y sound_favorites solo vive en sounds.ts; el de los packs en sound-collections.ts (y el material del calendario los lee); los endpoints del soundboard no tocan drizzle', () => {
+    const withoutComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+    const usersOf = (tables: RegExp) => files
+      .filter(f => f.path !== 'server/db/schema.ts')
+      .filter(f => tables.test(withoutComments(f.code)))
+      .map(f => f.path)
+      .sort()
+    expect(usersOf(/\bsoundFavorites\b|\bsound_favorites\b/)).toEqual(['server/utils/sounds.ts'])
+    expect(usersOf(/\b(soundCollections|soundCollectionItems)\b|\bsound_collection(s|_items)\b/))
+      .toEqual(['server/utils/sound-collections.ts', 'server/utils/work-day-materials.ts'])
+    expect(usersOf(/\bsounds\b\s*[,.)]|\bFROM sounds\b|\bINTO sounds\b|\bJOIN sounds\b/i).filter(path => path.startsWith('server/')))
+      .toEqual(['server/utils/sound-collections.ts', 'server/utils/sounds.ts', 'server/utils/work-day-materials.ts'])
+    const endpoints = files.filter(f => f.path.startsWith('server/api/soundboard/'))
+    expect(endpoints).toHaveLength(12)
+    expect(endpoints.filter(f => imports(f.code).some(spec => spec.startsWith('drizzle-orm') || spec.includes('db/schema'))).map(f => f.path)).toEqual([])
+  })
+
+  it('howler solo se carga con import() dinámico desde app/utils/sound-engine.ts', () => {
+    const users = files.filter(f => imports(f.code).some(spec => spec === 'howler' || spec.startsWith('howler/'))).map(f => f.path)
+    expect(users).toEqual(['app/utils/sound-engine.ts'])
+    expect(files.find(f => f.path === 'app/utils/sound-engine.ts')!.code).not.toMatch(/^import[^\n]+['"]howler['"]/m)
+  })
+
   it('heic-to solo se carga con import() dinámico desde app/utils/heic-to-jpeg.ts', () => {
     const users = files.filter(f => imports(f.code).includes('heic-to')).map(f => f.path)
     expect(users).toEqual(['app/utils/heic-to-jpeg.ts'])
