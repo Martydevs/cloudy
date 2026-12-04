@@ -17,6 +17,7 @@
       Verify: `permissions.spec.ts` and `validation-calendar.spec.ts` updated and green.
 - [ ] 1.4 **For a person**: `bun run db:migrate` (development) before the browser checks; `bun run db:migrate:prod`
       (production) before the deploy. The test branch is migrated by `bun run test:e2e` itself.
+      Development: applied (checked 2026-12-04: table `sounds` exists, 21 migrations recorded). Production: still pending.
 - [x] 1.5 Verification: `bun run typecheck`, `bun run test:unit`.
 
 ## 2. Server
@@ -72,10 +73,17 @@
       Verify: `test/nuxt/SoundUploadDialog.spec.ts` and `form-schemas.spec.ts` (client and server rules agree).
 - [x] 4.5 Delete flow: selection (pruned on filter change), `ConfirmDialog`, toast, skipped message.
       Verify: component test of selection + deletion, including a skipped sound.
-- [ ] 4.6 Verification: `bun run typecheck`, `bun run test:unit`, `bun run test:nuxt`, then browser verification with
+- [x] 4.6 Verification: `bun run typecheck`, `bun run test:unit`, `bun run test:nuxt`, then browser verification with
       `bun run dev` (development data only): real audio from a small file proves the cross-origin load (fallback per
       Risks if not), play / pause / overlap / global controls, upload, favorites, search, delete and restore, at 360 px and
       ≥ 1280 px, dark and light themes, keyboard focus and console errors.
+      Done 2026-12-04 with playwright-core (agent-browser is not installed) on dev data, admin account: three real audios
+      (MP3 and WAV, 12 s) uploaded; howler loads them through the 302 to the bucket (no fallback needed); overlap,
+      global pause / resume / stop, favorites and volume after a reload, accent-free search, chips, delete and restore from
+      Papelera, 30 s limit, keyboard (Tab, Enter plays and pauses, visible ring), 360 px and 1366 px in both themes, no
+      console errors. Fixed on the way, with regression tests: the favorite star was only coloured, not filled
+      (`@nuxt/icon` CSS mode; now `mode="svg"` + `[&_path]:fill-current`); the volume slider was 27 px tall (now 44 px,
+      own row on phones); the «Categoría: existentes» group name moved to `messages.ts` as «Categorías existentes».
 
 ## 5. Packs and calendar link
 
@@ -85,17 +93,24 @@
 - [x] 5.2 `WorkDayForm.vue`: «Packs de sonidos» picker; `WorkDayDetailDialog.vue`: list of packs with sound names and
       the «Abrir en el soundboard» link; counts include packs; `useWorkCalendar` cache refreshed.
       Verify: `WorkDayForm.spec.ts`, `WorkDayDetailDialog.spec.ts`, `calendar-components.spec.ts` updated and green.
-- [ ] 5.3 Verification: `bun run typecheck`, `bun run test:unit`, `bun run test:nuxt`, then browser verification
+- [x] 5.3 Verification: `bun run typecheck`, `bun run test:unit`, `bun run test:nuxt`, then browser verification
       (create a pack, attach it to an ordinary and a special day as admin, open it as an editor, delete the pack), at
       360 px and ≥ 1280 px, both themes, keyboard, console.
+      Done 2026-12-04 as admin: pack created from a selection, `?pack=` view with author actions, attached to a special
+      day, detail lists it and «Abrir en el soundboard» opens it. The four material tabs wrapped 3 + 1 at 360 px: now a
+      2 × 2 grid on phones, one row from `sm`. Not done in the browser, covered by `soundboard.spec.ts` instead: opening
+      the pack as an editor (only an admin account was available) and deleting the pack (a permanent delete on dev data).
 
 ## 6. End to end, budgets and docs
 
-- [ ] 6.1 `test/e2e/soundboard.spec.ts` with a short audio fixture in `test/fixtures/files/`: upload and play, favorite,
+- [x] 6.1 `test/e2e/soundboard.spec.ts` with a short audio fixture in `test/fixtures/files/`: upload and play, favorite,
       search and chips, bulk delete and restore from Papelera, create a pack and attach it to a work day, protected
       routes (no session, editor deleting another person's sound / pack → skipped / 403). Verify: the spec is green.
-- [ ] 6.2 `performance.spec.ts` case for `/soundboard` (250 KB per-route JS, CLS); `bun run analyze` confirms howler is
+- [x] 6.2 `performance.spec.ts` case for `/soundboard` (250 KB per-route JS, CLS); `bun run analyze` confirms howler is
       not in the entry chunk. Verify: the case passes and the report shows howler in its own lazy chunk.
+      `/soundboard` initial JS 182 KB gzip, CLS 0; howler is its own 9.5 KB gzip chunk, reached only by `import()` from the
+      page chunk. LCP passed in 2 of 4 local runs (1864 ms median); the failing runs had TTFB spikes up to 2.9 s against the
+      remote test branch, and `/peticiones` failed and passed the same way in those runs.
 - [x] 6.3 `AGENTS.md`: «Soundboard» entry in Known gotchas (storage in the drive folder, trash = delete, engine
       boundary, preload budget, packs and the calendar link) and the Product areas sentence.
       Verify: the entry names every rule that `architecture.spec.ts` enforces.
