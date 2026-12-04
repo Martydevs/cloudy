@@ -81,5 +81,4 @@ runs leave ~5 min between them.
   tags, folder page with notice and `?type=` buttons, empty state, find-in-page highlights. Bugs found this way and fixed
   with regression tests: no search when the panel mounted with text already typed; text typed before the panel loaded
   not reaching `?buscar=`; a click on the focused field not reopening the panel; the calendar ignoring a new `?fecha=`;
-  narrow phone panel; desktop tags cut off. Still to do by a person with dev data: a pass on a real phone with the virtual
-  keyboard (headless Chromium has none; the keyboard inset and panel height are covered by component tests).
+  narrow phone panel; desktop tags cut off. The person then ran the full browser check on dev data (2026-12-03) and reported everything working.
