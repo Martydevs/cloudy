@@ -19,4 +19,11 @@ describe('SoundCategoryChips', () => {
     await games!.trigger('click')
     expect(wrapper.emitted('update:modelValue')).toEqual([['favorites'], ['cat:Juegos']])
   })
+
+  it('la estrella de «Favoritos» se rellena solo cuando ese chip está elegido (SVG en línea, clase sobre el `path`)', async () => {
+    const off = await mountSuspended(SoundCategoryChips, { props: { categories: [], modelValue: 'all' } })
+    expect(off.findAll('button')[1]!.get('svg').classes()).not.toContain('[&_path]:fill-current')
+    const on = await mountSuspended(SoundCategoryChips, { props: { categories: [], modelValue: 'favorites' } })
+    expect(on.findAll('button')[1]!.get('svg').classes()).toContain('[&_path]:fill-current')
+  })
 })

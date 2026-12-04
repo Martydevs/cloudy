@@ -828,6 +828,7 @@ export const messages = {
       category: 'Categoría',
       categoryPlaceholder: 'Juegos',
       categoryHelp: 'Elige una existente o escribe una nueva.',
+      categoryExisting: 'Categorías existentes',
       file: 'Audio',
       fileHelp: 'MP3, WAV, M4A, AAC u OGG; hasta 5 MB y 30 segundos.',
       pick: 'Elegir audio',

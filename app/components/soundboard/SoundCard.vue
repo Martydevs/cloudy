@@ -92,10 +92,13 @@ const stateLabel = computed(() => ({
         :aria-pressed="sound.isFavorite"
         @click="emit('favorite', sound)"
       >
+        <!-- Favorito = estrella rellena, no solo de color: hace falta `mode="svg"` (en modo CSS el ícono es una máscara) y
+             rellenar el `path`, que trae su propio `fill="none"`. -->
         <Icon
           name="lucide:star"
+          mode="svg"
           class="size-5"
-          :class="sound.isFavorite ? 'fill-current text-primary' : 'text-base-content/60'"
+          :class="sound.isFavorite ? 'text-primary [&_path]:fill-current' : 'text-base-content/60'"
           aria-hidden="true"
         />
       </button>

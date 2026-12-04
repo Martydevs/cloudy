@@ -62,8 +62,9 @@ describe('soundboard · subir y reproducir', () => {
     const dialog = page.getByRole('dialog', { name: 'Subir sonido' })
     await dialog.locator('input[type="file"]').setInputFiles(fixture('audio.wav'))
     await expect.poll(() => dialog.getByText('audio.wav', { exact: false }).isVisible()).toBe(true)
-    await dialog.getByLabel('Nombre').fill(name)
-    await dialog.getByLabel('Categoría').fill(category)
+    // `getByLabel` busca por subcadena: «Categorías existentes» también contiene «Categoría».
+    await dialog.getByLabel('Nombre', { exact: true }).fill(name)
+    await dialog.getByLabel('Categoría', { exact: true }).fill(category)
     await dialog.getByRole('button', { name: 'Subir sonido' }).click()
     await expect.poll(() => toast(page, `Se agregó «${name}» al panel`).count()).toBe(1)
 
@@ -80,8 +81,14 @@ describe('soundboard · subir y reproducir', () => {
     await expect.poll(() => page.getByRole('status').filter({ hasText: `Reproduciendo ${name}` }).count()).toBe(1)
 
     const star = card(page, name).getByRole('button', { name: `Marcar ${name} como favorito` })
+    // La estrella cambia al instante (optimista): se espera a que el servidor guarde antes de recargar, o `goto` puede
+    // cortar la petición en vuelo.
+    const saved = page.waitForResponse(res => res.url().endsWith('/favorito') && res.request().method() === 'PUT')
     await star.click()
+    expect((await saved).status()).toBe(204)
     await expect.poll(() => star.getAttribute('aria-pressed')).toBe('true')
+    // La estrella se rellena: el favorito no se distingue solo por el color.
+    expect(await star.locator('svg path').evaluate(path => getComputedStyle(path).fill)).not.toBe('none')
     await page.getByLabel('Volumen global').fill('40')
 
     await open(page)

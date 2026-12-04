@@ -49,9 +49,12 @@ const resumeHint = computed(() => (props.canResume ? p.help : p.resumeNone))
 
     <div class="hidden h-10 w-px shrink-0 bg-base-300 lg:block" aria-hidden="true" />
 
-    <div class="flex items-center gap-3 border-t border-base-300 pt-3 lg:w-80 lg:border-0 lg:pt-0">
+    <!-- En teléfono el control va en su propia fila, a todo el ancho (con la perilla de 44 px apenas quedaría recorrido al
+         lado del rótulo); desde `lg`, todo en una fila. -->
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-base-300 pt-3 lg:w-80 lg:flex-nowrap lg:border-0 lg:pt-0">
       <Icon :name="volumeIcon" class="size-5 shrink-0" aria-hidden="true" />
-      <label :for="`${uid}-volume`" class="shrink-0 text-sm font-medium">{{ p.volume }}</label>
+      <label :for="`${uid}-volume`" class="flex-1 text-sm font-medium lg:flex-none lg:shrink-0">{{ p.volume }}</label>
+      <!-- daisyUI mide el control con `--range-thumb-size` (alto, perilla y relleno): 44 px para que se arrastre con el dedo. -->
       <input
         :id="`${uid}-volume`"
         v-model.number="percent"
@@ -59,7 +62,7 @@ const resumeHint = computed(() => (props.canResume ? p.help : p.resumeNone))
         min="0"
         max="100"
         step="5"
-        class="range range-primary min-w-0 flex-1"
+        class="range range-primary order-last w-full min-w-0 [--range-thumb-size:2.75rem] lg:order-none lg:w-auto lg:flex-1"
         :aria-valuetext="`${percent} %`"
       >
       <span class="w-11 shrink-0 text-right text-sm tabular-nums" aria-hidden="true">{{ percent }}%</span>

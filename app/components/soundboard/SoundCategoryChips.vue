@@ -29,7 +29,7 @@ const DOT = { primary: 'bg-primary', secondary: 'bg-secondary', accent: 'bg-acce
       :aria-pressed="chip === 'favorites'"
       @click="chip = 'favorites'"
     >
-      <Icon name="lucide:star" class="size-4" :class="{ 'fill-current': chip === 'favorites' }" aria-hidden="true" />
+      <Icon name="lucide:star" mode="svg" class="size-4" :class="{ '[&_path]:fill-current': chip === 'favorites' }" aria-hidden="true" />
       {{ m.favorites }}
     </button>
     <button

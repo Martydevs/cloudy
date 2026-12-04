@@ -438,7 +438,8 @@ if (import.meta.client) {
                 </button>
               </li>
             </ul>
-            <div role="tablist" class="tabs tabs-box" aria-label="Tipo de material">
+            <!-- Cuatro pestañas no caben en una fila a 360 px («Canciones» necesita ~98 px): 2 × 2 en teléfono, una fila desde `sm`. -->
+            <div role="tablist" class="tabs tabs-box grid grid-cols-2 sm:flex" aria-label="Tipo de material">
               <button
                 v-for="item in TABS"
                 :id="`${uid}-tab-${item.type}`"

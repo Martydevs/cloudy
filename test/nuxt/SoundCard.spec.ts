@@ -16,6 +16,7 @@ describe('SoundCard', () => {
     expect(wrapper.findAll('[aria-hidden="true"] > span').length).toBeGreaterThanOrEqual(24)
     expect(wrapper.find('button[aria-label="Reproducir Aplausos"]').exists()).toBe(true)
     expect(wrapper.get('[aria-label="Marcar Aplausos como favorito"]').attributes('aria-pressed')).toBe('false')
+    expect(wrapper.get('[aria-label="Marcar Aplausos como favorito"] svg').classes()).not.toContain('[&_path]:fill-current')
     expect(wrapper.get('input[type="checkbox"]').attributes('aria-label')).toBe('Seleccionar Aplausos')
     expect(wrapper.attributes('data-search-hit')).toBe('sound:s1')
   })
@@ -49,6 +50,9 @@ describe('SoundCard', () => {
     const wrapper = await mount({ sound: sound({ isFavorite: true }), selected: true })
     const star = wrapper.get('[aria-label="Marcar Aplausos como favorito"]')
     expect(star.attributes('aria-pressed')).toBe('true')
+    // Regresión: la estrella del favorito se rellena (no solo cambia de color). En modo CSS de @nuxt/icon era una máscara
+    // y `fill-current` no hacía nada; el `path` de lucide trae `fill="none"`, así que la clase va sobre el `path`.
+    expect(star.get('svg').classes()).toContain('[&_path]:fill-current')
     await star.trigger('click')
     await wrapper.get('button[aria-label="Reproducir Aplausos"]').trigger('click')
     await wrapper.get('input[type="checkbox"]').trigger('change')

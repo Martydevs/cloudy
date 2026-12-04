@@ -212,7 +212,7 @@ function close() {
           </datalist>
           <p :id="`${uid}-category-help`" class="text-sm text-base-content/70">{{ m.categoryHelp }}</p>
           <p v-if="fieldError('category')" :id="`${uid}-category-error`" class="text-sm text-error">{{ fieldError('category') }}</p>
-          <div v-if="props.categories.length" class="flex flex-wrap gap-2" role="group" :aria-label="`${m.category}: existentes`">
+          <div v-if="props.categories.length" class="flex flex-wrap gap-2" role="group" :aria-label="m.categoryExisting">
             <button
               v-for="category in props.categories"
               :key="category"
