@@ -8,9 +8,16 @@ useHead({ title: 'Usuarios · Cloudy' })
 
 const PAGE_SIZE = 20
 const page = ref(1)
+// Filtro de texto de la página (`?buscar=`, nombre o correo), que escribe el panel de búsqueda (change `search-redesign`).
+const pageSearch = usePageSearch()
+const q = computed(() => pageSearch.text.value || undefined)
 const { data, error, pending, refresh } = await useApiFetch<UsersPage>('/api/users', {
   lazy: true,
-  query: { page, pageSize: PAGE_SIZE },
+  query: { page, pageSize: PAGE_SIZE, q },
+})
+// Otra búsqueda empieza en la primera página.
+watch(q, () => {
+  page.value = 1
 })
 const { me } = useMe()
 const { pendingUsers } = usePulse()
@@ -76,6 +83,7 @@ const summary = computed(() => {
 
     <SkeletonList v-if="!data && pending" :rows="5" />
     <ErrorState v-else-if="error" :message="messages.load.users" @retry="refresh()" />
+    <SearchEmptyState v-else-if="data && data.items.length === 0 && q" :text="q" />
     <EmptyState
       v-else-if="!data || data.items.length === 0"
       icon="lucide:users"
@@ -94,6 +102,7 @@ const summary = computed(() => {
         <li
           v-for="user in data.items"
           :key="user.userId"
+          :data-search-hit="`person:${user.userId}`"
           class="card border bg-base-100"
           :class="[
             user.status === 'pending' ? 'border-warning' : selectedSet.has(user.userId) ? 'border-primary' : 'border-base-300',
@@ -165,6 +174,7 @@ const summary = computed(() => {
             <tr
               v-for="user in data.items"
               :key="user.userId"
+              :data-search-hit="`person:${user.userId}`"
               :class="{ 'bg-warning/10': user.status === 'pending', 'bg-primary/10': selectedSet.has(user.userId) && user.status !== 'pending' }"
             >
               <td class="w-11 p-0">

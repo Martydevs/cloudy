@@ -27,6 +27,7 @@ const label = computed(() => [
     :class="{ 'cloudy-ev__btn--grid': compact }"
     :aria-label="label"
     :title="compact ? label : undefined"
+    :data-search-hit="`workday:${event.workDayId}`"
     @mousedown.stop
     @click.stop="open(event.workDayId)"
   >

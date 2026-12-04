@@ -31,6 +31,11 @@ watch(tab, () => {
   list.value = null
 })
 const staleError = computed(() => !!error.value && !!list.value)
+// La cola llega completa: el filtro de texto de la página (`?buscar=`, panel de búsqueda) se aplica aquí, y el panel
+// busca en la misma pestaña (change `search-redesign`).
+const pageSearch = usePageSearch()
+const shown = computed(() => list.value?.filter(s => matchesText(pageSearch.text.value, s.senderName, s.note)) ?? [])
+usePageSearchContext('solicitudes', () => ({ status: tab.value }))
 // El pulso solo corre en el cliente: con el conteo del listado (que sí llega en el SSR) la pestaña ya nace con su
 // contador y no cambia de ancho al hidratar (CLS a 360 px, feature 003).
 const pendingBadge = computed(() => Math.max(pendingCount.value, tab.value === 'pending' ? (list.value?.length ?? 0) : 0))
@@ -115,6 +120,7 @@ const EMPTY: Record<SubmissionStatus, string> = {
       </div>
       <SkeletonList v-if="!list && pending" :rows="3" />
       <ErrorState v-else-if="error && !list" :message="messages.load.submissions" @retry="refresh()" />
+      <SearchEmptyState v-else-if="list?.length && shown.length === 0" :text="pageSearch.text.value" />
       <EmptyState
         v-else-if="!list || list.length === 0"
         icon="lucide:inbox"
@@ -124,7 +130,7 @@ const EMPTY: Record<SubmissionStatus, string> = {
         <button v-if="tab === 'pending'" type="button" class="btn btn-primary" @click="copyGuestLink">Copiar enlace para invitados</button>
       </EmptyState>
       <ul v-else class="flex flex-col gap-3" aria-label="Envíos">
-        <li v-for="submission in list" :key="submission.id">
+        <li v-for="submission in shown" :key="submission.id" :data-search-hit="`submission:${submission.id}`">
           <SubmissionCard
             :submission="submission"
             :busy="busyId === submission.id"

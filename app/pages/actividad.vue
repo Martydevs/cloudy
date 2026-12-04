@@ -7,11 +7,16 @@ useHead({ title: 'Actividad · Cloudy' })
 const api = useApi()
 const action = ref('')
 const actor = ref('')
+// `q`: filtro de texto de la página (`?buscar=`), que escribe el panel de búsqueda de la barra (change `search-redesign`).
+const pageSearch = usePageSearch()
 const filters = computed(() => ({
   ...(action.value ? { action: action.value } : {}),
   ...(actor.value ? { actor: actor.value } : {}),
+  ...(pageSearch.text.value ? { q: pageSearch.text.value } : {}),
 }))
 const hasFilters = computed(() => !!(action.value || actor.value))
+// El panel busca con la misma acción y la misma persona que la página.
+usePageSearchContext('actividad', () => ({ action: action.value || undefined, actor: actor.value || undefined }))
 
 function clearFilters() {
   action.value = ''
@@ -100,6 +105,7 @@ const usersHintId = useId()
 
     <SkeletonList v-if="!firstPage && pending" :rows="8" />
     <ErrorState v-else-if="error" :message="messages.load.activity" @retry="refresh()" />
+    <SearchEmptyState v-else-if="items.length === 0 && pageSearch.text.value && !hasFilters" :text="pageSearch.text.value" />
     <EmptyState
       v-else-if="items.length === 0 && hasFilters"
       icon="lucide:filter-x"
@@ -116,7 +122,7 @@ const usersHintId = useId()
     />
     <template v-else>
       <ul class="list rounded-box border border-base-300 bg-base-100" aria-label="Actividad">
-        <li v-for="entry in items" :key="entry.id" class="list-row items-center">
+        <li v-for="entry in items" :key="entry.id" class="list-row items-center" :data-search-hit="`activity:${entry.id}`">
           <Icon :name="activityIcon(entry.action)" class="size-6 text-primary" aria-hidden="true" />
           <div class="list-col-grow flex min-w-0 flex-col">
             <span class="break-words">

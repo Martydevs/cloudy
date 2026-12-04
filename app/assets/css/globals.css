@@ -216,3 +216,23 @@
     --app-header-h: 4rem;
   }
 }
+
+/*
+  Buscar en la página (change `search-redesign`, `useFindInPage`): coincidencias pintadas con la API CSS Custom Highlight,
+  sin tocar el DOM. Colores de los tokens del tema, legibles en los dos temas.
+*/
+::highlight(cloudy-find) {
+  background-color: var(--color-warning);
+  color: var(--color-warning-content);
+}
+
+::highlight(cloudy-find-current) {
+  background-color: var(--color-primary);
+  color: var(--color-primary-content);
+}
+
+/* Registro mostrado desde el panel de búsqueda (`useSearchReveal`): un contorno breve, además del foco. */
+[data-search-revealed] {
+  outline: 3px solid var(--color-primary);
+  outline-offset: 3px;
+}

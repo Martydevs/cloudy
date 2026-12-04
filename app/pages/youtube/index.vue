@@ -26,6 +26,8 @@ async function open(videoId: string) {
 
 // ---- Listas
 const { data: playlists, pending: playlistsPending, error: playlistsError, refresh: refreshPlaylists } = useYoutubePlaylistList()
+// Filtro de texto de la página (`?buscar=`), que escribe el panel de búsqueda de la barra (change `search-redesign`).
+const pageSearch = usePageSearch()
 const dialog = ref<{ playlistId?: string, videoId?: string, videoTitle?: string } | null>(null)
 
 /** Descargar una lista: se piden sus videos y se encolan por lotes de 10, avisando cuántos archivos llegarán (SC-005). */
@@ -130,6 +132,7 @@ const sectionTitle = computed(() => SECTIONS.find(s => s.value === section.value
       :playlists="playlists?.items ?? null"
       :pending="playlistsPending"
       :error="playlistsError"
+      :filter-text="pageSearch.text.value"
       @retry="refreshPlaylists()"
       @open="playlist => (dialog = { playlistId: playlist.id })"
       @download="downloadPlaylist"

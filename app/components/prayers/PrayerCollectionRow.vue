@@ -4,11 +4,13 @@
 // con el SSR y su contenedor tiene un alto mínimo fijo en los cuatro estados, así no mueve el historial de debajo (CLS).
 import type { PrayerImageCollection } from '#shared/types/api'
 
-defineProps<{
+const props = defineProps<{
   collections: PrayerImageCollection[] | null
   pending: boolean
   error: unknown
   canManage?: (collection: PrayerImageCollection) => boolean
+  /** Filtro de texto de la página (`?buscar=`, change `search-redesign`): solo las colecciones cuyo nombre lo contiene. */
+  filterText?: string
 }>()
 const emit = defineEmits<{
   retry: []
@@ -19,6 +21,7 @@ const emit = defineEmits<{
 }>()
 const m = messages.prayers.collection
 const headingId = useId()
+const shown = computed(() => props.collections?.filter(collection => matchesText(props.filterText, collection.name)) ?? [])
 </script>
 
 <template>
@@ -42,8 +45,9 @@ const headingId = useId()
           {{ m.new }}
         </button>
       </EmptyState>
+      <SearchEmptyState v-else-if="shown.length === 0 && filterText" class="flex-1 justify-center" :text="filterText" />
       <ul v-else class="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-2" :aria-label="m.list">
-        <li v-for="collection in collections" :key="collection.id" class="flex">
+        <li v-for="collection in shown" :key="collection.id" class="flex">
           <PrayerCollectionCard
             :collection="collection"
             :can-manage="canManage?.(collection) ?? false"

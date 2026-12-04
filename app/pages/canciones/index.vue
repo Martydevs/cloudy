@@ -23,6 +23,8 @@ const { batchMode } = queue
 // ---- Colecciones
 const collections = useSongCollections()
 const { data: collectionList, pending: collectionsPending, error: collectionsError, refresh: refreshCollections } = useSongCollectionList()
+// Filtro de texto de la página (`?buscar=`), que escribe el panel de búsqueda de la barra (change `search-redesign`).
+const pageSearch = usePageSearch()
 /** `{}` = crear vacía; `collectionId` = ver; `songId` = guardar una canción. */
 const dialog = ref<{ collectionId?: string, songId?: string, songTitle?: string } | null>(null)
 
@@ -97,6 +99,7 @@ async function open(url: string) {
       :pending="collectionsPending"
       :error="collectionsError"
       :can-manage="collections.canManage"
+      :filter-text="pageSearch.text.value"
       @retry="refreshCollections()"
       @create="dialog = {}"
       @open="collection => (dialog = { collectionId: collection.id })"

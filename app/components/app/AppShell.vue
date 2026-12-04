@@ -79,6 +79,8 @@ const drawer = useTemplateRef<{ focusContent: () => void }>('drawer')
         class="w-full flex-1 outline-none"
         :class="[props.fluid ? 'p-3 lg:p-4' : 'mx-auto max-w-7xl p-4 lg:p-6', trayPadding]"
       >
+        <!-- Filtro de texto puesto desde el panel de búsqueda (`?buscar=`), con «Quitar filtro». -->
+        <PageSearchNotice />
         <slot />
       </main>
     </div>

@@ -7,14 +7,16 @@ import { SONG_HISTORY_PAGE, SONG_RECENT_LIMIT } from '#shared/constants/songs'
 
 export const SONG_HISTORY_KEY = 'songs-history'
 
-export function useSongHistory({ exclude, recent = false }: { exclude?: MaybeRefOrGetter<string | undefined>, recent?: boolean } = {}) {
+/** `q`: filtro de texto de la página (título o artista; change `search-redesign`). */
+export function useSongHistory({ exclude, recent = false, q }: { exclude?: MaybeRefOrGetter<string | undefined>, recent?: boolean, q?: MaybeRefOrGetter<string | undefined> } = {}) {
   const api = useApi()
   const toast = useToast()
   const { confirm } = useConfirm()
   const limit = recent ? SONG_RECENT_LIMIT : SONG_HISTORY_PAGE
   const query = computed(() => {
     const skip = toValue(exclude)
-    return { limit, ...(skip ? { exclude: skip } : {}) }
+    const text = toValue(q)?.trim()
+    return { limit, ...(skip ? { exclude: skip } : {}), ...(text ? { q: text } : {}) }
   })
 
   const { data: firstPage, error, pending, refresh } = useApiFetch<SongHistoryPage>('/api/songs/history', {
