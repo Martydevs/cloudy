@@ -26,6 +26,7 @@ import * as prayerImages from '../../../server/utils/prayer-images'
 import * as prayerRequests from '../../../server/utils/prayer-requests'
 import * as prayerTranscripts from '../../../server/utils/prayer-transcripts'
 import * as rateLimit from '../../../server/utils/rate-limit'
+import * as search from '../../../server/utils/search'
 import * as session from '../../../server/utils/session'
 import * as submissions from '../../../server/utils/submissions'
 import * as trash from '../../../server/utils/trash'
@@ -84,6 +85,7 @@ export function installNitro(results: unknown[] = [], overrides: Record<string, 
     ...prayerRequests,
     ...prayerTranscripts,
     ...rateLimit,
+    ...search,
     ...session,
     ...submissions,
     ...trash,

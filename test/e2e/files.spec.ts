@@ -73,9 +73,13 @@ describe('US1 · archivos del equipo', () => {
     await page.goto(folderUrl)
     await waitForHydration(page)
 
-    // Buscar "dom" desde la barra superior encuentra la carpeta.
-    await page.getByRole('searchbox', { name: 'Buscar archivos' }).fill('dom')
-    await page.keyboard.press('Enter')
+    // Buscar "dom" en todo el drive desde la barra superior encuentra la carpeta (en una carpeta el panel abre en
+    // «Esta página»: se elige «Global»).
+    const search = page.getByRole('combobox', { name: 'Buscar' })
+    await search.click()
+    await page.getByRole('radio', { name: 'Global' }).check()
+    await search.fill('dom')
+    await search.press('Enter')
     await page.waitForURL(url => url.pathname === '/archivos' && url.searchParams.get('q') === 'dom')
     await expect.poll(() => page.getByRole('link', { name: 'Abrir carpeta Domingo' }).isVisible()).toBe(true)
     await page.goto(folderUrl)

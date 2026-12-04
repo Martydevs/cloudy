@@ -139,6 +139,15 @@ describe('/calendario', () => {
     invalid.unmount()
   })
 
+  it('un `?fecha=` nuevo sin salir de la página (un día elegido en el panel de búsqueda) mueve el calendario', async () => {
+    const wrapper = await mount('/calendario')
+    expect(wrapper.get('[data-calendar-label]').text()).toBe('noviembre de 2026')
+    await useRouter().push('/calendario?fecha=2025-03-08')
+    await flush()
+    expect(wrapper.get('[data-calendar-label]').text()).toBe('marzo de 2025')
+    wrapper.unmount()
+  })
+
   it('la lista pide 30 días desde hoy (en la zona de la iglesia)', async () => {
     const wrapper = await mount()
     expect(ranges).toContainEqual({ from: '2026-11-18', to: '2026-12-17' })

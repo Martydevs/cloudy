@@ -73,6 +73,15 @@ describe('GET /api/youtube/history', () => {
     expect(where).toContain('okShortVid1')
   })
 
+  it('`q` busca en el título o el canal', async () => {
+    const fake = installNitro([[row(1)]])
+    const handler = await loadHandler('api/youtube/history/index.get.ts')
+    await handler(makeEvent({ url: '/api/youtube/history?q=alabanza' }))
+    const where = sqlText(fake.calls.find(c => c.method === 'where')!.args[0])
+    expect(where).toMatch(/"youtube_videos"."title" ILIKE \$\d+ or "youtube_videos"."channel" ILIKE \$\d+/)
+    expect(where).toContain('%alabanza%')
+  })
+
   it('422 con limit 0 o 49 y con un cursor inválido; exige sesión', async () => {
     installNitro()
     const handler = await loadHandler('api/youtube/history/index.get.ts')

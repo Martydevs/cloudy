@@ -269,8 +269,8 @@ describe('PrayerCollectionDialog', () => {
     expect(wrapper.text()).toContain('Este campo es obligatorio')
     await wrapper.get('form input').setValue('Otra')
     await wrapper.get('form').trigger('submit')
-    await flush(10)
-    expect(toasts()).toContain('Solo quien la creó o un administrador puede cambiar esta colección.')
+    // Un 403 pasa antes por `api-errors` (navega a /acceso-denegado, que carga el marco del panel): se espera al aviso.
+    await vi.waitFor(() => expect(toasts()).toContain('Solo quien la creó o un administrador puede cambiar esta colección.'))
     expect(wrapper.find('form').exists()).toBe(true)
     await buttonsWithText(wrapper, 'Cancelar')[0]!.trigger('click')
     expect(wrapper.find('form').exists()).toBe(false)

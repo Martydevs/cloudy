@@ -138,7 +138,7 @@ describe('guards de los endpoints', () => {
     expect(files.filter(f => (isPublic(f) || isCron(f)) && f.includes('peticiones'))).toEqual([])
   })
 
-  it('los 9 endpoints del calendario: leer y cambiar el estado es del equipo (el estado, solo de quien está asignado al día: lo comprueban `startWorkDay`, `setWorkSlotStatus` y `ensureEvidenceFolder`); agendar, editar, borrar y listar miembros, solo del admin', () => {
+  it('los 10 endpoints del calendario: leer, buscar y cambiar el estado es del equipo (el estado, solo de quien está asignado al día: lo comprueban `startWorkDay`, `setWorkSlotStatus` y `ensureEvidenceFolder`); agendar, editar, borrar y listar miembros, solo del admin', () => {
     const calendar = files.filter(f => f.startsWith('calendario/'))
     const adminOnly = [
       'calendario/[id]/index.delete.ts',
@@ -151,6 +151,7 @@ describe('guards de los endpoints', () => {
       'calendario/[id]/index.get.ts',
       'calendario/[id]/rangos/[slotId]/estado.patch.ts',
       'calendario/[id]/rangos/[slotId]/evidencia.post.ts',
+      'calendario/buscar.get.ts',
       'calendario/index.get.ts',
     ]
     expect(calendar).toEqual([...adminOnly, ...team].sort())

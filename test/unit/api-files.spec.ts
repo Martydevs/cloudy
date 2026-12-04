@@ -238,14 +238,33 @@ describe('GET /api/files/search', () => {
     expect(where).not.toContain('text_content')
     expect(where.match(/%abue\\\\_la%/g)).toHaveLength(1)
     expect(where).toMatch(/deleted_at.*upload_status|upload_status.*deleted_at/s)
-    expect(where).toContain('"files"."category" = ')
+    expect(where).toMatch(/"files"."category" in \(\$\d+\)/)
     const select = fake.calls.find(c => c.method === 'select')!.args[0] as Record<string, unknown>
     expect(select.matchedIn).toBeUndefined()
   })
 
-  it('exige q y rol', async () => {
+  it('`type` es una lista de tipos: carpetas y categorías se combinan (cualquiera de ellas)', async () => {
+    const fake = installNitro([[fileRow()], [{ ...folder, id: UUID, name: 'Domingo', parentId: null }], { rows: [] }])
+    const handler = await loadHandler('api/files/search.get.ts')
+    const result = await handler(makeEvent({ url: '/api/files/search?q=do&type=folder,audio,image' }))
+    expect(result).toMatchObject({ folders: [expect.objectContaining({ name: 'Domingo' })], files: [expect.objectContaining({ name: 'foto.jpg' })] })
+    const where = sqlText(fake.calls.find(c => c.method === 'where')!.args[0])
+    expect(where).toMatch(/"files"."category" in \(\$\d+, \$\d+\)/)
+    expect(where).toContain('"audio","image"')
+  })
+
+  it('solo `folder`: ningún archivo, solo carpetas', async () => {
+    const fake = installNitro([[], [{ ...folder, id: UUID, name: 'Domingo', parentId: null }], { rows: [] }])
+    const handler = await loadHandler('api/files/search.get.ts')
+    const result = await handler(makeEvent({ url: '/api/files/search?q=do&type=folder' }))
+    expect(result).toMatchObject({ folders: [expect.objectContaining({ name: 'Domingo' })], files: [] })
+    expect(sqlText(fake.calls.find(c => c.method === 'where')!.args[0])).toContain('false')
+  })
+
+  it('exige q y rol; rechaza tipos desconocidos', async () => {
     installNitro()
     const handler = await loadHandler('api/files/search.get.ts')
+    await expectStatus(Promise.resolve().then(() => handler(makeEvent({ url: '/api/files/search?q=a&type=image,zip' }))), 422)
     await expectStatus(Promise.resolve().then(() => handler(makeEvent({ url: '/api/files/search' }))), 422)
     await expectGuarded(handler, { url: '/api/files/search?q=a' })
   })

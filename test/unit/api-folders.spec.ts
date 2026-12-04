@@ -72,6 +72,34 @@ describe('GET /api/folders/:id/children', () => {
     expect(wheres[4]).toContain('false')
   })
 
+  it('`q` filtra por nombre solo los hijos directos (archivos y subcarpetas) y `type` admite varios tipos', async () => {
+    const fake = installNitro(children([], [], [fileRow()], [{ folder: folder(), itemCount: 1 }]))
+    const handler = await loadHandler('api/folders/[id]/children.get.ts')
+    const result = await handler(makeEvent({ params: { id: 'root' }, url: '/api/x?q=do_m&type=folder,image' })) as { folders: unknown[], files: unknown[] }
+    expect(result.folders).toHaveLength(1)
+    expect(result.files).toHaveLength(1)
+    const wheres = fake.calls.filter(c => c.method === 'where').map(c => sqlText(c.args[0]))
+    const filesWhere = wheres.find(w => w.includes('"files"."name" ILIKE'))!
+    const foldersWhere = wheres.find(w => w.includes('"folders"."name" ILIKE'))!
+    // Hijos directos: la carpeta padre sigue en la condición; el `_` va escapado.
+    expect(filesWhere).toContain('"files"."folder_id" is null')
+    expect(filesWhere).toMatch(/"files"."category" in \(\$\d+\)/)
+    expect(filesWhere).toContain('%do\\\\_m%')
+    expect(foldersWhere).toContain('"folders"."parent_id" is null')
+    expect(foldersWhere).not.toContain('false')
+  })
+
+  it('`type` sin carpetas las oculta; solo `folder` no lista archivos', async () => {
+    const fake = installNitro([...children([], [], [fileRow()], []), ...children([], [], [], [{ folder: folder(), itemCount: 0 }])])
+    const handler = await loadHandler('api/folders/[id]/children.get.ts')
+    await handler(makeEvent({ params: { id: 'root' }, url: '/api/x?type=image,video' }))
+    await handler(makeEvent({ params: { id: 'root' }, url: '/api/x?type=folder' }))
+    const wheres = fake.calls.filter(c => c.method === 'where').map(c => sqlText(c.args[0]))
+    expect(wheres[1]).toContain('false')
+    expect(wheres[3]).toMatch(/"files"."folder_id" is null.*false/s)
+    expect(wheres[4]).not.toContain('false')
+  })
+
   it('404 para ids inválidos o carpetas en la papelera; 422 para filtros inválidos', async () => {
     // La carpeta va en el batch con el resto: sus migas también se piden y vuelven vacías.
     installNitro(children([], [], [], []))

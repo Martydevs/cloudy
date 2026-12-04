@@ -28,6 +28,26 @@ describe('GET /api/users', () => {
     expect(sqlText(fake.calls.find(c => c.method === 'orderBy')?.args[0])).toContain('pending')
   })
 
+  it('`q` busca en el nombre o el correo, escapado, en la lista y en el total', async () => {
+    const fake = installNitro([[editor], [{ total: 1 }]])
+    const handler = await loadHandler('api/users/index.get.ts')
+    expect(await handler(makeEvent({ auth: admin(), url: '/api/users?q=an%25a' }))).toMatchObject({ total: 1 })
+    const wheres = fake.calls.filter(c => c.method === 'where').map(c => sqlText(c.args[0]))
+    expect(wheres).toHaveLength(2)
+    for (const where of wheres) {
+      expect(where).toMatch(/"profiles"."name" ILIKE \$\d+ or "profiles"."email" ILIKE \$\d+/)
+      expect(where).toContain('%an\\\\%a%')
+    }
+  })
+
+  it('`q` vacío no filtra; demasiado largo → 422', async () => {
+    const fake = installNitro([[], [{ total: 0 }]])
+    const handler = await loadHandler('api/users/index.get.ts')
+    await handler(makeEvent({ auth: admin(), url: '/api/users?q=%20' }))
+    expect(sqlText(fake.calls.find(c => c.method === 'where')?.args[0])).not.toContain('ILIKE')
+    await expectStatus(Promise.resolve().then(() => handler(makeEvent({ auth: admin(), url: `/api/users?q=${'a'.repeat(101)}` }))), 422)
+  })
+
   it('filtra por estado, valida la query y exige admin', async () => {
     const fake = installNitro([[], [{ total: 0 }]])
     const handler = await loadHandler('api/users/index.get.ts')
@@ -155,6 +175,16 @@ describe('GET /api/activity', () => {
     expect(where).toContain('user.activate')
     expect(where).toContain('10')
     expect(fake.calls.find(c => c.method === 'limit')?.args[0]).toBe(50)
+  })
+
+  it('`q` busca en quién lo hizo o sobre qué, junto con los demás filtros', async () => {
+    const fake = installNitro([[entry]])
+    const handler = await loadHandler('api/activity.get.ts')
+    await handler(makeEvent({ auth: admin(), url: '/api/activity?q=Luis&action=user.activate' }))
+    const where = sqlText(fake.calls.find(c => c.method === 'where')?.args[0])
+    expect(where).toMatch(/"actor_label" ILIKE \$\d+ or "activity_log"."target_label" ILIKE \$\d+/)
+    expect(where).toContain('%Luis%')
+    expect(where).toContain('user.activate')
   })
 
   it('entrega nextCursor cuando la página está llena', async () => {
