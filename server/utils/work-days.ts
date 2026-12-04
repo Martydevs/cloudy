@@ -5,18 +5,20 @@
 // cambio (`dayStatusQuery`). El estado lo cambia solo quien está asignado al día, también si administra; finalizar un
 // turno exige su foto de evidencia, un archivo normal del drive en la carpeta del día.
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, notInArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, notInArray, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { createError } from 'h3'
 import { CALENDAR_MESSAGES } from '#shared/constants/calendar'
 import type { WorkSlotTargetStatus } from '#shared/constants/calendar'
-import type { ActiveWorkDay, CalendarMember, WorkDay, WorkDayDetail, WorkDayMember, WorkDaySlot, WorkDayStatus } from '#shared/types/api'
+import type { ActiveWorkDay, CalendarMember, WorkDay, WorkDayDetail, WorkDayMember, WorkDaySearchPage, WorkDaySlot, WorkDayStatus } from '#shared/types/api'
 import type { SlotInput, WorkDayInput } from '#shared/validation/calendar'
-import { evidenceFileName, evidenceFolderName } from '#shared/validation/calendar'
+import { WORK_DAY_SEARCH_PAGE, evidenceFileName, evidenceFolderName } from '#shared/validation/calendar'
 import { files, folders, profiles, workDayMembers, workDays, workDaySlots } from '../db/schema'
 import { activityInsert } from './activity'
 import { retryOnUniqueViolation, takenNames, visibleFilesWhere } from './files'
 import { withSuffix } from './naming'
+import { decodeCursor, encodeCursor } from './pagination'
+import { textMatch } from './search'
 import type { ProfileRow } from './session'
 import { toSongPerson } from './songs'
 import {
@@ -146,6 +148,28 @@ export async function listWorkDays(from: string, to: string): Promise<WorkDay[]>
       .orderBy(asc(sql`lower(${profiles.name})`), asc(workDayMembers.userId)),
   ])
   return days.map(day => toWorkDay(day, slots, members))
+}
+
+/**
+ * Días cuyo título contiene `q`, de cualquier fecha, del más reciente al más antiguo (change `search-redesign`). Keyset
+ * sobre `(work_date DESC, id DESC)`; el índice trigram de `work_days.title` (migración 0018) sostiene el filtro.
+ */
+export async function searchWorkDays(q: string, cursor?: string): Promise<WorkDaySearchPage> {
+  const after = decodeCursor(cursor)
+  const rows = await useDb()
+    .select({ id: workDays.id, title: workDays.title, workDate: workDays.workDate, kind: workDays.kind, status: workDays.status })
+    .from(workDays)
+    .where(and(
+      textMatch(q, [workDays.title]),
+      after ? sql`(${workDays.workDate}, ${workDays.id}) < (${after.v}::date, ${after.id}::uuid)` : undefined,
+    ))
+    .orderBy(desc(workDays.workDate), desc(workDays.id))
+    .limit(WORK_DAY_SEARCH_PAGE)
+  const last = rows[rows.length - 1]
+  return {
+    items: rows.map(row => ({ id: row.id, title: row.title, date: row.workDate, kind: row.kind, status: row.status })),
+    nextCursor: rows.length === WORK_DAY_SEARCH_PAGE && last ? encodeCursor({ v: last.workDate, id: last.id }) : null,
+  }
 }
 
 /** El día con su material resuelto (nombres actuales y hasta 50 elementos por adjunto), en un solo viaje. */

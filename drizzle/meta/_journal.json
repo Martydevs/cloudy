@@ -127,6 +127,13 @@
       "when": 1796247460669,
       "tag": "0017_prayer_request_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796345756140,
+      "tag": "0018_search_trigram_indexes",
+      "breakpoints": true
     }
   ]
 }

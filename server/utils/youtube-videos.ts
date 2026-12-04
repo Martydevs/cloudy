@@ -103,7 +103,8 @@ export function historyKeyset(cursor: string | undefined, limit: number) {
 }
 
 /** Página del historial (FR-023) con quién lo abrió en el mismo select (sin N+1). */
-export async function listHistory({ cursor, limit, exclude }: { cursor?: string, limit: number, exclude?: string }) {
+/** `q` busca en el título o el canal (change `search-redesign`). */
+export async function listHistory({ cursor, limit, exclude, q }: { cursor?: string, limit: number, exclude?: string, q?: string }) {
   const keyset = historyKeyset(cursor, limit)
   const rows = await useDb()
     .select({
@@ -122,6 +123,7 @@ export async function listHistory({ cursor, limit, exclude }: { cursor?: string,
     .where(and(
       sql`${youtubeVideos.lastViewedAt} IS NOT NULL`,
       exclude ? sql`${youtubeVideos.videoId} <> ${exclude}` : undefined,
+      textMatch(q, [youtubeVideos.title, youtubeVideos.channel]),
       keyset.where,
     ))
     .orderBy(...keyset.orderBy)

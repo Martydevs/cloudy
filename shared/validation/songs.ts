@@ -3,7 +3,7 @@
 import type { SongUrlReason } from '../constants/songs'
 import { SONG_COLLECTION_NAME_MAX, SONG_HISTORY_MAX_LIMIT, SONG_HISTORY_PAGE, SONG_PRESENTATION_BATCH_MAX } from '../constants/songs'
 import type { Field } from './core'
-import { int, object, optional, str, uuid } from './core'
+import { int, object, optional, searchText, str, uuid } from './core'
 
 export type LetrasUrlResult =
   | { ok: true, url: string, artist: string, slug: string }
@@ -72,6 +72,8 @@ export const songHistoryQuery = object({
   },
   cursor: optional(str({ max: 500 })),
   exclude: optional(uuid()),
+  /** Título o artista (change `search-redesign`). */
+  q: searchText(),
 })
 
 /** Se aceptan unos pocos repetidos (se quitan), no listas de cualquier largo: el tope se revisa antes de mirar cada id. */
