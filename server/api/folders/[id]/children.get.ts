@@ -1,4 +1,5 @@
-// Contenido de una carpeta (`root` = raíz): subcarpetas + archivos paginados (FR-011, FR-012).
+// Contenido de una carpeta (`root` = raíz): subcarpetas + archivos paginados (FR-011, FR-012). `q` filtra por nombre solo
+// los hijos directos y `type` es una lista de tipos (`folder` + categorías; change `search-redesign`).
 import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import type { FolderChildren } from '#shared/types/api'
@@ -13,7 +14,8 @@ export default defineEventHandler(async (event): Promise<FolderChildren> => {
   if (idCheck && !idCheck.ok) throw createError({ statusCode: 404, statusMessage: 'No encontrado' })
   const folderId = idCheck?.ok ? idCheck.value : null
 
-  const { sort = 'name', dir = 'asc', type, cursor } = queryValid(event, listQuery)
+  const { q, sort = 'name', dir = 'asc', type, cursor } = queryValid(event, listQuery)
+  const kinds = kindFilters(type)
   const db = useDb()
 
   const keyset = filesKeyset(sort, dir, cursor)
@@ -24,17 +26,23 @@ export default defineEventHandler(async (event): Promise<FolderChildren> => {
     .where(and(
       sameFolder(files.folderId, folderId),
       visibleFilesWhere(),
-      type ? eq(files.category, type) : undefined,
+      fileKindWhere(type),
+      textMatch(q, [files.name]),
       keyset.where,
     ))
     .orderBy(...keyset.orderBy)
     .limit(PAGE_SIZE)
 
-  // Las subcarpetas van completas en la primera página y se ocultan al filtrar por tipo.
+  // Las subcarpetas van completas en la primera página y se ocultan si el filtro de tipos no las incluye.
   const subfoldersQuery = db
     .select({ folder: folders, itemCount: folderItemCountSql() })
     .from(folders)
-    .where(and(sameFolder(folders.parentId, folderId), isNull(folders.deletedAt), cursor || type ? sql`false` : undefined))
+    .where(and(
+      sameFolder(folders.parentId, folderId),
+      isNull(folders.deletedAt),
+      textMatch(q, [folders.name]),
+      cursor || !kinds.includeFolders ? sql`false` : undefined,
+    ))
     .orderBy(sort === 'date' && dir === 'desc' ? sql`${folders.createdAt} desc` : asc(sql`lower(${folders.name})`))
 
   // Un solo viaje a Neon (Constitución I): con el driver HTTP cada consulta en paralelo abre su propia conexión

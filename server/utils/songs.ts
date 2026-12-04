@@ -130,7 +130,8 @@ export function songHistoryKeyset(cursor: string | undefined, limit: number) {
 }
 
 /** Página del historial (FR-027, FR-028) con quién la abrió en el mismo select (sin N+1) y sin la letra. */
-export async function listSongHistory({ cursor, limit, exclude }: { cursor?: string, limit: number, exclude?: string }): Promise<SongHistoryPage> {
+/** `q` busca en el título o el artista (change `search-redesign`). */
+export async function listSongHistory({ cursor, limit, exclude, q }: { cursor?: string, limit: number, exclude?: string, q?: string }): Promise<SongHistoryPage> {
   const keyset = songHistoryKeyset(cursor, limit)
   const rows = await useDb()
     .select({
@@ -148,6 +149,7 @@ export async function listSongHistory({ cursor, limit, exclude }: { cursor?: str
     .where(and(
       sql`${songs.lastViewedAt} IS NOT NULL`,
       exclude ? sql`${songs.id} <> ${exclude}::uuid` : undefined,
+      textMatch(q, [songs.title, songs.artist]),
       keyset.where,
     ))
     .orderBy(...keyset.orderBy)

@@ -267,7 +267,7 @@ describe('arquitectura de las capas', () => {
       .sort()
     expect(users).toEqual(['server/utils/work-day-materials.ts', 'server/utils/work-days.ts'])
     const endpoints = files.filter(f => f.path.startsWith('server/api/calendario/'))
-    expect(endpoints).toHaveLength(9)
+    expect(endpoints).toHaveLength(10)
     expect(endpoints.filter(f => imports(f.code).some(spec => spec.startsWith('drizzle-orm') || spec.includes('db/schema'))).map(f => f.path)).toEqual([])
   })
 

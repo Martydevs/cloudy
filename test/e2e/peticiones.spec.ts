@@ -452,7 +452,7 @@ describe('US4 · buscar, filtrar por fecha y ordenar', () => {
 
   async function search(page: Page, text: string) {
     await searchBox(page).fill(text)
-    await expect.poll(() => page.getByRole('search').getByRole('status').innerText()).toContain(text)
+    await expect.poll(() => page.getByRole('main').getByRole('search').getByRole('status').innerText()).toContain(text)
   }
 
   it('la búsqueda no distingue tildes y cubre el nombre y la nota', async () => {
@@ -486,7 +486,7 @@ describe('US4 · buscar, filtrar por fecha y ordenar', () => {
 
     await preset(page, 'Hoy').click()
     await expect.poll(() => visibleNames(page)).toEqual([`Hoy ${token}`])
-    expect(await page.getByRole('search').getByRole('status').innerText()).toContain('Aprobadas hoy')
+    expect(await page.getByRole('main').getByRole('search').getByRole('status').innerText()).toContain('Aprobadas hoy')
 
     await preset(page, '7 días').click()
     await expect.poll(() => visibleNames(page)).toEqual([`Hoy ${token}`, `Ayer ${token}`])

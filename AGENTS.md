@@ -509,6 +509,34 @@ Never print or commit their values.
   («Solicitudes, 3 pendientes»). `AppSidebar` is only shown from `lg` (`hidden lg:block`), after the content in the DOM. Component tests: happy-dom applies no CSS, so
   scope menu selectors to `dialog#app-mobile-menu`, mock `usePreferredReducedMotion` (`'reduce'` closes synchronously) and dispatch `transitionend` by hand; in e2e a
   collapsed tray hides its list, so locate trays with `section:has(ul[aria-label=…])`, not `getByRole('list')`.
+- Search panel (change `search-redesign`): the top-bar field (`AppTopbar`, still the one search of the mobile bar) is an APG
+  combobox (`role="combobox"`, label «Buscar», `aria-controls="search-panel-results"`, `aria-activedescendant`) that opens a
+  non-modal panel on focus, `/` or typing: above the bar below `lg` (max height from `visualViewport`, so the keyboard never covers
+  it; the header goes `z-50` while open), below the header from `lg`. Its body `components/search/SearchPanel.vue` is lazy
+  (`LazySearchPanel` behind `opened`, prefetched in `onNuxtReady`) and stays mounted after the first open; the live region lives in
+  the bar. It closes on Escape (focus back to the field), outside click, focus leaving the form and a **path** change (`afterEach`
+  ignores query-only changes: the panel itself writes `?buscar=`/`?type=`). Two modes: «Global» = drive files and folders
+  (`/api/files/search`; Enter with no active option → `/archivos?q=`) and «Esta página» (default where the route has a collection,
+  `searchAreaFor` in `app/utils/search-areas.ts`). Areas, categories (label, lucide icon, daisyUI tone for a decorative dot; tags
+  show a check when pressed) and data sources live in `app/utils/search-areas.ts` and `search-sources.ts`: paginated lists use the
+  list's own endpoint with `q` (folder children = direct children only, `songs/history`, `youtube/history`, `users`, `activity`,
+  `peticiones`, new `GET /api/calendario/buscar`), full lists (trash, submissions, song/prayer collections, playlists) are fetched once
+  per opening with `useApi()` (never the pages' `useFetch` keys: pickers read them) and filtered with `matchesText` (same rule as
+  `ILIKE '%q%'`, `textMatch`/`likePattern` in `server/utils/search.ts`). Drive `type` is now a comma list of kinds (`folder` + file
+  categories; `fileKindList`, `kindFilters`): empty = all, folders only if listed, files `category IN (…)`. **Page sync**: in «Esta
+  página» the text is the page's filter `?buscar=` (`usePageSearch`, written after the same 300 ms pause; `useQueryReplace` merges
+  pending writes and `set` compares with the pending query, or clearing during a write is lost). Pages filter with it (Peticiones'
+  toolbar box mirrors it in `usePrayerFilters`; Archivos uses it as a folder-scoped name filter, `?q=` wins); on folder pages the
+  tags *are* `?type=` (the filter row gained «Carpetas»). Extra page filters reach the panel through `usePageSearchContext` (client-
+  only module ref: Peticiones dates/order, Solicitudes tab, Actividad action/actor; Archivos folder/sort come from the route).
+  `PageSearchNotice` (in `AppShell`) shows «Filtrando por «…»» + «Quitar filtro» except where the page has its own box; filtered
+  empty lists use `SearchEmptyState`. Records without a page are revealed: list items carry `data-search-hit="<category>:<id>"`
+  and `useSearchReveal` waits ≤ 5 s for the first **visible** one (Usuarios has card + row), scrolls, focuses its first control and
+  sets `data-search-revealed` for 2 s; not found → focus `#contenido` + toast. Calendar days navigate to `?fecha=` and reveal the
+  event button. **Find in page** (pages without a collection) walks visible text of `#contenido` and paints with the CSS Custom
+  Highlight API (`::highlight(cloudy-find|cloudy-find-current)` in `globals.css`), no DOM rewriting; highlights go on close. In
+  component tests happy-dom returns a new `CSS` per read: stub it whole with `vi.stubGlobal('CSS', …)`. Migration `0018` adds
+  trigram indexes for the newly searched columns (indexes only). E2E: `test/e2e/search.spec.ts` (`SEARCH_SHOTS=1` saves screenshots).
 - Toasts and modals: every dialog is a `<dialog>` opened with `showModal()` (top layer), so nothing outside it is painted above it, clickable or announced.
   `AppToast` (one per layout) therefore mounts the stack (`AppToastStack`, the markup and the live region) **inside the topmost open dialog** while one is open:
   `useOpenModal()` keeps the opening order with a single `MutationObserver` on `document.body` (the `open` attribute, plus dialogs removed while open), so stacked

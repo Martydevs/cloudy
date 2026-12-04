@@ -1,7 +1,7 @@
 // Gestión de usuarios (FR-021, FR-022). La regla "activar desde pending exige rol" vive en el
 // handler porque necesita el estado actual del usuario.
 import type { Field } from './core'
-import { array, int, object, oneOf, optional, str } from './core'
+import { array, int, object, oneOf, optional, searchText, str } from './core'
 
 export const USER_PAGE_SIZE = 50
 
@@ -16,6 +16,8 @@ export const usersQuery = object({
   status: optional(oneOf(['pending', 'active', 'disabled'] as const)),
   page: optional(int({ min: 1 })),
   pageSize: optional(int({ min: 1, max: USER_PAGE_SIZE })),
+  /** Nombre o correo (change `search-redesign`). */
+  q: searchText(),
 })
 
 // ---------------------------------------------------------------- selección múltiple de Usuarios

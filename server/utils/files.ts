@@ -1,8 +1,10 @@
 // Consultas y mapeos compartidos por los endpoints de carpetas y archivos.
-import { and, eq, getTableColumns, isNull, sql } from 'drizzle-orm'
+import { and, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { createError } from 'h3'
 import type { Breadcrumb, FileItem, FolderItem } from '#shared/types/api'
+import type { FileCategory } from '#shared/constants/files'
+import type { FileKind } from '#shared/validation/files'
 import { files, folders, profiles } from '../db/schema'
 
 export type FileRow = typeof files.$inferSelect
@@ -51,6 +53,23 @@ export function toFolderItem(row: FolderRow, itemCount?: number): FolderItem {
 /** Solo archivos listos y fuera de la papelera (FR-017, FR-034). */
 export function visibleFilesWhere(): SQL {
   return and(isNull(files.deletedAt), eq(files.uploadStatus, 'ready'))!
+}
+
+/**
+ * Lo que deja ver un filtro de tipos (`?type=`): sin tipos, todo; las carpetas solo si la lista está vacía o trae
+ * `folder`; los archivos solo si está vacía o trae alguna categoría, y entonces solo de esas categorías.
+ */
+export function kindFilters(kinds: FileKind[]): { includeFolders: boolean, includeFiles: boolean, categories: FileCategory[] } {
+  const categories = kinds.filter((kind): kind is FileCategory => kind !== 'folder')
+  if (kinds.length === 0) return { includeFolders: true, includeFiles: true, categories: [] }
+  return { includeFolders: kinds.includes('folder'), includeFiles: categories.length > 0, categories }
+}
+
+/** Condición de `files` para un filtro de tipos: `undefined` (todo), `category IN (…)` o `false` (ningún archivo). */
+export function fileKindWhere(kinds: FileKind[]): SQL | undefined {
+  const { includeFiles, categories } = kindFilters(kinds)
+  if (!includeFiles) return sql`false`
+  return categories.length > 0 ? inArray(files.category, categories) : undefined
 }
 
 export function sameFolder(column: typeof files.folderId | typeof folders.parentId, folderId: string | null): SQL {

@@ -11,6 +11,9 @@ const toast = useToast()
 const { confirm } = useConfirm()
 const { profile } = useMe()
 const { data, error, pending, refresh } = await useApiFetch<TrashItem[]>('/api/trash', { lazy: true })
+// La lista llega completa: el filtro de texto de la página (`?buscar=`, panel de búsqueda) se aplica aquí.
+const pageSearch = usePageSearch()
+const shown = computed(() => data.value?.filter(item => matchesText(pageSearch.text.value, item.name)) ?? [])
 
 const canEmpty = computed(() => can(profile.value?.role, 'trash.empty'))
 const busyId = ref<string | null>(null)
@@ -104,6 +107,7 @@ async function emptyTrash() {
 
     <SkeletonList v-if="!data && pending" :rows="4" />
     <ErrorState v-else-if="error" :message="messages.load.trash" @retry="refresh()" />
+    <SearchEmptyState v-else-if="data?.length && shown.length === 0" :text="pageSearch.text.value" />
     <EmptyState
       v-else-if="!data || data.length === 0"
       icon="lucide:trash-2"
@@ -113,7 +117,7 @@ async function emptyTrash() {
       <NuxtLink to="/archivos" class="btn btn-primary">Ir a Archivos</NuxtLink>
     </EmptyState>
     <ul v-else class="list rounded-box border border-base-300 bg-base-100" aria-label="Elementos en la papelera">
-      <li v-for="item in data" :key="`${item.kind}-${item.id}`" class="list-row items-start">
+      <li v-for="item in shown" :key="`${item.kind}-${item.id}`" class="list-row items-start" :data-search-hit="`${item.kind}:${item.id}`">
         <Icon
           :name="itemIcon(item)"
           class="size-8"

@@ -10,7 +10,9 @@ const drive = useYoutubeDriveImport()
 const selected = defineModel<string[]>('selected', { default: () => [] })
 const emit = defineEmits<{ download: [videoIds: string[], format: YoutubeFormat], playlist: [video: YoutubeHistoryItem] }>()
 
-const history = useYoutubeHistory()
+// La lista sigue el filtro de texto de la página (`?buscar=`, change `search-redesign`).
+const pageSearch = usePageSearch()
+const history = useYoutubeHistory({ q: pageSearch.text })
 const { items, firstPage, error, pending, refresh, loadMore, loadingMore, moreFailed, nextCursor } = history
 
 const selectedSet = computed(() => new Set(selected.value))
@@ -51,6 +53,7 @@ defineExpose({ refresh, videosOf })
   <div class="flex flex-col gap-3">
     <SkeletonList v-if="!firstPage && pending" :rows="6" variant="grid" />
     <ErrorState v-else-if="error && !firstPage" :message="messages.youtube.load.history" @retry="refresh()" />
+    <SearchEmptyState v-else-if="items.length === 0 && pageSearch.text.value" :text="pageSearch.text.value" />
     <EmptyState v-else-if="items.length === 0" icon="lucide:history" title="Todavía no hay videos" description="Pega el primer enlace arriba." />
     <template v-else>
       <ul class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-label="Videos consultados">

@@ -10,7 +10,7 @@ import {
   YOUTUBE_VIDEO_ID_RE,
 } from '../constants/youtube'
 import type { Field } from './core'
-import { int, object, oneOf, optional, REQUIRED_MESSAGE, str } from './core'
+import { int, object, oneOf, optional, REQUIRED_MESSAGE, searchText, str } from './core'
 
 export const VIDEO_ID_MESSAGE = 'Identificador de video no válido'
 
@@ -67,6 +67,8 @@ export const youtubeHistoryQuery = object({
   },
   cursor: optional(str({ max: 500 })),
   exclude: optional(youtubeVideoId()),
+  /** Título o canal (change `search-redesign`). */
+  q: searchText(),
 })
 
 // ---------------------------------------------------------------- enlace pegado

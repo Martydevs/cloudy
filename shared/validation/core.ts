@@ -42,6 +42,19 @@ export function str({ min = 1, max, trim = true, pattern, message }: StrOptions 
   }
 }
 
+/** Largo máximo del texto de búsqueda de un listado. */
+export const SEARCH_TEXT_MAX = 100
+
+/** Texto de búsqueda opcional de un listado (`?q=`): ausente o vacío = sin filtro (change `search-redesign`). */
+export function searchText(): Field<string | undefined> {
+  const field = str({ min: 0, max: SEARCH_TEXT_MAX })
+  return (input) => {
+    if (input === undefined || input === null) return { ok: true, value: undefined }
+    const res = field(input)
+    return res.ok ? { ok: true, value: res.value || undefined } : res
+  }
+}
+
 /** Correo válido, normalizado a minúsculas. */
 export function email(): Field<string> {
   return (input) => {

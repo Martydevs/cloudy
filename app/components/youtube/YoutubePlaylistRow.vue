@@ -4,7 +4,13 @@
 import type { YoutubeFormat, YoutubePlaylist } from '#shared/types/api'
 import type { YoutubeDriveFormat } from '#shared/constants/youtube'
 
-defineProps<{ playlists: YoutubePlaylist[] | null, pending: boolean, error: unknown }>()
+const props = defineProps<{
+  playlists: YoutubePlaylist[] | null
+  pending: boolean
+  error: unknown
+  /** Filtro de texto de la página (`?buscar=`, change `search-redesign`): solo las listas cuyo nombre lo contiene. */
+  filterText?: string
+}>()
 const emit = defineEmits<{
   retry: []
   open: [playlist: YoutubePlaylist]
@@ -12,6 +18,7 @@ const emit = defineEmits<{
   drive: [playlist: YoutubePlaylist, format: YoutubeDriveFormat]
 }>()
 const headingId = useId()
+const shown = computed(() => props.playlists?.filter(playlist => matchesText(props.filterText, playlist.name)) ?? [])
 </script>
 
 <template>
@@ -25,8 +32,9 @@ const headingId = useId()
       title="Aún no hay listas"
       description="Abre un video y pulsa Crear lista."
     />
+    <SearchEmptyState v-else-if="shown.length === 0 && filterText" :text="filterText" />
     <ul v-else class="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-2" aria-label="Listas del equipo">
-      <li v-for="playlist in playlists" :key="playlist.id" class="flex">
+      <li v-for="playlist in shown" :key="playlist.id" class="flex">
         <YoutubePlaylistCard
           :playlist="playlist"
           @open="emit('open', $event)"

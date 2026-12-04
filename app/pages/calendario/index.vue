@@ -55,6 +55,11 @@ onMounted(() => {
   calendar.show(date.value)
 })
 watch(date, value => calendar.show(value))
+// Un `?fecha=` nuevo sin salir de la página (un día elegido en el panel de búsqueda, change `search-redesign`) mueve el
+// calendario a esa fecha.
+watch(() => route.query.fecha, (fecha) => {
+  if (typeof fecha === 'string' && parseIsoDate(fecha) !== null && toIsoDate(date.value) !== fecha) date.value = localDate(fecha)
+})
 
 // ---- Detalle (diálogo) y formulario (páginas)
 const detailId = ref<string | null>(null)

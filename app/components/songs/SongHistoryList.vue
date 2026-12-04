@@ -10,7 +10,10 @@ const props = withDefaults(defineProps<{ recent?: boolean, exclude?: string }>()
 const selected = defineModel<string[]>('selected', { default: () => [] })
 const emit = defineEmits<{ collection: [song: SongHistoryItem], generate: [songs: SongHistoryItem[]] }>()
 
-const history = useSongHistory({ exclude: () => props.exclude, recent: props.recent })
+// En /canciones la lista sigue el filtro de texto de la página (`?buscar=`, change `search-redesign`); la de la ficha, no.
+const pageSearch = usePageSearch()
+const filterText = computed(() => (props.recent ? '' : pageSearch.text.value))
+const history = useSongHistory({ exclude: () => props.exclude, recent: props.recent, q: filterText })
 const { items, firstPage, error, pending, refresh, loadMore, loadingMore, moreFailed, nextCursor } = history
 const { timeAgo } = useRelativeTime()
 
@@ -58,6 +61,7 @@ defineExpose({ refresh, songsOf })
   <div class="flex flex-col gap-3">
     <SkeletonList v-if="!firstPage && pending" :rows="recent ? 3 : 6" variant="grid" />
     <ErrorState v-else-if="error && !firstPage" :message="messages.songs.load.history" @retry="refresh()" />
+    <SearchEmptyState v-else-if="items.length === 0 && filterText" :text="filterText" />
     <EmptyState
       v-else-if="items.length === 0"
       icon="lucide:history"

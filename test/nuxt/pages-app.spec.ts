@@ -646,7 +646,7 @@ describe('shell', () => {
 
   it('topbar: búsqueda, atajo "/" y menú; la cuenta y el tema ya no viven aquí', async () => {
     const wrapper = await mountSuspended(AppTopbar, { attachTo: document.body, route: '/archivos?q=coro' })
-    const search = wrapper.get('input[aria-label="Buscar archivos"]')
+    const search = wrapper.get('input[aria-label="Buscar"]')
     expect((search.element as HTMLInputElement).value).toBe('coro')
 
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }))
@@ -655,12 +655,15 @@ describe('shell', () => {
     search.element.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }))
     expect(wrapper.get('kbd').text()).toBe('/')
 
+    // En los resultados del drive (`?q=`) el panel abre en «Global»: Enter sin elegir lleva a los resultados.
     await search.setValue('  domingo ')
     await wrapper.get('form[role="search"]').trigger('submit')
     expect(navigateToMock).toHaveBeenLastCalledWith({ path: '/archivos', query: { q: 'domingo' } })
+    // Sin texto, Enter no navega (el panel muestra la indicación).
+    navigateToMock.mockClear()
     await search.setValue('')
     await wrapper.get('form[role="search"]').trigger('submit')
-    expect(navigateToMock).toHaveBeenLastCalledWith({ path: '/archivos', query: {} })
+    expect(navigateToMock).not.toHaveBeenCalled()
 
     const menu = wrapper.get('button[aria-label="Abrir menú"]')
     await menu.trigger('click')
@@ -694,7 +697,7 @@ describe('shell', () => {
       const wrapper = await mountSuspended(AppTopbar, { route: '/' })
       expect(wrapper.findAll('header')).toHaveLength(1)
       expect(wrapper.findAll('button[aria-label="Abrir menú"]')).toHaveLength(1)
-      expect(wrapper.findAll('input[aria-label="Buscar archivos"]')).toHaveLength(1)
+      expect(wrapper.findAll('input[aria-label="Buscar"]')).toHaveLength(1)
       const classes = wrapper.get('header').classes()
       expect(classes).toEqual(expect.arrayContaining(['fixed', 'inset-x-3', 'rounded-box', 'border', 'shadow-lg']))
       expect(classes).toEqual(expect.arrayContaining(['lg:sticky', 'lg:top-0', 'lg:h-16', 'lg:rounded-none', 'lg:shadow-none']))
@@ -729,7 +732,7 @@ describe('shell', () => {
       await flush()
       const header = wrapper.get('header').element as HTMLElement
       const inset = () => header.style.getPropertyValue('--keyboard-inset')
-      const search = wrapper.get('input[aria-label="Buscar archivos"]')
+      const search = wrapper.get('input[aria-label="Buscar"]')
 
       // El viewport visual se encoge sin foco en la búsqueda (zoom con los dedos): la barra no se mueve.
       viewport.height = 500
@@ -737,7 +740,7 @@ describe('shell', () => {
       await nextTick()
       expect(inset()).toBe('')
 
-      await search.trigger('focus')
+      ;(search.element as HTMLInputElement).focus()
       await nextTick()
       expect(inset()).toBe('300px')
       // El alto publicado no incluye el teclado: bandejas y barras de selección no saltan al escribir.
@@ -752,7 +755,7 @@ describe('shell', () => {
       viewport.dispatchEvent(new Event('resize'))
       await nextTick()
       expect(inset()).toBe('300px')
-      await search.trigger('blur')
+      ;(search.element as HTMLInputElement).blur()
       await nextTick()
       expect(inset()).toBe('')
       wrapper.unmount()

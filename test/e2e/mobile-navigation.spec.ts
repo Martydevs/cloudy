@@ -52,7 +52,7 @@ describe('barra flotante bajo lg', () => {
 
     const header = bar(page)
     const menu = page.getByRole('button', { name: 'Abrir menú' })
-    const search = page.getByRole('searchbox', { name: 'Buscar archivos' })
+    const search = page.getByRole('combobox', { name: 'Buscar' })
     expect(await menu.count()).toBe(1)
     expect(await search.count()).toBe(1)
 
@@ -85,7 +85,7 @@ describe('barra flotante bajo lg', () => {
 
   it('la búsqueda de la barra lleva a Archivos filtrado y «/» la enfoca', async () => {
     const page = await pageAs('editor', EDITOR)
-    const search = page.getByRole('searchbox', { name: 'Buscar archivos' })
+    const search = page.getByRole('combobox', { name: 'Buscar' })
     await page.keyboard.press('/')
     await expect.poll(() => search.evaluate(el => el === document.activeElement)).toBe(true)
     // Con el campo enfocado sigue a la vista.

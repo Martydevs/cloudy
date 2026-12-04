@@ -4,17 +4,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { usePrayerFilters } from '~/composables/usePrayerFilters'
+import { flush, mockApi } from './helpers/api'
 
 /** Instante ISO de las 00:00 locales de ese día (`month` 1-based). */
 const local = (year: number, month: number, day: number) => new Date(year, month - 1, day).toISOString()
 
-beforeEach(() => {
+beforeEach(async () => {
+  // La búsqueda aplicada vive en `?buscar=` (change `search-redesign`): las pruebas corren en /peticiones con sesión, así
+  // escribir la URL no redirige a /login (que cargaría otro layout mientras el entorno se desmonta).
+  useMe().me.value = { user: { id: 'u1', email: 'ana@iglesia.org', name: 'Ana' }, profile: { userId: 'u1', email: 'ana@iglesia.org', name: 'Ana', role: 'editor', status: 'active', createdAt: '' } }
+  mockApi('GET', '/api/me', () => useMe().me.value)
+  await useRouter().replace('/peticiones')
   // Jueves 12 nov 2026, 15:30 local.
   vi.useFakeTimers({ now: new Date(2026, 10, 12, 15, 30), toFake: ['Date', 'setTimeout', 'clearTimeout'] })
 })
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers()
+  // Las escrituras de la URL que quedaron en camino terminan dentro del entorno.
+  await flush()
 })
 
 describe('usePrayerFilters', () => {

@@ -21,6 +21,8 @@ const { copyGuestLink } = useGuestLink()
 // Cambiar un filtro reinicia la lista; la selección no se toca (FR-031).
 const filters = usePrayerFilters()
 const requests = usePrayerRequests(filters.query)
+// El panel de búsqueda de la barra busca con las mismas fechas y el mismo orden que la página (change `search-redesign`).
+usePageSearchContext('peticiones', () => ({ from: filters.query.value.from, to: filters.query.value.to, dir: filters.query.value.dir }))
 const { firstPage, error, pending, loadingMore, moreError, done } = requests
 // Las peticiones que ya entraron en una imagen guardada salen de la lista: el servidor las filtra al cargar y, en esta
 // visita, las de las imágenes recién guardadas (`usePrayerImages`) se quitan aquí aunque la lista ya estuviera cargada.
@@ -205,6 +207,7 @@ async function generate() {
       :pending="collectionsPending"
       :error="collectionsError"
       :can-manage="collections.canManage"
+      :filter-text="filters.query.value.q"
       @retry="refreshCollections()"
       @create="collectionDialog = {}"
       @open="collection => (collectionDialog = { collectionId: collection.id })"

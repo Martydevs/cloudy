@@ -5,6 +5,7 @@ import {
   fileRenameInput,
   folderInput,
   folderPatchInput,
+  fileKindList,
   listQuery,
   sanitizeFileName,
   TRASH_BATCH_MAX,
@@ -140,6 +141,26 @@ describe('utilidades de nombres', () => {
     expect(ensureExtension('nuevo', 'jpg')).toBe('nuevo.jpg')
     expect(ensureExtension('nuevo.JPG', 'jpg')).toBe('nuevo.JPG')
     expect(ensureExtension('nuevo.png', 'jpg')).toBe('nuevo.png.jpg')
+  })
+})
+
+describe('fileKindList (`?type=`)', () => {
+  it('acepta uno o varios tipos, sin repetidos; vacío o ausente = todo', () => {
+    expect(fileKindList()('image')).toEqual({ ok: true, value: ['image'] })
+    expect(fileKindList()('folder, audio,audio')).toEqual({ ok: true, value: ['folder', 'audio'] })
+    expect(fileKindList()('')).toEqual({ ok: true, value: [] })
+    expect(fileKindList()(undefined)).toEqual({ ok: true, value: [] })
+  })
+
+  it('rechaza tipos desconocidos, listas con huecos y valores que no son texto', () => {
+    expect(fileKindList()('image,zip').ok).toBe(false)
+    expect(fileKindList()('image,').ok).toBe(false)
+    expect(fileKindList()(['image']).ok).toBe(false)
+    expect(fileKindList()('x'.repeat(81)).ok).toBe(false)
+  })
+
+  it('listQuery acepta `q` opcional y una lista de tipos', () => {
+    expect(listQuery({ q: ' acta ', type: 'folder,image' })).toEqual({ ok: true, data: { q: 'acta', type: ['folder', 'image'] } })
   })
 })
 

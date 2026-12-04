@@ -3,7 +3,14 @@
 // con sus cuatro estados y el botón **Nueva colección** en la cabecera y en el estado vacío.
 import type { SongCollection } from '#shared/types/api'
 
-defineProps<{ collections: SongCollection[] | null, pending: boolean, error: unknown, canManage?: (collection: SongCollection) => boolean }>()
+const props = defineProps<{
+  collections: SongCollection[] | null
+  pending: boolean
+  error: unknown
+  canManage?: (collection: SongCollection) => boolean
+  /** Filtro de texto de la página (`?buscar=`, change `search-redesign`): solo las colecciones cuyo nombre lo contiene. */
+  filterText?: string
+}>()
 const emit = defineEmits<{
   retry: []
   create: []
@@ -13,6 +20,7 @@ const emit = defineEmits<{
   remove: [collection: SongCollection]
 }>()
 const headingId = useId()
+const shown = computed(() => props.collections?.filter(collection => matchesText(props.filterText, collection.name)) ?? [])
 </script>
 
 <template>
@@ -32,8 +40,9 @@ const headingId = useId()
         {{ messages.songs.collection.new }}
       </button>
     </EmptyState>
+    <SearchEmptyState v-else-if="shown.length === 0 && filterText" :text="filterText" />
     <ul v-else class="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-2" aria-label="Colecciones del equipo">
-      <li v-for="collection in collections" :key="collection.id" class="flex">
+      <li v-for="collection in shown" :key="collection.id" class="flex">
         <SongCollectionCard
           :collection="collection"
           :can-manage="canManage?.(collection) ?? false"

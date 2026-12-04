@@ -3,14 +3,16 @@
 import type { YoutubeHistoryItem, YoutubeHistoryPage } from '#shared/types/api'
 import { YOUTUBE_HISTORY_PAGE, YOUTUBE_RECENT_LIMIT } from '#shared/constants/youtube'
 
-export function useYoutubeHistory({ exclude, recent = false }: { exclude?: MaybeRefOrGetter<string | undefined>, recent?: boolean } = {}) {
+/** `q`: filtro de texto de la página (título o canal; change `search-redesign`). */
+export function useYoutubeHistory({ exclude, recent = false, q }: { exclude?: MaybeRefOrGetter<string | undefined>, recent?: boolean, q?: MaybeRefOrGetter<string | undefined> } = {}) {
   const api = useApi()
   const toast = useToast()
   const { confirm } = useConfirm()
   const limit = recent ? YOUTUBE_RECENT_LIMIT : YOUTUBE_HISTORY_PAGE
   const query = computed(() => {
     const skip = toValue(exclude)
-    return { limit, ...(skip ? { exclude: skip } : {}) }
+    const text = toValue(q)?.trim()
+    return { limit, ...(skip ? { exclude: skip } : {}), ...(text ? { q: text } : {}) }
   })
 
   const { data: firstPage, error, pending, refresh } = useApiFetch<YoutubeHistoryPage>('/api/youtube/history', {

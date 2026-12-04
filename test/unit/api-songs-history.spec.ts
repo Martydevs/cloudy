@@ -71,6 +71,17 @@ describe('GET /api/songs/history', () => {
     expect(fake.calls.find(c => c.method === 'limit')?.args[0]).toBe(2)
   })
 
+  it('`q` busca en el título o el artista y sigue paginando con el cursor', async () => {
+    const fake = installNitro([[historyRow(0)]])
+    const handler = await loadHandler('api/songs/history/index.get.ts')
+    const cursor = encodeCursor({ v: created.toISOString(), id: UUID })
+    await handler(makeEvent({ url: `/api/songs/history?q=gracia&cursor=${cursor}` }))
+    const where = sqlText(fake.calls.find(c => c.method === 'where')?.args[0])
+    expect(where).toMatch(/"songs"."title" ILIKE \$\d+ or "songs"."artist" ILIKE \$\d+/)
+    expect(where).toContain('%gracia%')
+    expect(where).toContain(UUID)
+  })
+
   it.each(['limit=0', 'limit=49', 'exclude=no', 'cursor=basura'])('%s → 422', async (query) => {
     installNitro([[]])
     const handler = await loadHandler('api/songs/history/index.get.ts')

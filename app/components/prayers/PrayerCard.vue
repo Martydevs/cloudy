@@ -35,6 +35,7 @@ const photoFailed = ref(false)
     class="card relative overflow-hidden border bg-base-100"
     :class="selected ? 'border-primary ring-2 ring-primary' : 'border-base-300'"
     :aria-label="m.card(request.senderName)"
+    :data-search-hit="`prayer:${request.id}`"
   >
     <!-- Toda la tarjeta es el objetivo de la casilla (por encima de la foto y los textos); lo interactivo va encima (z-10). -->
     <label class="absolute inset-0 z-[5] rounded-box" :class="disabled ? 'cursor-not-allowed' : 'cursor-pointer'">

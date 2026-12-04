@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { FileItem, FolderChildren, FolderItem } from '#shared/types/api'
-import type { FileCategory } from '#shared/constants/files'
 import { FILE_CATEGORIES } from '#shared/constants/files'
+import type { FileKind } from '#shared/validation/files'
 import { can } from '#shared/permissions'
 import type { ItemAction } from '~/utils/file-actions'
 import type { ItemKind } from '~/composables/useItemActions'
@@ -15,14 +15,18 @@ interface SearchResult {
 }
 
 const route = useRoute()
-const router = useRouter()
 const api = useApi()
 const upload = useUploadDialog()
 const view = useLocalStorage<'grid' | 'list'>('cloudy-files-view', 'grid', { initOnMounted: true })
 
 // ---------------------------------------------------------------- filtros en la URL
+// `q`: resultados de todo el drive. `buscar`: nombre entre los hijos directos de esta carpeta, el filtro que escribe el
+// panel de búsqueda en «Esta página» (change `search-redesign`). `type`: lista de tipos (`folder` + categorías).
 const q = computed(() => (typeof route.query.q === 'string' ? route.query.q.trim() : ''))
-const type = computed(() => (FILE_CATEGORIES as readonly string[]).includes(route.query.type as string) ? route.query.type as FileCategory : undefined)
+const pageSearch = usePageSearch()
+const buscar = computed(() => (q.value ? '' : pageSearch.text.value))
+const kinds = computed(() => parseDriveKinds(route.query.type))
+const type = computed(() => formatDriveKinds(kinds.value))
 
 const SORTS = {
   'name-asc': { label: 'Nombre (A–Z)', sort: 'name', dir: 'asc' },
@@ -37,20 +41,8 @@ const sortOption = computed<SortOption>(() => {
   return key in SORTS ? key as SortOption : 'name-asc'
 })
 
-// `route.query` se actualiza recién al terminar la navegación: dos cambios seguidos (p. ej. quitar
-// el filtro y ordenar) se acumulan aquí para que el segundo no reponga el valor anterior.
-let pendingQuery: Record<string, unknown> | null = null
-
-function setQuery(changes: Record<string, string | undefined>) {
-  const next = { ...(pendingQuery ?? route.query), ...changes }
-  for (const key of Object.keys(next)) {
-    if (next[key] === undefined) delete next[key]
-  }
-  pendingQuery = next
-  router.replace({ query: next as Record<string, string> }).finally(() => {
-    if (pendingQuery === next) pendingQuery = null
-  })
-}
+// Varios cambios seguidos de la URL (quitar el filtro y ordenar, o el panel de búsqueda) se acumulan en `useQueryReplace`.
+const setQuery = useQueryReplace()
 
 function setSort(option: SortOption) {
   const { sort, dir } = SORTS[option]
@@ -60,7 +52,7 @@ function setSort(option: SortOption) {
 // ---------------------------------------------------------------- datos
 const url = computed(() => (q.value ? '/api/files/search' : `/api/folders/${props.folderId ?? 'root'}/children`))
 const query = computed(() => ({
-  ...(q.value ? { q: q.value } : {}),
+  ...(q.value ? { q: q.value } : buscar.value ? { q: buscar.value } : {}),
   ...(type.value ? { type: type.value } : {}),
   sort: SORTS[sortOption.value].sort,
   dir: SORTS[sortOption.value].dir,
@@ -139,7 +131,7 @@ const { profile } = useMe()
 const selectable = computed(() => can(profile.value?.role, 'content.write'))
 const selected = ref<string[]>([])
 // Cambiar de carpeta, de búsqueda o de filtro empieza una selección nueva.
-watch([() => props.folderId, q, type], () => {
+watch([() => props.folderId, q, buscar, type], () => {
   selected.value = []
 })
 // Lo que ya no está en la vista (otro orden con otra página, algo eliminado o movido) sale de la selección.
@@ -161,10 +153,13 @@ async function trashSelected() {
   await refresh()
 }
 
-const TYPE_FILTERS: { value: FileCategory | undefined, label: string }[] = [
+const TYPE_FILTERS: { value: FileKind | undefined, label: string }[] = [
   { value: undefined, label: 'Todos' },
+  { value: 'folder', label: 'Carpetas' },
   ...FILE_CATEGORIES.map(value => ({ value, label: CATEGORY_LABELS[value] })),
 ]
+/** Un botón elige solo su tipo; varios pulsados vienen de las etiquetas del panel de búsqueda. */
+const filterPressed = (value: FileKind | undefined) => (value ? kinds.value.includes(value) : kinds.value.length === 0)
 </script>
 
 <template>
@@ -204,8 +199,8 @@ const TYPE_FILTERS: { value: FileCategory | undefined, label: string }[] = [
               :key="filter.label"
               type="button"
               class="btn join-item whitespace-nowrap"
-              :class="{ 'btn-active btn-primary': type === filter.value }"
-              :aria-pressed="type === filter.value"
+              :class="{ 'btn-active btn-primary': filterPressed(filter.value) }"
+              :aria-pressed="filterPressed(filter.value)"
               @click="setQuery({ type: filter.value })"
             >
               {{ filter.label }}
@@ -258,6 +253,7 @@ const TYPE_FILTERS: { value: FileCategory | undefined, label: string }[] = [
       :title="`No encontramos nada con «${q}»`"
       description="Prueba con otra palabra o quita el filtro de tipo."
     />
+    <SearchEmptyState v-else-if="isEmpty && buscar" :text="buscar" />
     <EmptyState
       v-else-if="isEmpty && type"
       icon="lucide:filter-x"

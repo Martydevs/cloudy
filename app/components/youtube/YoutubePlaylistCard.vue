@@ -33,7 +33,7 @@ const count = computed(() => pluralize(props.playlist.itemCount, 'video', 'video
 </script>
 
 <template>
-  <article class="group card relative w-60 shrink-0 snap-start border border-base-300 bg-base-100 sm:w-64">
+  <article class="group card relative w-60 shrink-0 snap-start border border-base-300 bg-base-100 sm:w-64" :data-search-hit="`playlist:${playlist.id}`">
     <button
       type="button"
       class="flex flex-col rounded-box text-left outline-offset-2 focus-visible:outline-2 focus-visible:outline-primary"

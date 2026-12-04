@@ -170,6 +170,45 @@ describe('GET /api/calendario', () => {
   })
 })
 
+describe('GET /api/calendario/buscar', () => {
+  it('busca por título en cualquier fecha, del más reciente al más antiguo, sin rangos ni miembros', async () => {
+    const fake = installNitro([[{ id: UUID, title: 'Retiro de jóvenes', workDate: '2025-03-08', kind: 'special', status: 'finished' }]])
+    const handler = await loadHandler('api/calendario/buscar.get.ts')
+    const event = makeEvent({ url: '/api/calendario/buscar?q=retiro' })
+    expect(await handler(event)).toEqual({
+      items: [{ id: UUID, title: 'Retiro de jóvenes', date: '2025-03-08', kind: 'special', status: 'finished' }],
+      nextCursor: null,
+    })
+    expect(event.node.res.getHeader('Cache-Control')).toBe('no-store')
+    const where = sqlText(fake.calls.find(c => c.method === 'where')!.args[0])
+    expect(where).toMatch(/"work_days"."title" ILIKE \$\d+/)
+    expect(where).toContain('%retiro%')
+    expect(where).not.toContain('work_date" >=')
+    expect(sqlText(fake.calls.find(c => c.method === 'orderBy')!.args[0])).toContain('desc')
+    expect(fake.calls.find(c => c.method === 'limit')!.args[0]).toBe(20)
+  })
+
+  it('página llena → cursor de la última fila, que la siguiente petición usa', async () => {
+    const rows = Array.from({ length: 20 }, (_, i) => dayRow({ id: `${UUID.slice(0, -2)}${String(i).padStart(2, '0')}`, workDate: `2026-01-${String(28 - i).padStart(2, '0')}` }))
+    const fake = installNitro([rows, []])
+    const handler = await loadHandler('api/calendario/buscar.get.ts')
+    const page = await handler(makeEvent({ url: '/api/calendario/buscar?q=servicio' })) as { nextCursor: string }
+    expect(page.nextCursor).toBe(Buffer.from(JSON.stringify({ v: '2026-01-09', id: rows[19]!.id })).toString('base64url'))
+    await handler(makeEvent({ url: `/api/calendario/buscar?q=servicio&cursor=${page.nextCursor}` }))
+    const second = sqlText(fake.calls.filter(c => c.method === 'where')[1]!.args[0])
+    expect(second).toContain('2026-01-09')
+    expect(second).toContain('::date')
+  })
+
+  it('exige texto y sesión de equipo; un cursor inválido es 422', async () => {
+    installNitro()
+    const handler = await loadHandler('api/calendario/buscar.get.ts')
+    await expectStatus(Promise.resolve().then(() => handler(makeEvent({ url: '/api/calendario/buscar' }))), 422)
+    await expectStatus(Promise.resolve().then(() => handler(makeEvent({ url: '/api/calendario/buscar?q=a&cursor=zzz' }))), 422)
+    await expectGuarded(handler, { url: '/api/calendario/buscar?q=retiro' })
+  })
+})
+
 describe('GET /api/calendario/:id', () => {
   it('trae el día con su autor y el material resuelto en un solo viaje', async () => {
     const fake = installNitro([

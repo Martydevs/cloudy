@@ -1,4 +1,5 @@
-// Búsqueda por nombre (FR-012): ILIKE apoyado en los índices trigram; carpetas y archivos con su ruta.
+// Búsqueda por nombre (FR-012): ILIKE apoyado en los índices trigram; carpetas y archivos con su ruta. `type` es una
+// lista de tipos (`folder` + categorías, change `search-redesign`): vacía = todo.
 import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import type { FileItem, FolderItem } from '#shared/types/api'
 import { searchQuery } from '#shared/validation/files'
@@ -13,7 +14,7 @@ interface SearchResult {
 export default defineEventHandler(async (event): Promise<SearchResult> => {
   requireRole(event, 'editor')
   const { q, type, sort = 'name', dir = 'asc', cursor } = queryValid(event, searchQuery)
-  const pattern = `%${q.replace(/[\\%_]/g, m => `\\${m}`)}%`
+  const kinds = kindFilters(type)
   const db = useDb()
 
   const keyset = filesKeyset(sort, dir, cursor)
@@ -26,17 +27,17 @@ export default defineEventHandler(async (event): Promise<SearchResult> => {
     .leftJoin(profiles, eq(files.uploadedBy, profiles.userId))
     .where(and(
       visibleFilesWhere(),
-      sql`${files.name} ILIKE ${pattern}`,
-      type ? eq(files.category, type) : undefined,
+      textMatch(q, [files.name]),
+      fileKindWhere(type),
       keyset.where,
     ))
     .orderBy(...keyset.orderBy)
     .limit(PAGE_SIZE)
 
-  const folderRows = cursor || type
+  const folderRows = cursor || !kinds.includeFolders
     ? []
     : await db.select().from(folders)
-        .where(and(isNull(folders.deletedAt), sql`${folders.name} ILIKE ${pattern}`))
+        .where(and(isNull(folders.deletedAt), textMatch(q, [folders.name])))
         .orderBy(asc(sql`lower(${folders.name})`))
         .limit(20)
 

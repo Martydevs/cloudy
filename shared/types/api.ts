@@ -466,6 +466,18 @@ export interface WorkDay {
 
 export interface WorkDayList { items: WorkDay[] }
 
+/** Un día encontrado por título (`GET /api/calendario/buscar`, change `search-redesign`): lo justo para listarlo y abrirlo. */
+export interface WorkDaySearchHit {
+  id: string
+  title: string
+  /** `AAAA-MM-DD`. */
+  date: string
+  kind: WorkDayKind
+  status: WorkDayStatus
+}
+
+export interface WorkDaySearchPage { items: WorkDaySearchHit[], nextCursor: string | null }
+
 /** Material adjunto ya resuelto: el nombre actual de la colección, lista o carpeta y, salvo en carpetas, sus elementos. */
 export interface WorkDayMaterial {
   type: WorkDayMaterialType

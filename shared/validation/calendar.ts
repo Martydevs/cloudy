@@ -14,7 +14,7 @@ import {
 } from '../constants/calendar'
 import type { Field, Validator } from './core'
 import { FOLDER_NAME_MAX } from './files'
-import { object, oneOf, optional, str, uuid } from './core'
+import { SEARCH_TEXT_MAX, object, oneOf, optional, str, uuid } from './core'
 import type { WorkDayStatus } from '../constants/calendar'
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
@@ -197,4 +197,13 @@ export const calendarRangeQuery = object({ from: isoDate(), to: isoDate() }, (ra
   if (from === null || to === null) return null
   const days = (to - from) / DAY_MS + 1
   return days < 1 || days > CALENDAR_MAX_RANGE_DAYS ? { to: CALENDAR_MESSAGES.range } : null
+})
+
+/** Días por página en la búsqueda por título. */
+export const WORK_DAY_SEARCH_PAGE = 20
+
+/** `?q&cursor` de `GET /api/calendario/buscar`: el título contiene `q` (obligatorio), de cualquier fecha. */
+export const workDaySearchQuery = object({
+  q: str({ max: SEARCH_TEXT_MAX }),
+  cursor: optional(str({ max: 500 })),
 })

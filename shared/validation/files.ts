@@ -1,7 +1,7 @@
 // Reglas de carpetas, archivos y subidas (FR-009 a FR-012).
 import { FILE_CATEGORIES, MAX_FILE_SIZE, getExtension, isAllowed } from '../constants/files'
 import type { Field } from './core'
-import { array, bool, int, nullable, object, oneOf, optional, str, uuid } from './core'
+import { SEARCH_TEXT_MAX, array, bool, int, nullable, object, oneOf, optional, searchText, str, uuid } from './core'
 
 // Se prohíben / \ : * ? " < > | y los caracteres de control.
 export const NAME_PATTERN = /^[^/\\:*?"<>|\u0000-\u001F]+$/
@@ -104,17 +104,37 @@ export const trashItemsInput = object(
 export const SORT_KEYS = ['name', 'date', 'size'] as const
 export type SortKey = (typeof SORT_KEYS)[number]
 
+/** Clases de elemento del drive que se pueden filtrar: las carpetas y las categorías de archivo. */
+export const FILE_KINDS = ['folder', ...FILE_CATEGORIES] as const
+export type FileKind = (typeof FILE_KINDS)[number]
+export const FILE_KIND_MESSAGE = 'Tipo no válido'
+
+/**
+ * Filtro de tipos del drive (`?type=`): una lista separada por comas de `FILE_KINDS`, sin repetidos. Ausente o vacía =
+ * todo. Un solo valor (`type=image`) se comporta como siempre.
+ */
+export function fileKindList(): Field<FileKind[]> {
+  return (input) => {
+    if (input === undefined || input === null || input === '') return { ok: true, value: [] }
+    if (typeof input !== 'string' || input.length > 80) return { ok: false, error: FILE_KIND_MESSAGE }
+    const parts = input.split(',').map(part => part.trim())
+    if (parts.some(part => !(FILE_KINDS as readonly string[]).includes(part))) return { ok: false, error: FILE_KIND_MESSAGE }
+    return { ok: true, value: [...new Set(parts)] as FileKind[] }
+  }
+}
+
 export const listQuery = object({
+  q: searchText(),
   sort: optional(oneOf(SORT_KEYS)),
   dir: optional(oneOf(['asc', 'desc'] as const)),
-  type: optional(oneOf(FILE_CATEGORIES)),
+  type: fileKindList(),
   cursor: optional(str({ max: 500 })),
 })
 
 export const searchQuery = object({
-  q: str({ max: 100 }),
+  q: str({ max: SEARCH_TEXT_MAX }),
   sort: optional(oneOf(SORT_KEYS)),
   dir: optional(oneOf(['asc', 'desc'] as const)),
-  type: optional(oneOf(FILE_CATEGORIES)),
+  type: fileKindList(),
   cursor: optional(str({ max: 500 })),
 })
