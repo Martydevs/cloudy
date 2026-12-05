@@ -114,31 +114,24 @@ async function onPackAction(key: string) {
 
 <template>
   <div class="flex flex-col gap-5" :class="{ 'pb-56 sm:pb-24': selected.length > 0 }">
-    <header class="flex flex-col gap-4 sm:flex-row sm:items-center">
-      <div class="flex min-w-0 flex-1 items-center gap-3">
-        <span class="flex size-12 shrink-0 items-center justify-center rounded-box bg-primary/15 text-primary">
-          <Icon name="lucide:audio-lines" class="size-7" aria-hidden="true" />
-        </span>
-        <div class="min-w-0">
-          <h1 class="text-2xl font-semibold">{{ m.title }}</h1>
-          <p class="text-base-content/70">{{ m.description }}</p>
-        </div>
+    <!-- La barra global (reproducción, volumen y «Subir sonido») va en la esquina del encabezado desde `lg`; en teléfono y
+         tableta, a todo el ancho bajo el título. -->
+    <header class="flex flex-col gap-4 lg:flex-row lg:items-center">
+      <div class="min-w-0 flex-1">
+        <h1 class="text-2xl font-semibold">{{ m.title }}</h1>
+        <p class="text-base-content/70">{{ m.description }}</p>
       </div>
-      <button type="button" class="btn btn-primary w-full sm:w-auto" @click="uploadOpen = true">
-        <Icon name="lucide:upload" class="size-5" aria-hidden="true" />
-        {{ m.upload }}
-      </button>
+      <SoundGlobalBar
+        v-model:volume="player.volume.value"
+        :any-playing="player.anyPlaying.value"
+        :any-active="player.anyActive.value"
+        :can-resume="player.canResume.value"
+        @resume="player.resumeAll()"
+        @pause="player.pauseAll()"
+        @stop="player.stopAll()"
+        @upload="uploadOpen = true"
+      />
     </header>
-
-    <SoundGlobalBar
-      v-model:volume="player.volume.value"
-      :any-playing="player.anyPlaying.value"
-      :any-active="player.anyActive.value"
-      :can-resume="player.canResume.value"
-      @resume="player.resumeAll()"
-      @pause="player.pauseAll()"
-      @stop="player.stopAll()"
-    />
 
     <SoundCategoryChips v-if="library.sounds.value.length > 0" v-model="chip" :categories="library.categories.value" />
 

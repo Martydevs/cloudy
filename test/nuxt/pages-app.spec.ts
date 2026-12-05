@@ -681,6 +681,7 @@ describe('shell', () => {
 
   describe('barra flotante bajo lg', () => {
     const { happyDOM } = window as unknown as { happyDOM: { setViewport: (viewport: { width: number, height: number }) => void } }
+    const barHeight = () => document.documentElement.style.getPropertyValue('--mobile-bar-h')
     const navHeight = () => document.documentElement.style.getPropertyValue('--mobile-nav-h')
 
     beforeEach(() => {
@@ -707,20 +708,24 @@ describe('shell', () => {
       wrapper.unmount()
     })
 
-    it('publica su alto en --mobile-nav-h solo bajo lg y lo retira en escritorio y al desmontarse', async () => {
+    it('publica su alto en --mobile-bar-h (y --mobile-nav-h con la barra anclada encima) solo bajo lg y los retira en escritorio y al desmontarse', async () => {
       happyDOM.setViewport({ width: 360, height: 800 })
       const wrapper = await mountSuspended(AppTopbar, { attachTo: document.body, route: '/' })
       await flush()
-      expect(navHeight()).toBe('62px')
+      expect(barHeight()).toBe('62px')
+      // Lo que se apila encima cuenta también la barra de página anclada sobre la flotante (`--mobile-dock-h`, Soundboard).
+      expect(navHeight()).toBe('calc(62px + var(--mobile-dock-h, 0px))')
 
       happyDOM.setViewport({ width: 1280, height: 800 })
       await flush()
+      expect(barHeight()).toBe('')
       expect(navHeight()).toBe('')
 
       happyDOM.setViewport({ width: 360, height: 800 })
       await flush()
-      expect(navHeight()).toBe('62px')
+      expect(barHeight()).toBe('62px')
       wrapper.unmount()
+      expect(barHeight()).toBe('')
       expect(navHeight()).toBe('')
     })
 
@@ -744,7 +749,7 @@ describe('shell', () => {
       await nextTick()
       expect(inset()).toBe('300px')
       // El alto publicado no incluye el teclado: bandejas y barras de selección no saltan al escribir.
-      expect(navHeight()).toBe('62px')
+      expect(barHeight()).toBe('62px')
 
       viewport.height = 800
       viewport.dispatchEvent(new Event('resize'))

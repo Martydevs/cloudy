@@ -114,6 +114,19 @@
 - [x] 6.3 `AGENTS.md`: «Soundboard» entry in Known gotchas (storage in the drive folder, trash = delete, engine
       boundary, preload budget, packs and the calendar link) and the Product areas sentence.
       Verify: the entry names every rule that `architecture.spec.ts` enforces.
+- [x] 6.5 Compact global bar: Pause and Resume merged into one button (label and icon follow `anyPlaying`), the volume
+      slider loses its visible «Volumen global» label (kept as `aria-label`) and its fixed percentage, which now shows in
+      a bubble that follows the thumb while dragging or with keyboard focus.
+      Verify: `test/nuxt/SoundGlobalBar.spec.ts` (single toggle, idle reason, bubble visibility and position).
+- [x] 6.6 The global bar loses its visible title and subtitle, takes «Subir sonido» after a separator, and moves into the
+      page header's top-right corner (under the title below `lg`).
+      Verify: `SoundGlobalBar.spec.ts` (compact, button order, `upload` event, `sr-only` reason) and
+      `pages-soundboard.spec.ts` (bar inside the header, its «Subir sonido» opens the dialog).
+- [x] 6.7 The global bar pins at the top centre of the content column while scrolling from `lg`, and docks at the bottom
+      above the floating navigation bar below `lg` (no top pinning there). AppTopbar publishes `--mobile-bar-h` and folds
+      `--mobile-dock-h` into `--mobile-nav-h`.
+      Verify: `SoundGlobalBar.spec.ts` (dock classes and `--mobile-dock-h`, pinning on intersection), `pages-app.spec.ts`
+      (topbar variables), `mobile-navigation.spec.ts` reads `--mobile-bar-h`.
 - [ ] 6.4 Final gates: `bun run typecheck`, `bun run build`, `bun run test:unit`, `bun run test:nuxt`,
       `bun run test:coverage` (project thresholds), `bun run test:e2e`, `openspec validate soundboard --strict`.
       Verify: all green; any skipped step is reported with its reason.
