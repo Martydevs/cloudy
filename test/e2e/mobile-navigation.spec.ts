@@ -274,7 +274,12 @@ describe('menú móvil en la hoja inferior', () => {
     }).toBe(viewports.phone.height)
     const panel = await box(sheet(page).locator('.modal-box'))
     expect(panel.y).toBeGreaterThan(0)
-    expect(Math.round(panel.width)).toBe(viewports.phone.width)
+    // Todo el ancho disponible: con la página desplazable daisyUI reserva el canal de la barra de desplazamiento mientras el
+    // modal está abierto (15 px en Chromium de escritorio; 0 en teléfonos, con barras superpuestas), así que se compara
+    // con `clientWidth` y no con el ancho del viewport.
+    const available = await page.evaluate(() => document.documentElement.clientWidth)
+    expect(Math.round(panel.width)).toBe(available)
+    expect(available).toBeGreaterThanOrEqual(viewports.phone.width - 16)
     expect(await overflow(page)).toBeLessThanOrEqual(0)
 
     // Secciones del rol, con su alto táctil, y solo la actual marcada.
