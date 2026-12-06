@@ -51,6 +51,7 @@ describe('search-areas', () => {
     ['/papelera', 'papelera'],
     ['/calendario', 'calendario'],
     ['/calendario/nuevo', 'find'],
+    ['/soundboard', 'soundboard'],
     ['/', 'find'],
     ['/perfil', 'find'],
   ])('%s → %s', (path, area) => {
@@ -110,6 +111,27 @@ describe('search-sources', () => {
     expect(activeSources('canciones', ['collection']).map(s => [s.source.id, s.categories])).toEqual([['canciones-colecciones', ['collection']]])
     expect(activeSources('drive', ['folder', 'audio'])[0]!.categories).toEqual(['folder', 'audio'])
     expect(activeSources('find', [])).toEqual([])
+    // «Global»: el drive, y además los sonidos (con la etiqueta «Audio») y los packs (sin etiquetas).
+    expect(activeSources('drive', []).map(s => s.source.id)).toEqual(['drive', 'drive-sonidos', 'drive-packs'])
+    expect(activeSources('drive', ['audio']).map(s => s.source.id)).toEqual(['drive', 'drive-sonidos'])
+    expect(activeSources('drive', ['image']).map(s => s.source.id)).toEqual(['drive'])
+    expect(activeSources('soundboard', ['pack']).map(s => s.source.id)).toEqual(['soundboard-packs'])
+  })
+
+  it('Soundboard: sonidos y packs se piden una vez y se filtran sin mayúsculas ni acentos', async () => {
+    const sounds = { items: [{ id: 's1', name: 'Aplausos', category: 'Celebración' }, { id: 's2', name: 'León', category: 'Animales' }] }
+    const packs = { items: [{ id: 'k1', name: 'Juegos de hoy', itemCount: 1 }, { id: 'k2', name: 'Leones', itemCount: 3 }] }
+    const fetch = (url: string) => (url === '/api/soundboard/sonidos' ? sounds : packs)
+    const cache = new Map()
+    const page = await load('soundboard', 0, request(fetch, { q: 'celebracion', cache }))
+    expect(page.hits).toEqual([{ key: 'sound:s1', id: 's1', category: 'sound', title: 'Aplausos', detail: 'Celebración', reveal: true }])
+    const leon = await load('soundboard', 0, request(fetch, { q: 'leon', cache }))
+    expect(leon.hits.map(h => h.id)).toEqual(['s2'])
+    const pack = await load('soundboard', 1, request(fetch, { q: 'LEON' }))
+    expect(pack.hits).toEqual([{ key: 'pack:k2', id: 'k2', category: 'pack', title: 'Leones', detail: '3 sonidos', to: '/soundboard?pack=k2' }])
+    // En «Global», elegir un sonido abre el soundboard y lo muestra.
+    const global = await load('drive', 1, request(fetch, { q: 'aplau' }))
+    expect(global.hits[0]).toMatchObject({ key: 'sound:s1', to: '/soundboard', reveal: true })
   })
 
   it('Global: busca en el drive con los tipos elegidos y muestra la ruta', async () => {

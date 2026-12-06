@@ -30,10 +30,14 @@ const MATERIAL: Record<WorkDayMaterial['type'], { icon: string, label: string, n
   song_collection: { icon: 'lucide:music', label: 'Colección de canciones', noun: ['canción', 'canciones'] },
   youtube_playlist: { icon: 'lucide:circle-play', label: 'Lista de YouTube', noun: ['video', 'videos'] },
   folder: { icon: 'lucide:folder', label: 'Carpeta', noun: ['elemento', 'elementos'] },
+  sound_collection: { icon: 'lucide:audio-lines', label: 'Pack de sonidos', noun: ['sonido', 'sonidos'] },
 }
 
-function itemLink(material: WorkDayMaterial, id: string): string {
-  return material.type === 'song_collection' ? `/canciones/${id}` : `/youtube/${id}`
+/** Canciones y videos tienen su página; los sonidos de un pack se escuchan en el soundboard (`null`: solo el nombre). */
+function itemLink(material: WorkDayMaterial, id: string): string | null {
+  if (material.type === 'song_collection') return `/canciones/${id}`
+  if (material.type === 'youtube_playlist') return `/youtube/${id}`
+  return null
 }
 
 /** El turno que se está finalizando (panel de la foto abierto). */
@@ -203,11 +207,22 @@ function close() {
                     Abrir
                   </NuxtLink>
                 </div>
+                <NuxtLink
+                  v-if="material.type === 'sound_collection'"
+                  :to="{ path: '/soundboard', query: { pack: material.refId } }"
+                  class="btn w-full sm:w-auto sm:self-start"
+                  :aria-label="`Abrir ${material.name} en el soundboard`"
+                  @click="close"
+                >
+                  <Icon name="lucide:audio-lines" class="size-4" aria-hidden="true" />
+                  Abrir en el soundboard
+                </NuxtLink>
                 <ul v-if="material.items.length > 0" class="flex flex-col" :aria-label="`Contenido de ${material.name}`">
                   <li v-for="item in material.items" :key="item.id">
-                    <NuxtLink :to="itemLink(material, item.id)" class="link link-hover flex min-h-11 items-center break-words" @click="close">
+                    <NuxtLink v-if="itemLink(material, item.id)" :to="itemLink(material, item.id)!" class="link link-hover flex min-h-11 items-center break-words" @click="close">
                       {{ item.title }}
                     </NuxtLink>
+                    <span v-else class="flex min-h-8 items-center break-words">{{ item.title }}</span>
                   </li>
                 </ul>
                 <p v-if="material.itemCount > material.items.length && material.type !== 'folder'" class="text-sm text-base-content/70">

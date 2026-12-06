@@ -59,6 +59,21 @@ describe('WorkDayDetailDialog', () => {
     wrapper.unmount()
   })
 
+  it('un pack de sonidos lista sus sonidos (sin enlace propio) y se abre en el soundboard', async () => {
+    mockApi('GET', '/api/calendario/d1', workDayDetail({
+      materials: [{ type: 'sound_collection', refId: 'k1', name: 'Juegos de hoy', itemCount: 2, items: [{ id: 's-1', title: 'Aplausos' }, { id: 's-2', title: 'Fanfarria' }] }],
+    }))
+    const wrapper = await mount()
+    await flush(10)
+    const materials = wrapper.get('[aria-label="Material adjunto"]')
+    expect(materials.text()).toContain('Pack de sonidos · 2 sonidos')
+    expect(wrapper.get('[aria-label="Contenido de Juegos de hoy"]').findAll('li').map(li => li.text())).toEqual(['Aplausos', 'Fanfarria'])
+    const links = materials.findAll('a')
+    expect(links.map(a => [a.attributes('aria-label'), a.attributes('href')])).toEqual([['Abrir Juegos de hoy en el soundboard', '/soundboard?pack=k1']])
+    expect(links[0]!.text()).toContain('Abrir en el soundboard')
+    wrapper.unmount()
+  })
+
   it('sin miembros ni material lo dice; un autor inactivo no muestra su nombre', async () => {
     mockApi('GET', '/api/calendario/d1', workDayDetail({ members: [], materials: [], createdBy: { userId: 'u9', name: 'Usuario', active: false } }))
     const wrapper = await mount()

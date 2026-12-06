@@ -152,7 +152,7 @@ describe('ActionMenu', () => {
   it('flotante: el menú va en body con posición fija junto al botón, se desactiva si no hay opciones y se cierra al desplazar o con Esc', async () => {
     const wrapper = await mountSuspended(ActionMenu, { props: { label: 'Opciones de lista', items, floating: true }, attachTo: document.body })
     const button = wrapper.get('button[aria-label="Opciones de lista"]')
-    vi.spyOn(wrapper.get('.dropdown').element, 'getBoundingClientRect')
+    const rect = vi.spyOn(wrapper.get('.dropdown').element, 'getBoundingClientRect')
       .mockReturnValue({ top: 10, bottom: 55, left: 200, right: 245, width: 45, height: 45, x: 200, y: 10, toJSON: () => ({}) })
 
     await button.trigger('click')
@@ -171,11 +171,17 @@ describe('ActionMenu', () => {
     expect(wrapper.emitted('select')).toEqual([['rename']])
     expect(document.body.querySelector('[role="menu"]')).toBeNull()
 
-    // Desplazar la página lo cierra (no sigue a su tarjeta); Esc dentro del menú también.
+    // Regresión: un `scroll` que no movió el botón (el que trajo la tarjeta a la vista llega un cuadro después de abrir)
+    // no lo cierra; desplazar la página, que sí lo mueve, lo cierra (no sigue a su tarjeta). Esc dentro del menú también.
     await button.trigger('click')
     window.dispatchEvent(new Event('scroll'))
     await nextTick()
+    expect(document.body.querySelector('[role="menu"]')).not.toBeNull()
+    rect.mockReturnValue({ top: -40, bottom: 5, left: 200, right: 245, width: 45, height: 45, x: 200, y: -40, toJSON: () => ({}) })
+    window.dispatchEvent(new Event('scroll'))
+    await nextTick()
     expect(document.body.querySelector('[role="menu"]')).toBeNull()
+    rect.mockReturnValue({ top: 10, bottom: 55, left: 200, right: 245, width: 45, height: 45, x: 200, y: 10, toJSON: () => ({}) })
     await button.trigger('click')
     document.body.querySelector('[role="menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await nextTick()

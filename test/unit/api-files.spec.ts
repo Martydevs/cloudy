@@ -113,6 +113,17 @@ describe('POST /api/uploads/:fileId/complete', () => {
     expect(none.calls).toHaveLength(0)
   })
 
+  it('el panel de sonidos deja `source: soundboard` en la actividad (sin un valor nuevo en el enum)', async () => {
+    s3.head.mockResolvedValueOnce({ size: 8386 }).mockResolvedValueOnce(null)
+    s3.readRange.mockResolvedValueOnce(JPEG)
+    const fake = installNitro([[uploading()], [], [fileRow()], []])
+    const handler = await loadHandler('api/uploads/[fileId]/complete.post.ts')
+    await handler(makeEvent({ params: { fileId: UUID }, body: { source: 'soundboard' } }))
+    expect(fake.calls.filter(c => c.method === 'values').map(c => c.args[0])).toEqual([
+      expect.objectContaining({ action: 'file.upload', meta: { size: 8386, source: 'soundboard' } }),
+    ])
+  })
+
   it('una miniatura demasiado grande se descarta sin afectar al archivo', async () => {
     s3.head.mockResolvedValueOnce({ size: 8386 }).mockResolvedValueOnce({ size: 5_000_000 })
     s3.readRange.mockResolvedValueOnce(JPEG)

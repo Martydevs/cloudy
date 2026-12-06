@@ -12,7 +12,7 @@ configuration must point here instead of copying these rules.
 users and roles (admin / editor), YouTube downloads and playlists, Canciones (Letras.com lyrics turned into `.pptx` slides) and
 Peticiones (approved guest prayer-request photos whose text a model reads, an editor corrects and verifies, and an OpenRouter preset
 then draws onto a template; editors can also add a request themselves from the page, approved on upload) and Calendario (the team's work days:
-admins schedule them with time ranges, members and attached material; each time range is a shift with its own status, which only the people assigned to the day change, and finishing a shift needs a photo that is kept in a drive folder; every dashboard page shows the day that is in progress). How each area behaves in detail, and the decisions that shaped it, are recorded in "Known gotchas" below.
+admins schedule them with time ranges, members and attached material; each time range is a shift with its own status, which only the people assigned to the day change, and finishing a shift needs a photo that is kept in a drive folder; every dashboard page shows the day that is in progress) and Soundboard (`/soundboard`: sound effects that play instantly during activities, grouped by category, with personal favorites, global play / pause / stop and volume, and team sound packs that admins attach to a work day; the audio is a normal drive file). How each area behaves in detail, and the decisions that shaped it, are recorded in "Known gotchas" below.
 The old background image-text extraction (`files.text_*`) was removed (migration `0011`); Peticiones reads photos on demand into its own table.
 
 ## Stack
@@ -26,6 +26,7 @@ The old background image-text extraction (`files.text_*`) was removed (migration
 | UI | Tailwind CSS 4 + daisyUI 5 (themes `cloudy` dark default, `cloudy-light`) · `@nuxt/icon` with **lucide** only · `@nuxt/fonts` (DM Sans) · plain `<img>` (no `@nuxt/image`: media is private, served by presigned redirects) |
 | Utilities | `@vueuse/nuxt` (auto-imported) |
 | Calendar | SVAR Vue Calendar (`@svar-ui/vue-calendar` + `vue-core`, `calendar-locales`, `core-locales`, **exact versions**), open edition (day/week/month), read-only, only inside `app/components/calendar/WorkCalendar.vue` |
+| Audio | howler.js (`howler`, **exact version**, Web Audio), loaded with a dynamic `import()` only inside `app/utils/sound-engine.ts` (Soundboard) |
 | Forms | Regle (`@regle/schemas`) over zod schemas (`zod/mini`) in `app/utils/form-schemas.ts`, always through `useFormSchema` (`app/utils/form-schema.ts`) · `@regle/nuxt` (auto-imports and its plugin, loaded normally) |
 | Tests | Vitest projects `unit` / `nuxt` / `e2e` · `@nuxt/test-utils` · `playwright-core` (Chromium) |
 | AI | AI SDK v7 (`generateText`) · OpenRouter as the only provider via `@openrouter/ai-sdk-provider`, two use cases, both in Peticiones, each with its own preset that picks model and routing and carries the system prompt (edited in OpenRouter): `@preset/pray-requests-transcription` reads one guest photo (signed URL, structured output `{ hasText, text }`, `server/ai/prayer-transcript/`) and `@preset/pray-requests-image-generation` draws the verified texts on the template (no guest photos, `server/ai/prayer-image/`); the code sends only the short user prompt · isolated in `server/ai/` |
@@ -477,6 +478,46 @@ Never print or commit their values.
   ~28 px of exposed width per avatar (accepted: the list's 44 px rows also remove). The form keeps the fetch and its loading/error states.
   In component tests `mountSuspended` navigates to `/` unless given
   `route`, and a form left mounted with changes keeps its guard: always `unmount()`.
+- Soundboard (`/soundboard`, change `soundboard`, migration `0019`): `sounds` (name 1–60, category 1–40, `file_id` UNIQUE → `files`
+  `ON DELETE CASCADE`, `duration_ms` 1–30 000 reported by the browser and used only for display), `sound_favorites` (PK `(user_id, sound_id)`),
+  `sound_collections` (packs, name 1–60) + `sound_collection_items` (PK `(collection_id, sound_id)`, both FKs cascade). **The audio is a normal drive
+  file** in a root folder «Soundboard» found by `folders.system_key = 'soundboard'` (partial unique index over live folders; `ensureSoundboardFolder`,
+  `POST /api/soundboard/carpeta`, creates it on first use or when the old one is in the trash, ` (2)` on a taken name). Upload = the normal flow
+  (`/api/uploads` → PUT → `complete` with `source: 'soundboard'`, which tags the `file.upload` activity, no new enum value) and then
+  `POST /api/soundboard/sonidos`: `registerSound` checks in **one `INSERT … SELECT`** that the file is ready, `category = 'audio'`, ≤ 5 MB, in the
+  current Soundboard folder, uploaded by the caller, not already a sound, and that the team has < `SOUND_MAX_COUNT` (300) visible sounds; nothing
+  written → one count tells **409 `soundboard_full`** from **409 `sound_invalid`**. The category reuses the stored spelling of one with the same
+  `categoryKey` (case and accents ignored; `shared/validation/soundboard.ts`). `SoundUploadDialog` (lazy) checks type, 5 MB and 30 s in the browser
+  (`measureAudioDuration`, `app/utils/audio-duration.ts`), retries a failed registration **without re-uploading**, and trashes the uploaded audio when
+  the person cancels or the server answers one of those 409s. **Deleting = trashing the drive file**: `POST /api/soundboard/sonidos/papelera`
+  (≤ 100 ids, author or `sounds.moderate` = admin, `trashFileOps` in one `db.batch`, `{ trashed, skipped }`); every read joins `files` visible, so a
+  trashed sound disappears from the grid, favorites, packs and the calendar and comes back when the file is restored from Papelera; the purge removes
+  the rows by cascade (no cron step, no code that hard-deletes sounds). Favorites: `PUT`/`DELETE …/sonidos/:id/favorito`, idempotent, `isFavorite` by
+  `EXISTS` for the caller only. Packs mirror song collections (`server/utils/sound-collections.ts`): any member creates and adds/removes sounds, author
+  or admin renames/deletes (403 otherwise; the UI hides the actions), `GET /api/soundboard/packs` returns each pack's visible `soundIds` (JSON, ≤ 100,
+  `SOUND_PACK_MAX_SOUNDS` → 409 `pack_full`) so `?pack=<id>` filters in the browser. The list (`GET /api/soundboard/sonidos`) is **one unpaginated
+  query** (≤ 300 rows) fetched with the SSR (`useFetch` key `soundboard-sounds`); chips («Todos», «Favoritos», categories), `?buscar=` and `?pack=` filter
+  it in the browser with `soundMatches` (accent-insensitive, unlike `matchesText`); optimistic star/delete write the `useFetch` data. All SQL of
+  `sounds`/`sound_favorites` lives in `server/utils/sounds.ts`, of packs in `sound-collections.ts` (plus the calendar read in `work-day-materials.ts`);
+  endpoints under `server/api/soundboard/` never touch drizzle (`architecture.spec.ts`). **Playback**: `app/utils/sound-engine.ts` is the **only** importer of
+  `howler` (dynamic `import()`, `architecture.spec.ts`); one `Howl` per sound (`html5: false`, Web Audio, `src` = `/api/files/<fileId>/content`, the 302
+  that the XHR follows to the bucket, `format` from the extension) and one instance per sound (the card toggles play / pause; sounds overlap).
+  `useSoundPlayer` keeps UI state in `useState('soundboard-player')` and the handles in a module map; the page owns it (`{ owner: true }`: leaving the page
+  stops and unloads everything). Preload after `onNuxtReady`: favorites, then the open pack, then what is visible, up to `SOUND_PRELOAD_BUDGET_MS`
+  (180 s of audio, about 10 MB decoded per 30 s); the rest loads on the first tap (card shows «Cargando», a second tap cancels). Progress is read with
+  `useRafFn` only while something plays. `SoundGlobalBar` is a compact bar in the header's top-right corner from `lg` (pinned `fixed` at the top centre of the content column once its header anchor scrolls under the top bar; `useIntersectionObserver`) and docked at the bottom above the floating bar below `lg` (publishes `--mobile-dock-h`, see Mobile navigation), with no visible title (region «Reproducción global»): Pause / Resume, Stop, volume, separator and «Subir sonido» (emits `upload`). Global Pause / Resume is **one** button: Pause while anything plays (remembers what it froze in
+  `pausedByGlobal`), Resume otherwise (only that; disabled when there is nothing, with the reason «No hay sonidos sonando ni en pausa» as `sr-only`);
+  Stop resets everything; the slider has no visible label (`aria-label` «Volumen global») and its percentage is an `aria-hidden` bubble over
+  the thumb, shown only while dragging or with keyboard focus; the volume is `Howler.volume` stored in `useLocalStorage('soundboard-volume', 0.7,
+  { initOnMounted: true })`. A load error marks the card (retry unloads and loads again) and refreshes the list at most once per 5 s (the file may be
+  in the trash). Cards are text only (no images); the icon tile tone comes from `categoryTone` (never `warning`/`error`), the waveform is decorative
+  (`waveformBars(id)`), and the playing state is text + icon + colour. Selection uses `ui/SelectionBar` («Agregar a pack», «Quitar del pack» inside a
+  pack, «Eliminar») and is pruned to what is visible. **Calendar link**: `work_day_materials.sound_collection_id` (cascade, per-day partial unique
+  index) and the one-reference CHECK over four columns; `soundCollectionIds` in `workDayInput` defaults to `[]`; the detail batch has 10 reads (packs with
+  a count of visible sounds and their sound names); the form's «Sonidos» tab loads `/api/soundboard/packs`; the detail lists the sounds (no per-sound
+  link) and «Abrir en el soundboard» goes to `/soundboard?pack=<id>`. Search: area `soundboard` (`sound`, `pack`), and «Global» also lists sounds
+  (with the «Audio» tag) and packs (only with no tag) from the same full lists. Component tests mock `howler` with `vi.mock('howler', …)`; e2e
+  (`test/e2e/soundboard.spec.ts`) upload `test/fixtures/files/audio.wav` and play it for real.
 - `/pendiente` watches the account (change `cuenta-aprobada-en-vivo`): `useAccountWatch` (used only by that page) polls `GET /api/me`
   through `useApi()` every `POLL_INTERVAL_MS` (5 s) with the tab visible and every `ACCOUNT_WATCH_HIDDEN_MS` (30 s) hidden (the tab title is
   the signal for someone in another app), never offline, at once when the tab or the network returns, and not on mount. It polls only
@@ -488,7 +529,7 @@ Never print or commit their values.
   No e-mail or other notification, no server change. Component tests fake only `setInterval`/`clearInterval` and must `unmount()`.
 - Mobile navigation (change `mobile-bottom-navigation`): below `lg` there is no top header and no side menu. `AppTopbar` is **one** `<header>` (one «Abrir menú»,
   one search; never render a second copy): `fixed inset-x-3`, rounded, above the bottom safe area below `lg`, and the usual `lg:sticky lg:top-0 lg:h-16` from `lg`.
-  It publishes `--mobile-nav-h` (its `offsetHeight` + resting bottom offset, in px) on `<html>` **only below `lg`**; `globals.css` holds the SSR fallback
+  It publishes `--mobile-bar-h` (its `offsetHeight` + resting bottom offset, in px) and `--mobile-nav-h` = `calc(<that> + var(--mobile-dock-h, 0px))` on `<html>` **only below `lg`** (`--mobile-dock-h` is a page bar docked right above it, today only the Soundboard's `SoundGlobalBar`, which sets and removes it itself; so every consumer of `--mobile-nav-h` stacks above both, and anything that needs the bar alone reads `--mobile-bar-h`); `globals.css` holds the SSR fallback
   (`calc(4rem + max(0.75rem, env(safe-area-inset-bottom)))`) and the `0px` that wins from `lg`, plus `--app-header-h` (`0px` / `4rem`). While the search is focused it
   also sets `--keyboard-inset` on itself from `window.visualViewport`, so the bar rises above a virtual keyboard (not while unfocused: pinch-zoom shrinks the visual
   viewport too); that inset is **not** part of `--mobile-nav-h`. **Bottom stack below `lg`** (gap `0.5rem`; from `lg` nothing changed: trays `bottom-4 right-4 w-96`,

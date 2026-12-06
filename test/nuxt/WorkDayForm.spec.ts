@@ -33,6 +33,7 @@ beforeEach(async () => {
   mockApi('GET', '/api/calendario/miembros', { items: members })
   mockApi('GET', '/api/songs/collections', { items: [{ id: 'c1', name: 'Domingo' }, { id: 'c2', name: 'Ensayo' }] })
   mockApi('GET', '/api/youtube/playlists', { items: [{ id: 'p1', name: 'Entrada' }] })
+  mockApi('GET', '/api/soundboard/packs', { items: [{ id: 'k1', name: 'Juegos de hoy' }] })
   mockApi('GET', '/api/folders/tree', [
     { id: 'f2', name: 'Navidad', parentId: 'f1' },
     { id: 'f1', name: 'Eventos', parentId: null },
@@ -83,7 +84,7 @@ describe('WorkDayForm — agendar', () => {
     expect(wrapper.find('select').exists()).toBe(false)
     expect(times(wrapper)).toHaveLength(2)
     // El material no se pide con el formulario.
-    expect(calls.some(call => ['/api/songs/collections', '/api/youtube/playlists', '/api/folders/tree'].includes(call.url))).toBe(false)
+    expect(calls.some(call => ['/api/songs/collections', '/api/youtube/playlists', '/api/folders/tree', '/api/soundboard/packs'].includes(call.url))).toBe(false)
     wrapper.unmount()
   })
 
@@ -237,6 +238,10 @@ describe('WorkDayForm — agendar', () => {
     await tab(wrapper, 'YouTube').trigger('click')
     await flush(10)
     await checkbox(wrapper, 'Entrada').setValue(true)
+    // Cuarto tipo de material: los packs de sonidos.
+    await tab(wrapper, 'Sonidos').trigger('click')
+    await flush(10)
+    await checkbox(wrapper, 'Juegos de hoy').setValue(true)
     await wrapper.get('form').trigger('submit')
     await flush(15)
     expect(posted()).toEqual({
@@ -250,6 +255,7 @@ describe('WorkDayForm — agendar', () => {
       songCollectionIds: [],
       youtubePlaylistIds: ['p1'],
       folderIds: [],
+      soundCollectionIds: ['k1'],
     })
     expect(toasts()).toContain('Se agendó «Conferencia»')
     // Con el formulario lleno, pero ya guardado: sale sin preguntar, a la fecha del día guardado.
@@ -388,6 +394,7 @@ describe('WorkDayForm — editar', () => {
         songCollectionIds: ['c1'],
         youtubePlaylistIds: [],
         folderIds: ['f1'],
+        soundCollectionIds: [],
       },
     })
     expect(toasts()).toContain('Se guardaron los cambios de «Servicio de jóvenes»')

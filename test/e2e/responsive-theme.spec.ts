@@ -8,7 +8,7 @@ import { createPage, setup } from '@nuxt/test-utils/e2e'
 import type { BrowserContext, Locator, Page } from 'playwright-core'
 import { afterAll, describe, expect, it } from 'vitest'
 import { ALLOWED_TYPES, getExtension } from '../../shared/constants/files'
-import { E2E_URL, email, ensureAccount, login, profileUserId, routeYoutubeEmbed, routeYoutubeThumbnails, runId, seedFolder, setProfile, signedInAs, testSql, viewports, waitForHydration } from './setup/fixtures'
+import { E2E_URL, email, ensureAccount, fixture, login, profileUserId, routeYoutubeEmbed, routeYoutubeThumbnails, runId, seedFolder, setProfile, signedInAs, testSql, viewports, waitForHydration } from './setup/fixtures'
 
 await setup({ host: E2E_URL, browser: true })
 
@@ -225,6 +225,8 @@ const PRIVATE_ROUTES = [
   '/peticiones', '/peticiones/generaciones/:id',
   // Calendario (cambio calendario-dias-de-trabajo): `:id` es un día de trabajo sembrado en esta corrida.
   '/calendario', '/calendario/nuevo', '/calendario/:id/editar',
+  // Panel de sonidos (cambio soundboard).
+  '/soundboard',
 ]
 const PUBLIC_ROUTES = ['/login', '/registro', '/recuperar', '/restablecer', '/upload', '/acceso-denegado']
 const PENDING_ROUTES = ['/pendiente']
@@ -322,6 +324,12 @@ function pagePool(create: (viewport: Viewport) => Promise<Page>) {
       let entry = open.get(viewport)
       if (!entry) {
         const page = await create(viewport)
+        // El panel de sonidos precarga el audio con XHR (howler) y otras pruebas siembran sonidos sin bytes en el bucket
+        // (soundboard, performance): ese audio se sirve desde el fixture para que un 404 ajeno a este recorrido (diseño,
+        // tema, foco, consola) no lo haga fallar. Las imágenes (`<img>`) siguen yendo al servidor.
+        await page.route('**/api/files/*/content', route => ['xhr', 'fetch'].includes(route.request().resourceType())
+          ? route.fulfill({ path: fixture('audio.wav'), contentType: 'audio/wav' })
+          : route.continue())
         entry = { page, errors: trackErrors(page) }
         open.set(viewport, entry)
       }
@@ -483,13 +491,13 @@ describe('US9 · recorrido de rutas (T151)', () => {
 
       for (const theme of THEMES) {
         await page.context().addCookies([{ name: 'cloudy-theme', value: theme, url: E2E_URL }])
-        // El último enlace del menú de la administradora es Canciones.
-        for (const [path, current] of [['/', null], ['/canciones', 'page']] as const) {
+        // El último enlace del menú de la administradora es Soundboard.
+        for (const [path, current] of [['/', null], ['/soundboard', 'page']] as const) {
           await page.goto(`${E2E_URL}${path}`)
           await waitForHydration(page)
           const ring = await ringOnLastLink()
           expectRing(ring, `${path} · ${theme}`)
-          expect(ring!.label).toBe('Canciones')
+          expect(ring!.label).toBe('Soundboard')
           expect(ring!.current).toBe(current)
         }
       }

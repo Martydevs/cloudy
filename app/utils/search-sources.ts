@@ -11,6 +11,8 @@ import type {
   PrayerRequest,
   SongCollection,
   SongHistoryPage,
+  SoundList,
+  SoundPackList,
   Submission,
   TrashItem,
   UsersPage,
@@ -23,6 +25,7 @@ import { formatDate, formatDateTime } from './dates'
 import type { SearchAreaId, SearchCategoryId } from './search-areas'
 import { DRIVE_CATEGORIES, formatDriveKinds } from './search-areas'
 import { matchesText } from './search-text'
+import { soundMatches } from '#shared/validation/soundboard'
 import { localDate } from './work-calendar'
 
 export interface SearchHit {
@@ -108,6 +111,31 @@ function driveHits(body: { folders: (FolderItem & { path?: string[] })[], files:
 
 const driveKinds = (categories: SearchCategoryId[]) => formatDriveKinds(categories)
 
+/**
+ * Sonidos y packs del panel de sonidos: las listas llegan completas (como mucho 300 sonidos) y se filtran aquí, sin
+ * distinguir mayúsculas ni acentos, como la propia página. `global`: en «Global» los resultados abren `/soundboard`.
+ */
+function soundboardSources(global: boolean): SearchSource[] {
+  return [
+    {
+      id: global ? 'drive-sonidos' : 'soundboard',
+      label: 'Sonidos',
+      // En «Global» la etiqueta «Audio» del drive también los muestra.
+      categories: global ? ['audio'] : ['sound'],
+      load: request => localPage(request, '/api/soundboard/sonidos', {}, items<SoundList['items'][number]>, s => soundMatches(request.q, s.name, s.category),
+        s => hit('sound', s.id, s.name, { detail: s.category, reveal: true, ...(global ? { to: '/soundboard' } : {}) })),
+    },
+    {
+      id: global ? 'drive-packs' : 'soundboard-packs',
+      label: 'Packs',
+      // En «Global» no hay etiqueta de packs: aparecen solo sin etiquetas elegidas.
+      categories: global ? [] : ['pack'],
+      load: request => localPage(request, '/api/soundboard/packs', {}, items<SoundPackList['items'][number]>, p => soundMatches(request.q, p.name),
+        p => hit('pack', p.id, p.name, { detail: `${p.itemCount} ${p.itemCount === 1 ? 'sonido' : 'sonidos'}`, to: `/soundboard?pack=${p.id}` })),
+    },
+  ]
+}
+
 const SOURCES: Record<SearchAreaId, SearchSource[]> = {
   drive: [{
     id: 'drive',
@@ -120,7 +148,7 @@ const SOURCES: Record<SearchAreaId, SearchSource[]> = {
       })
       return { hits: driveHits(body, true), cursor: body.nextCursor }
     },
-  }],
+  }, ...soundboardSources(true)],
   archivos: [{
     id: 'archivos',
     label: 'En esta carpeta',
@@ -256,6 +284,7 @@ const SOURCES: Record<SearchAreaId, SearchSource[]> = {
       }
     },
   }],
+  soundboard: soundboardSources(false),
   find: [],
 }
 

@@ -134,6 +134,13 @@
       "when": 1796345756140,
       "tag": "0018_search_trigram_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796415726981,
+      "tag": "0019_soundboard",
+      "breakpoints": true
     }
   ]
 }

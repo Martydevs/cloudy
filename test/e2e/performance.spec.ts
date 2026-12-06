@@ -153,6 +153,26 @@ const median = (values: number[]) => {
 type Annotate = TestContext['annotate']
 
 /**
+ * JS inicial de una ruta en KB gzip: los módulos que la página ejecuta al abrir (script de entrada + `modulepreload`), no los
+ * `prefetch` de los `Lazy*` ni los `import()` posteriores. No depende de la red simulada: se reporta aunque luego falle el LCP.
+ */
+async function initialJsKb(p: Page, path: string, annotate: Annotate): Promise<number> {
+  await p.goto(`${E2E_URL}${path}`)
+  await waitForHydration(p)
+  const urls = await p.evaluate(() => [...new Set([
+    ...[...document.querySelectorAll<HTMLScriptElement>('script[type="module"][src]')].map(s => s.src),
+    ...[...document.querySelectorAll<HTMLLinkElement>('link[rel="modulepreload"][href]')].map(l => l.href),
+  ])])
+  let gzip = 0
+  for (const url of urls) gzip += gzipSync(Buffer.from(await (await fetch(url)).arrayBuffer())).byteLength
+  const kb = Math.round(gzip / 1024)
+  await annotate(`${path}: JS inicial ${kb} KB gzip en ${urls.length} módulos`, 'perf')
+  process.stdout.write(`[perf] ${path} · JS inicial ${kb} KB gzip en ${urls.length} módulos\n`)
+  expect(urls.length).toBeGreaterThan(0)
+  return kb
+}
+
+/**
  * Los números se anotan en la prueba (el reporter los muestra también cuando pasa) y se escriben
  * directo a stdout: `console.*` dentro del worker puede quedar oculto para las pruebas que pasan.
  */
@@ -261,20 +281,8 @@ describe('Constitución I · Web Vitals en móvil 4G (T155)', () => {
     for (let i = 0; i < 12; i++) {
       await seedPrayerRequest(owner, { senderName: `Perf ${i + 1} ${runId()}`, reviewedAt: new Date(Date.now() - i * 1000) })
     }
-    // JS inicial primero (no depende de la red simulada): los módulos que la página ejecuta al abrir (script de entrada +
-    // `modulepreload`), no los `prefetch` de los `Lazy*`. Así se reporta aunque luego falle el LCP.
-    await p.goto(`${E2E_URL}/peticiones`)
-    await waitForHydration(p)
-    const urls = await p.evaluate(() => [...new Set([
-      ...[...document.querySelectorAll<HTMLScriptElement>('script[type="module"][src]')].map(s => s.src),
-      ...[...document.querySelectorAll<HTMLLinkElement>('link[rel="modulepreload"][href]')].map(l => l.href),
-    ])])
-    let gzip = 0
-    for (const url of urls) gzip += gzipSync(Buffer.from(await (await fetch(url)).arrayBuffer())).byteLength
-    const kb = Math.round(gzip / 1024)
-    await annotate(`/peticiones: JS inicial ${kb} KB gzip en ${urls.length} módulos`, 'perf')
-    process.stdout.write(`[perf] /peticiones · JS inicial ${kb} KB gzip en ${urls.length} módulos\n`)
-    expect(urls.length).toBeGreaterThan(0)
+    // JS inicial primero (no depende de la red simulada).
+    const kb = await initialJsKb(p, '/peticiones', annotate)
     expect(kb, `/peticiones: ${kb} KB de JS inicial`).toBeLessThanOrEqual(JS_BUDGET_KB)
 
     // Con fotos: solo se reporta (excepción aceptada). CLS sí se afirma: las cajas de las fotos tienen proporción fija.
@@ -285,6 +293,30 @@ describe('Constitución I · Web Vitals en móvil 4G (T155)', () => {
     await p.route('**/api/files/*/content', route => route.abort())
     try {
       await audit('/peticiones', annotate)
+    }
+    finally {
+      await p.unroute('**/api/files/*/content')
+    }
+  })
+
+  // Panel de sonidos: tarjetas de solo texto (sin imágenes) que llegan con el SSR; howler y los diálogos son trozos aparte, así
+  // que el JS inicial no los incluye. La precarga del audio empieza después de hidratar: aquí se corta (los sonidos sembrados
+  // no tienen bytes) para medir solo la página.
+  it('/soundboard con 40 sonidos en 5 categorías', async ({ annotate }) => {
+    const p = await throttledPage()
+    const owner = await profileUserId(email(ADMIN))
+    const folderId = await seedFolder(`Soundboard perf ${runId()}`, owner)
+    const fileIds = await seedFiles(owner, folderId, 40, `Sonido ${runId()}`)
+    await testSql()`
+      INSERT INTO sounds (name, category, file_id, duration_ms, created_by)
+      SELECT 'Efecto ' || n, 'Categoría ' || (n % 5), id, 1000 + n * 100, ${owner}
+      FROM unnest(${fileIds}::uuid[]) WITH ORDINALITY AS t(id, n)
+    `
+    const kb = await initialJsKb(p, '/soundboard', annotate)
+    expect(kb, `/soundboard: ${kb} KB de JS inicial`).toBeLessThanOrEqual(JS_BUDGET_KB)
+    await p.route('**/api/files/*/content', route => route.abort())
+    try {
+      await audit('/soundboard', annotate)
     }
     finally {
       await p.unroute('**/api/files/*/content')

@@ -129,6 +129,7 @@ describe('workDayInput', () => {
         songCollectionIds: [],
         youtubePlaylistIds: [],
         folderIds: [],
+        soundCollectionIds: [],
       },
     })
   })
@@ -165,6 +166,13 @@ describe('workDayInput', () => {
     expect(errorsOf(day({ memberIds: many(WORK_DAY_MAX_MEMBERS + 1) }))).toEqual({ memberIds: CALENDAR_MESSAGES.membersMax })
     const ids = Array.from({ length: WORK_DAY_MAX_MATERIALS + 1 }, (_, i) => `${UUID.slice(0, -2)}${String(i).padStart(2, '0')}`)
     expect(errorsOf(day({ folderIds: ids }))).toEqual({ folderIds: CALENDAR_MESSAGES.materialsMax })
+    expect(errorsOf(day({ soundCollectionIds: ids }))).toEqual({ soundCollectionIds: CALENDAR_MESSAGES.materialsMax })
+  })
+
+  it('los packs de sonidos son un cuarto tipo de material, vacío si no se envía (clientes anteriores siguen sirviendo)', () => {
+    expect(workDayInput(day({ soundCollectionIds: [UUID2, UUID2] }))).toMatchObject({ ok: true, data: { soundCollectionIds: [UUID2] } })
+    expect(workDayInput(day())).toMatchObject({ ok: true, data: { soundCollectionIds: [] } })
+    expect(errorsOf(day({ soundCollectionIds: ['x'] }))).toEqual({ soundCollectionIds: 'Identificador no válido' })
   })
 
   it('rechaza listas con forma o ids inválidos', () => {

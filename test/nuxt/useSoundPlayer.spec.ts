@@ -1,0 +1,295 @@
+// Reproductor del panel de sonidos con howler simulado: una instancia por sonido, varios a la vez, pausa / reanudar /
+// detener globales, «nada que reanudar», volumen recordado en el navegador, error con reintento, precarga con presupuesto
+// y que al desmontar la página todo se detenga y se libere.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h, nextTick } from 'vue'
+import { mountSuspended } from '@nuxt/test-utils/runtime'
+import { SOUND_PRELOAD_BUDGET_MS } from '#shared/constants/soundboard'
+import type { PlayableSound } from '~/composables/useSoundPlayer'
+
+const fake = vi.hoisted(() => {
+  type Options = Record<string, ((...args: unknown[]) => void) | unknown>
+  const howls: FakeHowl[] = []
+  class FakeHowl {
+    options: Options
+    loadState: 'unloaded' | 'loading' | 'loaded' = 'unloaded'
+    sounds = new Map<number, { playing: boolean, seek: number }>()
+    queue: (() => void)[] = []
+    nextId = 1
+    unloaded = false
+    constructor(options: Options) {
+      this.options = options
+      if (options.preload) this.loadState = 'loading'
+      howls.push(this)
+    }
+
+    private emit(name: string, ...args: unknown[]) {
+      (this.options[name] as ((...a: unknown[]) => void) | undefined)?.(...args)
+    }
+
+    get src() {
+      return (this.options.src as string[])[0]
+    }
+
+    state() {
+      return this.loadState
+    }
+
+    /** La descarga y decodificación terminaron: corre lo que esperaba. */
+    finishLoad() {
+      this.loadState = 'loaded'
+      this.emit('onload')
+      for (const run of this.queue.splice(0)) run()
+    }
+
+    failLoad() {
+      this.loadState = 'unloaded'
+      this.emit('onloaderror', 0, 'x')
+    }
+
+    play(id?: number) {
+      const sid = id ?? this.nextId++
+      const run = () => {
+        this.sounds.set(sid, { playing: true, seek: this.sounds.get(sid)?.seek ?? 0 })
+        this.emit('onplay', sid)
+      }
+      if (this.loadState !== 'loaded') {
+        this.loadState = 'loading'
+        this.queue.push(run)
+      }
+      else run()
+      return sid
+    }
+
+    pause(id: number) {
+      const sound = this.sounds.get(id)
+      if (sound) sound.playing = false
+    }
+
+    stop(id: number) {
+      if (this.loadState !== 'loaded') {
+        this.queue.push(() => this.stop(id))
+        return
+      }
+      this.sounds.set(id, { playing: false, seek: 0 })
+      this.emit('onstop', id)
+    }
+
+    seek(id: number) {
+      return this.sounds.get(id)?.seek ?? 0
+    }
+
+    /** Avanza o termina un sonido. */
+    advance(id: number, seconds: number) {
+      this.sounds.get(id)!.seek = seconds
+    }
+
+    end(id: number) {
+      this.sounds.set(id, { playing: false, seek: 0 })
+      this.emit('onend', id)
+    }
+
+    unload() {
+      this.unloaded = true
+    }
+  }
+  return { howls, FakeHowl, Howler: { volume: vi.fn() } }
+})
+
+vi.mock('howler', () => ({ Howl: fake.FakeHowl, Howler: fake.Howler }))
+
+const sound = (id: string, durationMs = 4000): PlayableSound => ({ id, name: `Sonido ${id}`, fileId: `file-${id}`, extension: 'mp3', durationMs })
+const howlOf = (id: string) => fake.howls.find(howl => howl.src === `/api/files/file-${id}/content`)!
+/** Deja correr las promesas (carga dinámica de howler) y los watchers. */
+const settle = async () => {
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 0))
+  await nextTick()
+}
+
+let player: ReturnType<typeof useSoundPlayer>
+
+beforeEach(() => {
+  fake.howls.length = 0
+  fake.Howler.volume.mockClear()
+  localStorage.clear()
+  player = useSoundPlayer()
+  player.dispose()
+})
+
+afterEach(() => {
+  player.dispose()
+})
+
+describe('reproducir', () => {
+  it('carga al primer toque, muestra «cargando» y suena al terminar de cargar, con el formato de la extensión', async () => {
+    await player.toggle(sound('a'))
+    const howl = howlOf('a')
+    expect(howl.options).toMatchObject({ html5: false, preload: false, format: ['mp3'] })
+    expect(player.statusOf('a')).toBe('loading')
+    howl.finishLoad()
+    expect(player.statusOf('a')).toBe('playing')
+    expect(player.state.value.announcement).toBe('Reproduciendo Sonido a')
+  })
+
+  it('el mismo botón pausa y reanuda la misma instancia; dos sonidos suenan a la vez', async () => {
+    await player.toggle(sound('a'))
+    howlOf('a').finishLoad()
+    await player.toggle(sound('b'))
+    howlOf('b').finishLoad()
+    expect([player.statusOf('a'), player.statusOf('b')]).toEqual(['playing', 'playing'])
+
+    await player.toggle(sound('a'))
+    expect(player.statusOf('a')).toBe('paused')
+    await player.toggle(sound('a'))
+    expect(player.statusOf('a')).toBe('playing')
+    // Una sola instancia: reanudar no crea otra.
+    expect([...howlOf('a').sounds.keys()]).toEqual([1])
+  })
+
+  it('al terminar vuelve a reposo, listo para sonar otra vez', async () => {
+    await player.toggle(sound('a'))
+    const howl = howlOf('a')
+    howl.finishLoad()
+    howl.end(1)
+    expect(player.statusOf('a')).toBe('idle')
+    expect(player.anyActive.value).toBe(false)
+    await player.toggle(sound('a'))
+    expect(player.statusOf('a')).toBe('playing')
+  })
+
+  it('tocar mientras carga cancela', async () => {
+    await player.toggle(sound('a'))
+    await player.toggle(sound('a'))
+    howlOf('a').finishLoad()
+    expect(player.statusOf('a')).toBe('idle')
+  })
+
+  it('el avance se lee de howler mientras suena', async () => {
+    await player.toggle(sound('a'))
+    const howl = howlOf('a')
+    howl.finishLoad()
+    howl.advance(1, 3.2)
+    await vi.waitFor(() => expect(player.positionOf('a')).toBe(3200))
+  })
+})
+
+describe('controles globales', () => {
+  async function playing(...ids: string[]) {
+    for (const id of ids) {
+      await player.toggle(sound(id))
+      howlOf(id).finishLoad()
+    }
+  }
+
+  it('Pausa congela todo lo que suena y Reproducir reanuda solo eso', async () => {
+    await playing('a', 'b', 'c')
+    await player.toggle(sound('c'))
+    await player.pauseAll()
+    expect(['a', 'b', 'c'].map(player.statusOf)).toEqual(['paused', 'paused', 'paused'])
+    expect([...player.state.value.pausedByGlobal].sort()).toEqual(['a', 'b'])
+    expect(player.canResume.value).toBe(true)
+
+    await player.resumeAll()
+    expect(['a', 'b', 'c'].map(player.statusOf)).toEqual(['playing', 'playing', 'paused'])
+    expect(player.canResume.value).toBe(false)
+  })
+
+  it('sin nada en pausa, Reproducir no empieza nada', async () => {
+    await playing('a')
+    howlOf('a').end(1)
+    expect(player.canResume.value).toBe(false)
+    await player.resumeAll()
+    expect(player.statusOf('a')).toBe('idle')
+  })
+
+  it('Detener silencia lo que suena y lo que está en pausa y vuelve todo a reposo', async () => {
+    await playing('a', 'b')
+    await player.pauseAll()
+    await playing('c')
+    await player.stopAll()
+    expect(['a', 'b', 'c'].map(player.statusOf)).toEqual(['idle', 'idle', 'idle'])
+    expect(player.canResume.value).toBe(false)
+    expect(player.anyActive.value).toBe(false)
+    expect(player.state.value.announcement).toBe('Se detuvieron todos los sonidos')
+  })
+
+  it('un sonido que termina o se borra deja la lista de pausados', async () => {
+    await playing('a', 'b')
+    await player.pauseAll()
+    player.forget(['a'])
+    await settle()
+    expect(player.state.value.pausedByGlobal).toEqual(['a'])
+    expect(howlOf('b').unloaded).toBe(true)
+  })
+})
+
+describe('volumen', () => {
+  it('se aplica a howler y se recuerda en el navegador', async () => {
+    await player.toggle(sound('a'))
+    await settle()
+    expect(fake.Howler.volume).toHaveBeenLastCalledWith(0.7)
+    player.volume.value = 0.4
+    await settle()
+    expect(fake.Howler.volume).toHaveBeenLastCalledWith(0.4)
+    expect(localStorage.getItem('soundboard-volume')).toBe('0.4')
+
+    const Probe = defineComponent({ setup: () => ({ volume: useSoundPlayer().volume }), render: () => h('div') })
+    const wrapper = await mountSuspended(Probe)
+    await settle()
+    expect((wrapper.vm as unknown as { volume: number }).volume).toBe(0.4)
+  })
+})
+
+describe('errores', () => {
+  it('si el audio no carga, la tarjeta queda en error, la página puede refrescar la lista y el reintento vuelve a cargarlo', async () => {
+    const refresh = vi.fn()
+    player.onLoadError(refresh)
+    await player.toggle(sound('a'))
+    howlOf('a').failLoad()
+    expect(player.statusOf('a')).toBe('error')
+    expect(refresh).toHaveBeenCalledTimes(1)
+
+    await player.toggle(sound('b'))
+    howlOf('b').finishLoad()
+    expect(player.statusOf('b')).toBe('playing')
+
+    await player.retry(sound('a'))
+    const retried = fake.howls.filter(howl => howl.src === '/api/files/file-a/content')
+    expect(retried).toHaveLength(2)
+    expect(retried[0]!.unloaded).toBe(true)
+    retried[1]!.finishLoad()
+    expect(player.statusOf('a')).toBe('playing')
+    player.onLoadError(null)
+  })
+})
+
+describe('precarga', () => {
+  it('precarga en el orden dado hasta el presupuesto y salta lo que no cabe', () => {
+    const big = SOUND_PRELOAD_BUDGET_MS - 10_000
+    player.preload([sound('fav', big), sound('x', 20_000), sound('y', 5_000), sound('fav', big)])
+    return settle().then(() => {
+      expect(fake.howls.map(howl => [howl.src, howl.options.preload])).toEqual([
+        ['/api/files/file-fav/content', true],
+        ['/api/files/file-y/content', true],
+      ])
+      // Lo ya precargado cuenta: no queda presupuesto para otro de 6 s.
+      player.preload([sound('z', 6_000)])
+      return settle()
+    }).then(() => expect(fake.howls).toHaveLength(2))
+  })
+})
+
+describe('al salir de la página', () => {
+  it('la página dueña detiene y libera todo al desmontarse', async () => {
+    const Page = defineComponent({ setup: () => ({ player: useSoundPlayer({ owner: true }) }), render: () => h('div') })
+    const wrapper = await mountSuspended(Page)
+    const owned = (wrapper.vm as unknown as { player: typeof player }).player
+    await owned.toggle(sound('a'))
+    howlOf('a').finishLoad()
+    expect(owned.statusOf('a')).toBe('playing')
+    wrapper.unmount()
+    await settle()
+    expect(howlOf('a').unloaded).toBe(true)
+    expect(player.statusOf('a')).toBe('idle')
+  })
+})

@@ -77,8 +77,9 @@ describe('barra flotante bajo lg', () => {
     })
     expect(contentEnd).toBeLessThanOrEqual(after.y)
 
-    // El alto publicado es el que la barra ocupa desde el borde inferior.
-    const published = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mobile-nav-h')))
+    // El alto publicado es el que la barra ocupa desde el borde inferior (`--mobile-nav-h` le suma la barra anclada de una
+    // página, como la del Soundboard; aquí no hay).
+    const published = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mobile-bar-h')))
     expect(Math.abs(published - (viewports.phone.height - after.y))).toBeLessThanOrEqual(1)
     await page.close()
   })
@@ -273,7 +274,12 @@ describe('menú móvil en la hoja inferior', () => {
     }).toBe(viewports.phone.height)
     const panel = await box(sheet(page).locator('.modal-box'))
     expect(panel.y).toBeGreaterThan(0)
-    expect(Math.round(panel.width)).toBe(viewports.phone.width)
+    // Todo el ancho disponible: la hoja ocupa su diálogo de lado a lado. Con la página desplazable daisyUI reserva el canal
+    // de la barra de desplazamiento mientras el modal está abierto (`scrollbar-gutter: stable`: 15 px en Chromium de
+    // escritorio, 0 en teléfonos, con barras superpuestas), y `clientWidth` no lo refleja: se compara con el diálogo.
+    const dialog = await sheet(page).evaluate(el => el.getBoundingClientRect().width)
+    expect(Math.round(panel.width)).toBe(Math.round(dialog))
+    expect(dialog).toBeGreaterThanOrEqual(viewports.phone.width - 16)
     expect(await overflow(page)).toBeLessThanOrEqual(0)
 
     // Secciones del rol, con su alto táctil, y solo la actual marcada.

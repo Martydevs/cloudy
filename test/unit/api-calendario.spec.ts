@@ -40,11 +40,11 @@ const body = (changes: Record<string, unknown> = {}) => ({
 })
 
 /** Respuestas de la comprobación previa: cuentas activas, el día (al editar), sus miembros, sus rangos y lo que existe del material. */
-const checks = ({ active = ['u1', 'u2'], day = [] as unknown[], current = [] as string[], slots = [] as string[], collections = [UUID2], playlists = [] as string[], folders = [UUID3] } = {}) => [
-  active.map(id => ({ id })), day, current.map(id => ({ id })), slots.map(id => ({ id })), collections.map(id => ({ id })), playlists.map(id => ({ id })), folders.map(id => ({ id })),
+const checks = ({ active = ['u1', 'u2'], day = [] as unknown[], current = [] as string[], slots = [] as string[], collections = [UUID2], playlists = [] as string[], folders = [UUID3], packs = [] as string[] } = {}) => [
+  active.map(id => ({ id })), day, current.map(id => ({ id })), slots.map(id => ({ id })), collections.map(id => ({ id })), playlists.map(id => ({ id })), folders.map(id => ({ id })), packs.map(id => ({ id })),
 ]
 /** Respuestas del detalle que devuelven crear y editar. */
-const detail = (row = detailRow()) => [[row], [slotRow()], [memberRow()], [], [], [], [], []]
+const detail = (row = detailRow()) => [[row], [slotRow()], [memberRow()], [], [], [], [], [], [], []]
 
 describe('consultas', () => {
   it('el conteo de adjuntos es una subconsulta que no cuenta carpetas en la papelera y nombra el día exterior completo', async () => {
@@ -68,7 +68,7 @@ describe('consultas', () => {
 
   it('las lecturas del material van agrupadas por tipo y ocultan las carpetas en la papelera', () => {
     installNitro([], { useDb: () => new QueryBuilder() })
-    const [collections, playlists, folders, songs, videos] = dayMaterialQueries(UUID).map(query => query.toSQL().sql)
+    const [collections, playlists, folders, songs, videos, packs, packSounds] = dayMaterialQueries(UUID).map(query => query.toSQL().sql)
     expect(collections).toContain('inner join "song_collections"')
     // Con join, drizzle califica la columna exterior de cada conteo.
     expect(collections).toContain('i.collection_id = "song_collections"."id"')
@@ -79,26 +79,33 @@ describe('consultas', () => {
     expect(songs).toContain('inner join "songs"')
     expect(songs).not.toContain('lyrics')
     expect(videos).toContain('inner join "youtube_videos"')
+    // Packs: el conteo y la lista de sonidos dejan fuera los sonidos cuyo audio está en la papelera.
+    expect(packs).toContain('inner join "sound_collections"')
+    expect(packs).toContain('i.collection_id = "sound_collections"."id" AND x.deleted_at IS NULL')
+    expect(packSounds).toContain('inner join "sounds"')
+    expect(packSounds).toContain('"files"."deleted_at" is null')
     // Lo elegido se comprueba con una consulta por tipo; la de carpetas ignora las que están en la papelera.
-    const existing = existingMaterialQueries({ songCollectionIds: [UUID], youtubePlaylistIds: [], folderIds: [UUID2] }).map(query => query.toSQL().sql)
-    expect(existing).toHaveLength(3)
+    const existing = existingMaterialQueries({ songCollectionIds: [UUID], youtubePlaylistIds: [], folderIds: [UUID2], soundCollectionIds: [UUID3] }).map(query => query.toSQL().sql)
+    expect(existing).toHaveLength(4)
     expect(existing[2]).toContain('"folders"."deleted_at" is null')
+    expect(existing[3]).toContain('from "sound_collections"')
   })
 
   it('missingMaterials: lo elegido que ya no existe', () => {
-    const refs = { songCollectionIds: [UUID], youtubePlaylistIds: [UUID2], folderIds: [UUID3] }
-    expect(missingMaterials(refs, [[{ id: UUID }], [{ id: UUID2 }], [{ id: UUID3 }]])).toEqual([])
-    expect(missingMaterials(refs, [[{ id: UUID }], [], []])).toEqual([UUID2, UUID3])
+    const refs = { songCollectionIds: [UUID], youtubePlaylistIds: [UUID2], folderIds: [UUID3], soundCollectionIds: [DAY2] }
+    expect(missingMaterials(refs, [[{ id: UUID }], [{ id: UUID2 }], [{ id: UUID3 }], [{ id: DAY2 }]])).toEqual([])
+    expect(missingMaterials(refs, [[{ id: UUID }], [], [], []])).toEqual([UUID2, UUID3, DAY2])
   })
 
   it('insertMaterialsQuery: una sentencia con todos los adjuntos, o ninguna', () => {
     const fake = installNitro()
-    expect(insertMaterialsQuery(UUID, { songCollectionIds: [], youtubePlaylistIds: [], folderIds: [] }, 'u9', created)).toBeNull()
-    insertMaterialsQuery(UUID, { songCollectionIds: [UUID2], youtubePlaylistIds: [UUID3], folderIds: [DAY2] }, 'u9', created)
+    expect(insertMaterialsQuery(UUID, { songCollectionIds: [], youtubePlaylistIds: [], folderIds: [], soundCollectionIds: [] }, 'u9', created)).toBeNull()
+    insertMaterialsQuery(UUID, { songCollectionIds: [UUID2], youtubePlaylistIds: [UUID3], folderIds: [DAY2], soundCollectionIds: [UUID] }, 'u9', created)
     expect(fake.calls.find(call => call.method === 'values')!.args[0]).toEqual([
       { workDayId: UUID, addedBy: 'u9', addedAt: created, songCollectionId: UUID2 },
       { workDayId: UUID, addedBy: 'u9', addedAt: created, youtubePlaylistId: UUID3 },
       { workDayId: UUID, addedBy: 'u9', addedAt: created, folderId: DAY2 },
+      { workDayId: UUID, addedBy: 'u9', addedAt: created, soundCollectionId: UUID },
     ])
   })
 
@@ -110,12 +117,16 @@ describe('consultas', () => {
       [{ refId: UUID3, name: 'Fotos', itemCount: null }],
       [...songs, { refId: 'otra', id: 'x', title: 'Ajena' }],
       [{ refId: UUID2, id: 'okShortVid1', title: 'Video' }],
+      [{ refId: DAY2, name: 'Juegos', itemCount: 2 }],
+      [{ refId: DAY2, id: 'snd-1', title: 'Aplausos' }, { refId: DAY2, id: 'snd-2', title: 'Fanfarria' }],
     )
     expect(materials.map(m => [m.type, m.refId, m.name, m.itemCount, m.items.length])).toEqual([
       ['song_collection', UUID, 'Domingo', 60, 50],
       ['youtube_playlist', UUID2, 'Entrada', 1, 1],
       ['folder', UUID3, 'Fotos', 0, 0],
+      ['sound_collection', DAY2, 'Juegos', 2, 2],
     ])
+    expect(materials[3]!.items).toEqual([{ id: 'snd-1', title: 'Aplausos' }, { id: 'snd-2', title: 'Fanfarria' }])
     expect(materials[0]!.items[0]).toEqual({ id: 's0', title: 'Canción 0' })
     expect(materials[1]!.items).toEqual([{ id: 'okShortVid1', title: 'Video' }])
   })
@@ -220,6 +231,8 @@ describe('GET /api/calendario/:id', () => {
       [{ refId: DAY2, name: 'Fotos', itemCount: 4 }],
       [{ refId: UUID2, id: 'song-1', title: 'Canción' }],
       [{ refId: UUID3, id: 'okShortVid1', title: 'Video 1' }, { refId: UUID3, id: 'okShortVid2', title: 'Video 2' }],
+      [{ refId: UUID, name: 'Juegos de hoy', itemCount: 1 }],
+      [{ refId: UUID, id: 'snd-1', title: 'Aplausos' }],
     ])
     const handler = await loadHandler('api/calendario/[id]/index.get.ts')
     const event = makeEvent({ params: { id: UUID } })
@@ -232,6 +245,7 @@ describe('GET /api/calendario/:id', () => {
         { type: 'song_collection', refId: UUID2, name: 'Domingo', itemCount: 1, items: [{ id: 'song-1', title: 'Canción' }] },
         { type: 'youtube_playlist', refId: UUID3, name: 'Entrada', itemCount: 2, items: [{ id: 'okShortVid1', title: 'Video 1' }, { id: 'okShortVid2', title: 'Video 2' }] },
         { type: 'folder', refId: DAY2, name: 'Fotos', itemCount: 4, items: [] },
+        { type: 'sound_collection', refId: UUID, name: 'Juegos de hoy', itemCount: 1, items: [{ id: 'snd-1', title: 'Aplausos' }] },
       ],
       createdBy: { userId: 'u9', name: 'Pastor', active: false },
       createdAt: created.toISOString(),
@@ -243,7 +257,7 @@ describe('GET /api/calendario/:id', () => {
   })
 
   it('404 si el día no existe o el id no es un uuid', async () => {
-    installNitro([[], [], [], [], [], [], [], []])
+    installNitro([[], [], [], [], [], [], [], [], [], []])
     const handler = await loadHandler('api/calendario/[id]/index.get.ts')
     const error = await expectStatus(Promise.resolve().then(() => handler(makeEvent({ params: { id: UUID } }))), 404)
     expect(error.message).toBe(CALENDAR_MESSAGES.notFound)
@@ -319,6 +333,32 @@ describe('POST /api/calendario', () => {
     expect(error.message).toBe(CALENDAR_MESSAGES.materialUnavailable)
     expect(error.data).toEqual({ code: 'material_unavailable', ids: [UUID3] })
     expect(fake.calls.some(call => call.method === 'insert')).toBe(false)
+  })
+
+  it('adjunta packs de sonidos como cuarto tipo de material; un pack que ya no existe responde 409 sin escribir', async () => {
+    vi.useFakeTimers({ now: created, toFake: ['Date'] })
+    let fake = installNitro([...checks({ packs: [DAY2] }), [], [], [], [], ...detail()])
+    const handler = await loadHandler('api/calendario/index.post.ts')
+    await handler(makeEvent({ auth: admin, body: body({ songCollectionIds: [], folderIds: [], soundCollectionIds: [DAY2] }) }))
+    const values = fake.calls.filter(call => call.method === 'values').map(call => call.args[0]) as Record<string, unknown>[]
+    const id = (values[0] as { id: string }).id
+    expect(values[3]).toEqual([{ workDayId: id, addedBy: 'u9', addedAt: created, soundCollectionId: DAY2 }])
+
+    fake = installNitro(checks({ packs: [] }))
+    const error = await expectStatus(Promise.resolve(handler(makeEvent({ auth: admin, body: body({ soundCollectionIds: [DAY2] }) }))), 409)
+    expect(error.data).toEqual({ code: 'material_unavailable', ids: [DAY2] })
+    expect(fake.calls.some(call => call.method === 'insert')).toBe(false)
+  })
+
+  it('borrar un pack quita su adjunto por cascada (el día se queda) y lo cuenta con el resto del material', async () => {
+    const { workDayMaterials } = await import('../../server/db/schema')
+    const { getTableConfig } = await import('drizzle-orm/pg-core')
+    const config = getTableConfig(workDayMaterials)
+    const fk = config.foreignKeys.find(key => key.reference().columns.some(column => column.name === 'sound_collection_id'))!
+    expect(fk.onDelete).toBe('cascade')
+    expect(sqlText(config.checks.find(check => check.name === 'work_day_materials_one_ref')!.value)).toContain('"sound_collection_id") = 1')
+    // El conteo de la lista y del calendario cuenta cada fila de material que no sea una carpeta en la papelera.
+    expect(sqlText(materialCountSql())).toContain('m.folder_id IS NULL OR f.deleted_at IS NULL')
   })
 
   it('si el material se borra justo antes de escribir, la clave foránea falla y responde 409; otros fallos se propagan', async () => {

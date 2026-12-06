@@ -1,0 +1,132 @@
+# Tasks
+
+## 1. Data and shared rules
+
+- [x] 1.1 `server/db/schema.ts`: `sounds`, `sound_favorites`, `sound_collections`, `sound_collection_items`,
+      `folders.system_key` (+ partial unique index), `work_day_materials.sound_collection_id` (FK cascade, per-day
+      partial unique index, index) and the CHECK over four columns; `bun run db:generate` creates `0019_soundboard`.
+      Verify: the generated SQL is additive except the CHECK replacement and `bun run typecheck` passes.
+- [x] 1.2 `shared/constants/soundboard.ts` (limits: name 60, category 40, 5 MB, 30 s, 300 sounds, 100 per pack, 180 s
+      preload budget, volume default) and `shared/validation/soundboard.ts` (`soundInput`, `soundTrashInput`,
+      `soundPackInput`, `normalizeCategory`, `categoryKey`, `categoryTone`, `waveformBars`, `formatSoundTime`).
+      Verify: `test/unit/validation-soundboard.spec.ts` covers limits, accent/case-insensitive category match, stable tone
+      and waveform, time formatting.
+- [x] 1.3 `shared/permissions.ts`: action `sounds.moderate` (admin-only); `shared/types/api.ts`: `Sound`, `SoundPack`,
+      `SoundTrashResult`, `WorkDayMaterial` gains `'sound_collection'`; `shared/constants/calendar.ts` and
+      `shared/validation/calendar.ts`: material type and `soundCollectionIds` (default `[]`).
+      Verify: `permissions.spec.ts` and `validation-calendar.spec.ts` updated and green.
+- [ ] 1.4 **For a person**: `bun run db:migrate` (development) before the browser checks; `bun run db:migrate:prod`
+      (production) before the deploy. The test branch is migrated by `bun run test:e2e` itself.
+      Development: applied (checked 2026-12-04: table `sounds` exists, 21 migrations recorded). Production: still pending.
+- [x] 1.5 Verification: `bun run typecheck`, `bun run test:unit`.
+
+## 2. Server
+
+- [x] 2.1 `server/utils/sounds.ts`: `ensureSoundboardFolder`, `listSounds(userId)` (files not in the trash, `isFavorite`
+      by `EXISTS`), `registerSound` (one-statement checks of D2, category reuse, 300 cap), `trashSounds` (author or
+      `sounds.moderate`, `trashFileOps`, `{ trashed, skipped }`), `setFavorite` / `clearFavorite`.
+      Verify: `test/unit/api-soundboard.spec.ts` covers 409 `sound_invalid`, 409 `soundboard_full`, 403, skipped ids,
+      idempotent favorites, trashed sounds hidden.
+- [x] 2.2 `server/utils/sound-collections.ts`: list with `itemCount` + `soundIds`, create, rename, delete, add and
+      remove sounds (author or `sounds.moderate`; trashed sounds excluded from counts).
+      Verify: `api-soundboard.spec.ts` covers permissions, counts and cascade expectations.
+- [x] 2.3 Endpoints under `server/api/soundboard/`: `carpeta.post`, `sonidos.get` / `.post`, `sonidos/papelera.post`,
+      `sonidos/[id]/favorito.put` / `.delete`, `packs.get` / `.post`, `packs/[id].patch` / `.delete`,
+      `packs/[id]/sonidos.post`, `packs/[id]/sonidos/[soundId].delete`; each with `readValid` and the role guard; uploads
+      tag `file.upload` with `source: 'soundboard'` (no new enum value).
+      Verify: `endpoint-guards.spec.ts` lists every route (no session, wrong role, author vs admin).
+- [x] 2.4 `server/utils/work-day-materials.ts` and `work-days.ts`: fourth material list in count, existence check,
+      insert, and the detail batch (8 → 10 reads); create / update / detail endpoints accept and return packs.
+      Verify: `api-calendario.spec.ts` covers attach, 409 for a vanished pack, cascade on pack delete, trashed sounds
+      not listed or counted.
+- [x] 2.5 `architecture.spec.ts`: SQL of `sounds` / `sound_collections` only in their utils, endpoints under
+      `server/api/soundboard/` do not touch drizzle. Verify: the spec passes.
+- [x] 2.6 Verification: `bun run typecheck`, `bun run test:unit`.
+
+## 3. Playback engine
+
+- [x] 3.1 Add `howler` 2.2.4 (+ `@types/howler`) with `bun add`; `app/utils/sound-engine.ts` as the only importer
+      (dynamic `import()`), with `architecture.spec.ts` enforcing it.
+      Verify: `bun run build` passes and the spec fails if another file imports `howler`.
+- [x] 3.2 `app/composables/useSoundPlayer.ts`: load with budget and unload, play / pause per sound, progress loop only
+      while playing, `pauseAll` / `resumeAll` / `stopAll`, global volume in `useLocalStorage` (`initOnMounted`),
+      `error` and retry, stop and unload on unmount.
+      Verify: `test/nuxt/useSoundPlayer.spec.ts` with a mocked howler covers overlap, global pause / resume / stop,
+      «nothing to play», volume persistence, error and retry, unload on unmount.
+- [x] 3.3 Verification: `bun run typecheck`, `bun run test:unit`, `bun run test:nuxt`.
+
+## 4. Soundboard page
+
+- [x] 4.1 `app/utils/navigation.ts` item, `search-areas.ts` (`soundboard` area, `/soundboard`) and `search-sources.ts`
+      source; `app/utils/messages.ts` copy (toasts, errors, empty states, ARIA names).
+      Verify: `search-areas.spec.ts` / `navigation` specs updated and green.
+- [x] 4.2 `useSounds` (list via `useFetch`, optimistic star and delete through `useState`, filters from `?buscar=` /
+      `?pack=` / chip, `usePageSearch`, `matchesText`) and the page `app/pages/soundboard.vue` with the four states.
+      Verify: `test/nuxt/pages-soundboard.spec.ts` covers loading, empty, error + retry, grouped content, filters.
+- [x] 4.3 Components in `app/components/soundboard/`: `SoundGlobalBar`, `SoundCategoryChips`, `SoundGrid`, `SoundCard`
+      (checkbox, star, play, progress, error), `SoundSelectionBar`. Mobile first, 44 px targets, daisyUI tokens only,
+      polite live region, reduced motion.
+      Verify: `test/nuxt/SoundCard.spec.ts`, `SoundGlobalBar.spec.ts`, `SoundCategoryChips.spec.ts` (roles, `aria-pressed`,
+      names, playing state not by colour alone).
+- [x] 4.4 `LazySoundUploadDialog` (name, category combobox with suggestions, file picker, duration read, limits, upload
+      then register, retry without re-upload, discard on cancel) with its zod schema in `app/utils/form-schemas.ts`.
+      Verify: `test/nuxt/SoundUploadDialog.spec.ts` and `form-schemas.spec.ts` (client and server rules agree).
+- [x] 4.5 Delete flow: selection (pruned on filter change), `ConfirmDialog`, toast, skipped message.
+      Verify: component test of selection + deletion, including a skipped sound.
+- [x] 4.6 Verification: `bun run typecheck`, `bun run test:unit`, `bun run test:nuxt`, then browser verification with
+      `bun run dev` (development data only): real audio from a small file proves the cross-origin load (fallback per
+      Risks if not), play / pause / overlap / global controls, upload, favorites, search, delete and restore, at 360 px and
+      ≥ 1280 px, dark and light themes, keyboard focus and console errors.
+      Done 2026-12-04 with playwright-core (agent-browser is not installed) on dev data, admin account: three real audios
+      (MP3 and WAV, 12 s) uploaded; howler loads them through the 302 to the bucket (no fallback needed); overlap,
+      global pause / resume / stop, favorites and volume after a reload, accent-free search, chips, delete and restore from
+      Papelera, 30 s limit, keyboard (Tab, Enter plays and pauses, visible ring), 360 px and 1366 px in both themes, no
+      console errors. Fixed on the way, with regression tests: the favorite star was only coloured, not filled
+      (`@nuxt/icon` CSS mode; now `mode="svg"` + `[&_path]:fill-current`); the volume slider was 27 px tall (now 44 px,
+      own row on phones); the «Categoría: existentes» group name moved to `messages.ts` as «Categorías existentes».
+
+## 5. Packs and calendar link
+
+- [x] 5.1 `useSoundPacks` and `LazySoundPackDialog` («Agregar a pack»: existing or new), packs row, `?pack=<id>`
+      filter with a way back, rename / delete for author or admin.
+      Verify: component tests for create from selection, open, permissions UI.
+- [x] 5.2 `WorkDayForm.vue`: «Packs de sonidos» picker; `WorkDayDetailDialog.vue`: list of packs with sound names and
+      the «Abrir en el soundboard» link; counts include packs; `useWorkCalendar` cache refreshed.
+      Verify: `WorkDayForm.spec.ts`, `WorkDayDetailDialog.spec.ts`, `calendar-components.spec.ts` updated and green.
+- [x] 5.3 Verification: `bun run typecheck`, `bun run test:unit`, `bun run test:nuxt`, then browser verification
+      (create a pack, attach it to an ordinary and a special day as admin, open it as an editor, delete the pack), at
+      360 px and ≥ 1280 px, both themes, keyboard, console.
+      Done 2026-12-04 as admin: pack created from a selection, `?pack=` view with author actions, attached to a special
+      day, detail lists it and «Abrir en el soundboard» opens it. The four material tabs wrapped 3 + 1 at 360 px: now a
+      2 × 2 grid on phones, one row from `sm`. Not done in the browser, covered by `soundboard.spec.ts` instead: opening
+      the pack as an editor (only an admin account was available) and deleting the pack (a permanent delete on dev data).
+
+## 6. End to end, budgets and docs
+
+- [x] 6.1 `test/e2e/soundboard.spec.ts` with a short audio fixture in `test/fixtures/files/`: upload and play, favorite,
+      search and chips, bulk delete and restore from Papelera, create a pack and attach it to a work day, protected
+      routes (no session, editor deleting another person's sound / pack → skipped / 403). Verify: the spec is green.
+- [x] 6.2 `performance.spec.ts` case for `/soundboard` (250 KB per-route JS, CLS); `bun run analyze` confirms howler is
+      not in the entry chunk. Verify: the case passes and the report shows howler in its own lazy chunk.
+      `/soundboard` initial JS 182 KB gzip, CLS 0; howler is its own 9.5 KB gzip chunk, reached only by `import()` from the
+      page chunk. LCP passed in 2 of 4 local runs (1864 ms median); the failing runs had TTFB spikes up to 2.9 s against the
+      remote test branch, and `/peticiones` failed and passed the same way in those runs.
+- [x] 6.3 `AGENTS.md`: «Soundboard» entry in Known gotchas (storage in the drive folder, trash = delete, engine
+      boundary, preload budget, packs and the calendar link) and the Product areas sentence.
+      Verify: the entry names every rule that `architecture.spec.ts` enforces.
+- [x] 6.5 Compact global bar: Pause and Resume merged into one button (label and icon follow `anyPlaying`), the volume
+      slider loses its visible «Volumen global» label (kept as `aria-label`) and its fixed percentage, which now shows in
+      a bubble that follows the thumb while dragging or with keyboard focus.
+      Verify: `test/nuxt/SoundGlobalBar.spec.ts` (single toggle, idle reason, bubble visibility and position).
+- [x] 6.6 The global bar loses its visible title and subtitle, takes «Subir sonido» after a separator, and moves into the
+      page header's top-right corner (under the title below `lg`).
+      Verify: `SoundGlobalBar.spec.ts` (compact, button order, `upload` event, `sr-only` reason) and
+      `pages-soundboard.spec.ts` (bar inside the header, its «Subir sonido» opens the dialog).
+- [x] 6.7 The global bar pins at the top centre of the content column while scrolling from `lg`, and docks at the bottom
+      above the floating navigation bar below `lg` (no top pinning there). AppTopbar publishes `--mobile-bar-h` and folds
+      `--mobile-dock-h` into `--mobile-nav-h`.
+      Verify: `SoundGlobalBar.spec.ts` (dock classes and `--mobile-dock-h`, pinning on intersection), `pages-app.spec.ts`
+      (topbar variables), `mobile-navigation.spec.ts` reads `--mobile-bar-h`.
+- [ ] 6.4 Final gates: `bun run typecheck`, `bun run build`, `bun run test:unit`, `bun run test:nuxt`,
+      `bun run test:coverage` (project thresholds), `bun run test:e2e`, `openspec validate soundboard --strict`.
+      Verify: all green; any skipped step is reported with its reason.

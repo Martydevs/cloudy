@@ -83,11 +83,27 @@ function preloadNeighbours() {
     img.src = url
   }
 }
+// La precarga pendiente se cancela al programar otra y al desmontar: no corre con el componente ya fuera de la página.
+let cancelPreload: (() => void) | null = null
+function schedulePreload() {
+  cancelPreload?.()
+  if ('requestIdleCallback' in window) {
+    const id = window.requestIdleCallback(preloadNeighbours, { timeout: 2000 })
+    // Se toma al programar: el que cancela es el par del que programó.
+    const cancelIdle = window.cancelIdleCallback.bind(window)
+    cancelPreload = () => cancelIdle(id)
+  }
+  else {
+    const id = setTimeout(preloadNeighbours, 300)
+    cancelPreload = () => clearTimeout(id)
+  }
+}
 if (import.meta.client) {
-  watch([index, () => props.slides], () => {
-    if ('requestIdleCallback' in window) window.requestIdleCallback(preloadNeighbours, { timeout: 2000 })
-    else setTimeout(preloadNeighbours, 300)
-  }, { immediate: true })
+  watch([index, () => props.slides], schedulePreload, { immediate: true })
+  onBeforeUnmount(() => {
+    cancelPreload?.()
+    cancelPreload = null
+  })
 }
 </script>
 
