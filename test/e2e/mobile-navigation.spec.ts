@@ -77,8 +77,9 @@ describe('barra flotante bajo lg', () => {
     })
     expect(contentEnd).toBeLessThanOrEqual(after.y)
 
-    // El alto publicado es el que la barra ocupa desde el borde inferior.
-    const published = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mobile-nav-h')))
+    // El alto publicado es el que la barra ocupa desde el borde inferior (`--mobile-nav-h` le suma la barra anclada de una
+    // página, como la del Soundboard; aquí no hay).
+    const published = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mobile-bar-h')))
     expect(Math.abs(published - (viewports.phone.height - after.y))).toBeLessThanOrEqual(1)
     await page.close()
   })

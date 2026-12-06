@@ -83,25 +83,49 @@ SHALL be able to play together.
 - **THEN** the card's playing state is conveyed by text and icon as well as colour, the play button is named «Reproducir <name>» / «Pausar <name>», and animation respects reduced motion
 
 ### Requirement: Global controls act on everything that is playing
-The system SHALL offer global Play, Pause and Stop buttons and a global volume slider. Pause SHALL freeze every sound
-playing, Play SHALL resume the sounds paused by it, Stop SHALL silence and reset every sound, and the volume SHALL apply
-to all sounds and be remembered in the browser.
+The system SHALL offer one global Pause / Resume button, a global Stop button and a global volume slider. While any
+sound plays the single button SHALL be «Pausar todos los sonidos» and freeze every sound playing; while nothing plays it
+SHALL be «Reanudar los sonidos en pausa» and resume only the sounds the global pause froze. Stop SHALL silence and reset
+every sound, and the volume SHALL apply to all sounds and be remembered in the browser. The slider SHALL have no visible
+label (its accessible name is «Volumen global») and SHALL show its percentage in a bubble that follows the thumb only
+while the member drags it or moves it with the keyboard. The controls SHALL form one compact bar with no visible title or
+subtitle (the region is named «Reproducción global» for assistive technology) that also holds «Subir sonido» after a
+separator. On screens of 1024 px or wider it SHALL sit in the page header's top-right corner and, once the member scrolls
+it out of view, SHALL stay pinned at the top centre of the content column, below the top bar. On narrower screens it
+SHALL stay docked at the bottom of the screen, directly above the floating navigation bar, with trays and selection bars
+stacked above it and the last content never covered.
 
 #### Scenario: Pause and resume all
-- **WHEN** three sounds are playing and the member chooses global Pause and then global Play
-- **THEN** all three freeze and then continue from where they stopped
+- **WHEN** three sounds are playing and the member chooses the global button («Pausar todos los sonidos») and then the same button again
+- **THEN** all three freeze, the button becomes «Reanudar los sonidos en pausa», and then all three continue from where they stopped
 
 #### Scenario: Stop all
 - **WHEN** sounds are playing or paused and the member chooses global Stop
 - **THEN** every sound stops and every card returns to idle
 
 #### Scenario: Nothing to play
-- **WHEN** nothing is paused and the member chooses global Play
-- **THEN** nothing starts, and the button is disabled or states why
+- **WHEN** nothing is playing and nothing was paused by the global button
+- **THEN** the global button is disabled and the reason («No hay sonidos sonando ni en pausa») is exposed to assistive technology
 
 #### Scenario: Volume is remembered
 - **WHEN** the member sets the volume to 40 % and reloads the page in the same browser
 - **THEN** the slider shows 40 % and sounds play at that volume
+
+#### Scenario: Compact bar in the header
+- **WHEN** a member opens the soundboard on a screen of 1280 px or wider
+- **THEN** the header shows the title on the left and, on the right, one bar with Pause / Resume, Stop, the volume slider, a separator and «Subir sonido», and no other «Subir sonido» button outside it except the empty state's
+
+#### Scenario: Pinned while scrolling on wide screens
+- **WHEN** a member on a screen of 1024 px or wider scrolls the soundboard down past the header
+- **THEN** the global bar stays visible at the top centre of the content column, below the top bar, and returns to the header corner when they scroll back up, without the page jumping
+
+#### Scenario: Docked at the bottom on phones
+- **WHEN** a member opens the soundboard on a 360 px screen and scrolls
+- **THEN** the global bar stays at the bottom, directly above the floating navigation bar (it is never pinned at the top), a selection bar or tray appears above it, and the last sound card can be scrolled clear of it
+
+#### Scenario: Volume percentage while adjusting
+- **WHEN** the member drags the volume slider or moves it with the arrow keys
+- **THEN** a bubble above the thumb shows the current percentage and follows it, the bubble hides when the member releases the slider or it loses focus, and the slider announces the value as «N %»
 
 ### Requirement: Sounds are filtered by category, favorites and search
 The system SHALL show filter chips «Todos», «Favoritos» and one per existing category, and SHALL filter the cards by the

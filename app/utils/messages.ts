@@ -797,9 +797,8 @@ export const messages = {
     /** Reproducción y controles globales. */
     player: {
       region: 'Reproducción global',
-      help: 'Reproduce, pausa o detén todos los sonidos',
       resumeAll: 'Reanudar los sonidos en pausa',
-      resumeNone: 'No hay sonidos en pausa',
+      idle: 'No hay sonidos sonando ni en pausa',
       pauseAll: 'Pausar todos los sonidos',
       stopAll: 'Detener todos los sonidos',
       volume: 'Volumen global',

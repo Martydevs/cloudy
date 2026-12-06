@@ -68,6 +68,6 @@ in the drive root), the pack «Pack QA» and the work day «QA Soundboard» on 2
 - **«Quitar del pack»:** one `DELETE` per selected sound; no bulk endpoint.
 - **Upload file name:** the audio is saved in the drive as `<sound name>.<ext>`.
 - **Refresh after load errors:** at most once every 5 s.
-- **Global bar subtitle:** it is the resume button's reason, so while sounds play it still reads «No hay sonidos en pausa»
-  (as specified). Worth a copy review.
+- **Global bar:** compact, in the header's top-right corner, with no visible title or subtitle; Pause and Resume are one
+  button, and «Subir sonido» lives at its right end after a separator. The disabled button's reason is `sr-only`.
 - **`search-panel.spec.ts`:** a `beforeAll` preloads `SearchPanel.vue` (the lazy chunk was too slow under the full suite).

@@ -94,7 +94,9 @@ instances and timers in a module map) owns:
 - **Global controls**: `pauseAll` pauses every playing id and remembers them in `pausedByGlobal`; `resumeAll` plays
   only those; `stopAll` calls `stop()` on every instance and clears both sets; `Howler.volume(v)` sets the global volume,
   stored with `useLocalStorage('soundboard-volume', 0.7, { initOnMounted: true })` so the SSR markup never disagrees
-  with the browser. A sound that ends, errors or is deleted leaves `pausedByGlobal`.
+  with the browser. A sound that ends, errors or is deleted leaves `pausedByGlobal`. The bar shows **one** Pause / Resume
+  button: it emits `pause` while `anyPlaying` and `resume` otherwise (disabled when nothing plays and `canResume` is false),
+  so the composable API stays `pauseAll` / `resumeAll` / `stopAll`.
 - **Failure**: `loaderror` / `playerror` set the card to `error` (retry button → `unload()` and load again); a 404 from
   the content endpoint (the file was trashed by someone else) also refreshes the list.
 
@@ -145,8 +147,18 @@ names) to the same batch (8 → 10 reads). `WorkDayForm` gets a «Packs de sonid
 ### D9. Page, components and routes
 
 Route `/soundboard` (nav «Soundboard», icon `lucide:audio-lines`, roles `TEAM`; `AREA_BY_PATH` gets `/soundboard`),
-dashboard layout. `app/pages/soundboard.vue` composes: `SoundboardHeader` (title, subtitle, upload), `SoundGlobalBar`
-(Play / Pause / Stop, volume `range`, percentage), `SoundCategoryChips` (horizontal scroll, `aria-pressed`), packs row,
+dashboard layout. `app/pages/soundboard.vue` composes: a header with the title and subtitle on the left and `SoundGlobalBar` on the
+right from `lg`. `SoundGlobalBar`'s root is an anchor (`contents` below `lg`; `lg:min-h-16 lg:w-[30rem]` from `lg`, so the
+header keeps its space): from `lg`, a `useIntersectionObserver` on the anchor (root margin = the 4 rem top bar) pins the
+bar `fixed` at `top: --app-header-h + 0.5rem`, `left: 50vw + --app-sidebar-w / 2` (centre of the content column) once the
+anchor leaves the top. Below `lg` the bar is always `fixed` at `bottom: --mobile-bar-h + 0.5rem` (AppTopbar now publishes
+its raw height as `--mobile-bar-h` and `--mobile-nav-h = --mobile-bar-h + var(--mobile-dock-h, 0px)`), and the bar
+publishes its own height + 0.5 rem as `--mobile-dock-h` on `<html>`, so every existing consumer of `--mobile-nav-h`
+(trays, selection bars, `<main>` padding) stacks above it without changes; it removes it from `lg` and on unmount. `SoundGlobalBar` is a compact bar with no visible title or subtitle
+(region `aria-label` «Reproducción global»; the disabled toggle's reason is `sr-only`) that emits `upload` from its last
+button, «Subir sonido», placed after a separator (icon only below `sm`, its text kept as `sr-only` accessible name)
+(one Pause / Resume toggle, Stop, volume `range` with no visible label — `aria-label` «Volumen global» — and its
+percentage in an `aria-hidden` bubble over the thumb, shown only while dragging (pointer) or with keyboard focus), `SoundCategoryChips` (horizontal scroll, `aria-pressed`), packs row,
 `SoundGrid` → `SoundCard` (checkbox in a `size-11` label, star toggle 44 px, play button 44 px, progress), and
 `SoundSelectionBar` on `ui/SelectionBar` with the standard bottom-stack class. `LazySoundUploadDialog`,
 `LazySoundPackDialog` and the `ConfirmDialog` are behind `v-if`. The orange of the mockup is the theme's `primary`; the

@@ -138,9 +138,10 @@ function syncPanelHeight() {
 useEventListener(() => (import.meta.client ? window.visualViewport : null), 'resize', syncPanelHeight, { passive: true })
 watch([open, isDesktop, keyboardInset, height], () => nextTick(syncPanelHeight))
 
-// `--mobile-nav-h`: lo que la barra ocupa desde el borde inferior (alto + separación en reposo, sin el teclado), para
-// que bandejas, barras de selección y el relleno del contenido se apilen encima. Solo bajo `lg`: en escritorio se quita
-// y manda el `0px` de `globals.css`, que también da el valor de reserva antes de medir.
+// `--mobile-bar-h`: lo que la barra ocupa desde el borde inferior (alto + separación en reposo, sin el teclado).
+// `--mobile-nav-h`: eso más `--mobile-dock-h`, lo que ocupa una barra de página anclada justo encima (la barra global del
+// Soundboard; 0 si no hay), para que bandejas, barras de selección y el relleno del contenido se apilen encima de las dos.
+// Solo bajo `lg`: en escritorio se quitan y mandan los `0px` de `globals.css`, que también dan el valor de reserva.
 watchEffect(() => {
   if (!import.meta.client) return
   const root = document.documentElement
@@ -149,13 +150,18 @@ watchEffect(() => {
   const size = height.value >= 0 && el ? el.offsetHeight : 0
   if (isDesktop.value || !el || size <= 0) {
     root.style.removeProperty('--mobile-nav-h')
+    root.style.removeProperty('--mobile-bar-h')
     return
   }
   const bottom = Math.max(0, (Number.parseFloat(getComputedStyle(el).bottom) || 0) - keyboardInset.value)
-  root.style.setProperty('--mobile-nav-h', `${Math.ceil(size + bottom)}px`)
+  const bar = `${Math.ceil(size + bottom)}px`
+  root.style.setProperty('--mobile-bar-h', bar)
+  root.style.setProperty('--mobile-nav-h', `calc(${bar} + var(--mobile-dock-h, 0px))`)
 })
 onScopeDispose(() => {
-  if (import.meta.client) document.documentElement.style.removeProperty('--mobile-nav-h')
+  if (!import.meta.client) return
+  document.documentElement.style.removeProperty('--mobile-nav-h')
+  document.documentElement.style.removeProperty('--mobile-bar-h')
 })
 </script>
 

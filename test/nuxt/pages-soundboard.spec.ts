@@ -102,6 +102,14 @@ describe('/soundboard — estados', () => {
     expect(names(wrapper)).toHaveLength(7)
   })
 
+  it('la barra global va en el encabezado y su «Subir sonido» abre el diálogo', async () => {
+    const wrapper = await mount()
+    const bar = wrapper.get('header section[aria-label="Reproducción global"]')
+    expect(buttonsWithText(wrapper, 'Subir sonido')).toHaveLength(1)
+    await buttonsWithText(bar, 'Subir sonido')[0]!.trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('dialog').exists()).toBe(true), { timeout: 5000 })
+  })
+
   it('agrupa por categoría en orden alfabético y ordena cada grupo por nombre', async () => {
     const wrapper = await mount()
     expect(wrapper.get('h1').text()).toBe('Panel de sonidos')
@@ -240,7 +248,9 @@ describe('/soundboard — packs', () => {
     await card(wrapper, 'Correcto').get('input[type="checkbox"]').trigger('change')
     await card(wrapper, 'Incorrecto').get('input[type="checkbox"]').trigger('change')
     await buttonsWithText(wrapper, 'Agregar a pack')[0]!.trigger('click')
-    await flush(10)
+    // `LazySoundPackDialog` llega en su propio chunk: cuántos ticks tarda depende de la carga de la suite, así que se
+    // espera al diálogo en vez de a un número fijo de vueltas.
+    await vi.waitFor(() => expect(wrapper.find('dialog').exists()).toBe(true), { timeout: 5000 })
     const dialog = wrapper.get('dialog')
     expect(dialog.get('h2').text()).toBe('Agregar 2 sonidos a un pack')
     await dialog.get('input[type="text"]').setValue('Concurso')

@@ -203,15 +203,19 @@
   Barra flotante del panel bajo `lg` (AppTopbar): `--mobile-nav-h` es el espacio que ocupa desde el borde inferior
   (su alto más su separación). Este valor es el de reserva para el SSR y el primer pintado; AppTopbar publica el medido
   en `<html>` solo bajo `lg`. Las bandejas, las barras de selección y el relleno del contenido se apilan sobre él.
+  `--mobile-bar-h` es solo la barra, y `--mobile-nav-h` le suma `--mobile-dock-h`: una barra de página anclada justo
+  encima (la barra global del Soundboard, que la publica ella misma; 0 si no hay).
   `--app-header-h` es el alto de la barra superior, que solo existe desde `lg`.
 */
 :root {
-  --mobile-nav-h: calc(4rem + max(0.75rem, env(safe-area-inset-bottom)));
+  --mobile-bar-h: calc(4rem + max(0.75rem, env(safe-area-inset-bottom)));
+  --mobile-nav-h: calc(4rem + max(0.75rem, env(safe-area-inset-bottom)) + var(--mobile-dock-h, 0px));
   --app-header-h: 0px;
 }
 
 @media (width >= 64rem) {
   :root {
+    --mobile-bar-h: 0px;
     --mobile-nav-h: 0px;
     --app-header-h: 4rem;
   }

@@ -505,8 +505,10 @@ Never print or commit their values.
   `useSoundPlayer` keeps UI state in `useState('soundboard-player')` and the handles in a module map; the page owns it (`{ owner: true }`: leaving the page
   stops and unloads everything). Preload after `onNuxtReady`: favorites, then the open pack, then what is visible, up to `SOUND_PRELOAD_BUDGET_MS`
   (180 s of audio, about 10 MB decoded per 30 s); the rest loads on the first tap (card shows «Cargando», a second tap cancels). Progress is read with
-  `useRafFn` only while something plays. Global Pause remembers what it froze (`pausedByGlobal`) and Play resumes only that (disabled with the reason
-  «No hay sonidos en pausa» otherwise); Stop resets everything; the volume is `Howler.volume` stored in `useLocalStorage('soundboard-volume', 0.7,
+  `useRafFn` only while something plays. `SoundGlobalBar` is a compact bar in the header's top-right corner from `lg` (pinned `fixed` at the top centre of the content column once its header anchor scrolls under the top bar; `useIntersectionObserver`) and docked at the bottom above the floating bar below `lg` (publishes `--mobile-dock-h`, see Mobile navigation), with no visible title (region «Reproducción global»): Pause / Resume, Stop, volume, separator and «Subir sonido» (emits `upload`). Global Pause / Resume is **one** button: Pause while anything plays (remembers what it froze in
+  `pausedByGlobal`), Resume otherwise (only that; disabled when there is nothing, with the reason «No hay sonidos sonando ni en pausa» as `sr-only`);
+  Stop resets everything; the slider has no visible label (`aria-label` «Volumen global») and its percentage is an `aria-hidden` bubble over
+  the thumb, shown only while dragging or with keyboard focus; the volume is `Howler.volume` stored in `useLocalStorage('soundboard-volume', 0.7,
   { initOnMounted: true })`. A load error marks the card (retry unloads and loads again) and refreshes the list at most once per 5 s (the file may be
   in the trash). Cards are text only (no images); the icon tile tone comes from `categoryTone` (never `warning`/`error`), the waveform is decorative
   (`waveformBars(id)`), and the playing state is text + icon + colour. Selection uses `ui/SelectionBar` («Agregar a pack», «Quitar del pack» inside a
@@ -527,7 +529,7 @@ Never print or commit their values.
   No e-mail or other notification, no server change. Component tests fake only `setInterval`/`clearInterval` and must `unmount()`.
 - Mobile navigation (change `mobile-bottom-navigation`): below `lg` there is no top header and no side menu. `AppTopbar` is **one** `<header>` (one «Abrir menú»,
   one search; never render a second copy): `fixed inset-x-3`, rounded, above the bottom safe area below `lg`, and the usual `lg:sticky lg:top-0 lg:h-16` from `lg`.
-  It publishes `--mobile-nav-h` (its `offsetHeight` + resting bottom offset, in px) on `<html>` **only below `lg`**; `globals.css` holds the SSR fallback
+  It publishes `--mobile-bar-h` (its `offsetHeight` + resting bottom offset, in px) and `--mobile-nav-h` = `calc(<that> + var(--mobile-dock-h, 0px))` on `<html>` **only below `lg`** (`--mobile-dock-h` is a page bar docked right above it, today only the Soundboard's `SoundGlobalBar`, which sets and removes it itself; so every consumer of `--mobile-nav-h` stacks above both, and anything that needs the bar alone reads `--mobile-bar-h`); `globals.css` holds the SSR fallback
   (`calc(4rem + max(0.75rem, env(safe-area-inset-bottom)))`) and the `0px` that wins from `lg`, plus `--app-header-h` (`0px` / `4rem`). While the search is focused it
   also sets `--keyboard-inset` on itself from `window.visualViewport`, so the bar rises above a virtual keyboard (not while unfocused: pinch-zoom shrinks the visual
   viewport too); that inset is **not** part of `--mobile-nav-h`. **Bottom stack below `lg`** (gap `0.5rem`; from `lg` nothing changed: trays `bottom-4 right-4 w-96`,
