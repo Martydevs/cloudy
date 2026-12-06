@@ -102,12 +102,18 @@ class FakeImage {
   }
 }
 
-/** Sustituye `requestIdleCallback` (happy-dom no lo trae) y deja ejecutar a mano lo que quedó pendiente. */
+/** Sustituye `requestIdleCallback` / `cancelIdleCallback` (happy-dom no los trae) y deja ejecutar a mano lo pendiente. */
 function stubIdle() {
-  const pending: { run: () => void, options: unknown }[] = []
+  const pending: { id: number, run: () => void, options: unknown }[] = []
+  let next = 0
   vi.stubGlobal('requestIdleCallback', (run: () => void, options: unknown) => {
-    pending.push({ run, options })
-    return pending.length
+    next += 1
+    pending.push({ id: next, run, options })
+    return next
+  })
+  vi.stubGlobal('cancelIdleCallback', (id: number) => {
+    const at = pending.findIndex(item => item.id === id)
+    if (at >= 0) pending.splice(at, 1)
   })
   return {
     pending,
@@ -526,6 +532,36 @@ describe('Slideshow: precarga de las vecinas', () => {
     expect(idle.pending).toHaveLength(1)
     idle.runAll()
     expect(sources()).toEqual(['/img/c.png', '/img/b.png'])
+  })
+
+  // Regresión: la precarga programada corría después de desmontar (en la suite, con el entorno ya cerrado: «Image is not
+  // defined»). Al desmontar se cancela, y cambiar de diapositiva reemplaza la pendiente en vez de acumularla.
+  it('desmontar cancela la precarga pendiente', async () => {
+    const idle = stubIdle()
+    const wrapper = await mount({ preload })
+    expect(idle.pending).toHaveLength(1)
+    wrapper.unmount()
+    expect(idle.pending).toHaveLength(0)
+    expect(images).toHaveLength(0)
+  })
+
+  it('cambiar de diapositiva antes de que corra reemplaza la precarga pendiente', async () => {
+    const idle = stubIdle()
+    const wrapper = await mount({ preload })
+    await button(wrapper, 'Imagen siguiente').trigger('click')
+    expect(idle.pending).toHaveLength(1)
+    idle.runAll()
+    // Solo las vecinas de la segunda: la tercera y la primera.
+    expect(sources()).toEqual(['/img/c.png', '/img/a.png'])
+  })
+
+  it('sin requestIdleCallback, desmontar también cancela el respaldo con setTimeout', async () => {
+    const timeout = stubPreloadTimeout()
+    const clear = vi.spyOn(globalThis, 'clearTimeout')
+    const wrapper = await mount({ preload })
+    expect(timeout.pending).toHaveLength(1)
+    wrapper.unmount()
+    expect(clear).toHaveBeenCalled()
   })
 
   it('sin `preload` o con una sola diapositiva no precarga nada', async () => {
