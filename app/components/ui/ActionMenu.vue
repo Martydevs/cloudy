@@ -29,11 +29,19 @@ onClickOutside(root, () => {
   open.value = false
 }, { ignore: [panel] })
 
-// Un menú flotante no sigue a su tarjeta: se cierra al desplazar o redimensionar.
+// Un menú flotante no sigue a su tarjeta: se cierra cuando el botón se mueve al desplazar, y al redimensionar. Un evento
+// `scroll` que no movió el botón no lo cierra: el navegador lo entrega un cuadro después, así que el desplazamiento que
+// trajo la tarjeta a la vista (foco, inercia del dedo, un clic que primero la desplaza) llegaría con el menú ya abierto.
+let anchor: { top: number, right: number } | null = null
+const closeFloatingOnScroll = () => {
+  if (!props.floating) return
+  const rect = root.value?.getBoundingClientRect()
+  if (!rect || !anchor || Math.abs(rect.top - anchor.top) > 2 || Math.abs(rect.right - anchor.right) > 2) open.value = false
+}
 const closeFloating = () => {
   if (props.floating) open.value = false
 }
-useEventListener(() => (open.value ? window : undefined), 'scroll', closeFloating, { capture: true, passive: true })
+useEventListener(() => (open.value ? window : undefined), 'scroll', closeFloatingOnScroll, { capture: true, passive: true })
 useEventListener(() => (open.value ? window : undefined), 'resize', closeFloating)
 
 // 44 px por opción + relleno, borde y separación del menú.
@@ -42,6 +50,7 @@ const MENU_CHROME_PX = 28
 
 // Calcula dónde va el menú respecto a su botón: abre hacia arriba cuando abajo no cabe.
 function place(rect: DOMRect, up: boolean) {
+  anchor = { top: rect.top, right: rect.right }
   openUp.value = up
   // Flotante: anclado al borde derecho del botón, hacia abajo (o hacia arriba si no cabe).
   position.value = {
