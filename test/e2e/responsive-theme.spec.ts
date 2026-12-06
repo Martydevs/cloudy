@@ -8,7 +8,7 @@ import { createPage, setup } from '@nuxt/test-utils/e2e'
 import type { BrowserContext, Locator, Page } from 'playwright-core'
 import { afterAll, describe, expect, it } from 'vitest'
 import { ALLOWED_TYPES, getExtension } from '../../shared/constants/files'
-import { E2E_URL, email, ensureAccount, login, profileUserId, routeYoutubeEmbed, routeYoutubeThumbnails, runId, seedFolder, setProfile, signedInAs, testSql, viewports, waitForHydration } from './setup/fixtures'
+import { E2E_URL, email, ensureAccount, fixture, login, profileUserId, routeYoutubeEmbed, routeYoutubeThumbnails, runId, seedFolder, setProfile, signedInAs, testSql, viewports, waitForHydration } from './setup/fixtures'
 
 await setup({ host: E2E_URL, browser: true })
 
@@ -324,6 +324,12 @@ function pagePool(create: (viewport: Viewport) => Promise<Page>) {
       let entry = open.get(viewport)
       if (!entry) {
         const page = await create(viewport)
+        // El panel de sonidos precarga el audio con XHR (howler) y otras pruebas siembran sonidos sin bytes en el bucket
+        // (soundboard, performance): ese audio se sirve desde el fixture para que un 404 ajeno a este recorrido (diseño,
+        // tema, foco, consola) no lo haga fallar. Las imágenes (`<img>`) siguen yendo al servidor.
+        await page.route('**/api/files/*/content', route => ['xhr', 'fetch'].includes(route.request().resourceType())
+          ? route.fulfill({ path: fixture('audio.wav'), contentType: 'audio/wav' })
+          : route.continue())
         entry = { page, errors: trackErrors(page) }
         open.set(viewport, entry)
       }

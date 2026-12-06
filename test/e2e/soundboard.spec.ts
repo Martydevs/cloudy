@@ -3,11 +3,10 @@
 // borrado múltiple manda el audio a la papelera, salta el sonido ajeno y el sonido vuelve al restaurarlo; un pack creado
 // desde la selección se adjunta a un día del calendario y se abre desde su detalle; un editor ajeno no cambia el pack
 // (403) ni borra el sonido de otro (saltado). Sin sesión, la página lleva a login y la API responde 401. Todo lleva el
-// `runId` y vive en la rama de pruebas. Al terminar, los audios sembrados (sin bytes en el bucket) van a la papelera para
-// que otras pruebas que abren `/soundboard` (p. ej. el recorrido de `responsive-theme`) no los precarguen y vean 404.
+// `runId` y vive en la rama de pruebas.
 import { createPage, setup } from '@nuxt/test-utils/e2e'
 import type { Page } from 'playwright-core'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { E2E_URL, email, fixture, profileUserId, runId, signedInAs, testSql, viewports, waitForHydration } from './setup/fixtures'
 
 await setup({ host: E2E_URL, browser: true })
@@ -29,12 +28,6 @@ async function open(page: Page, path = '/soundboard') {
   await expect.poll(() => page.locator('main [aria-busy="true"]').count()).toBe(0)
 }
 
-/** Archivos sembrados sin bytes: van a la papelera al terminar (ver arriba). */
-const seededFiles: string[] = []
-afterAll(async () => {
-  if (seededFiles.length > 0) await sql`UPDATE files SET deleted_at = now() WHERE id = ANY(${seededFiles}) AND deleted_at IS NULL`
-})
-
 /** Un sonido sembrado en la base: su archivo de audio (sin bytes) y la fila del panel. */
 async function seedSound(owner: string, name: string, category: string): Promise<{ id: string, fileId: string }> {
   const [file] = await sql`
@@ -45,7 +38,6 @@ async function seedSound(owner: string, name: string, category: string): Promise
     INSERT INTO sounds (name, category, file_id, duration_ms, created_by)
     VALUES (${name}, ${category}, ${file!.id}, 2000, ${owner})
     RETURNING id`
-  seededFiles.push(file!.id as string)
   return { id: sound!.id as string, fileId: file!.id as string }
 }
 
