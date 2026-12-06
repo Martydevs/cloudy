@@ -65,6 +65,8 @@ describe('SoundGlobalBar', () => {
     expect(range.attributes('aria-label')).toBe('Volumen global')
     expect(range.attributes('aria-valuetext')).toBe('70 %')
     expect(wrapper.find('label').exists()).toBe(false)
+    // Regresión: el alto de 44 px va en el propio control; heredado del contenedor lo tapa el valor por defecto de `.range`.
+    expect(range.classes()).toContain('[--range-thumb-size:2.75rem]')
     await range.setValue('40')
     expect(wrapper.emitted('update:volume')?.at(-1)).toEqual([0.4])
   })

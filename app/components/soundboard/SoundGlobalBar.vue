@@ -120,7 +120,8 @@ function onKeydown() {
 
       <Icon :name="volumeIcon" class="ml-1 size-5 shrink-0 text-base-content/70" aria-hidden="true" />
       <!-- daisyUI mide el control con `--range-thumb-size` (alto, perilla y relleno): 44 px para que se arrastre con el dedo.
-           La burbuja usa la misma variable para quedar centrada sobre la perilla. -->
+           Va en el propio `input` (`.range` pone su valor por defecto y taparía uno heredado) y también en el
+             contenedor, del que la hereda la burbuja para quedar centrada sobre la perilla. -->
       <div class="relative min-w-0 flex-1 [--range-thumb-size:2.75rem]">
         <input
           :id="`${uid}-volume`"
@@ -129,7 +130,7 @@ function onKeydown() {
           min="0"
           max="100"
           step="5"
-          class="range range-primary w-full"
+          class="range range-primary w-full [--range-thumb-size:2.75rem]"
           :aria-label="p.volume"
           :aria-valuetext="`${percent} %`"
           @pointerdown="dragging = true"
