@@ -14,6 +14,8 @@ change are in `proposal.md`, `design.md`, `specs/` and `tasks.md`, and the proje
 | 4. Soundboard page | Done, including the browser verification (4.6) |
 | 5. Packs and calendar link | Done, including the browser verification (5.3) |
 | 6. E2E, budgets, docs | 6.1, 6.2, 6.3 done; **6.4** waits on one e2e test outside this change (see «Open items») |
+| 7. Batch uploads | In progress (uncommitted on `soundboard-batch-uploads`) |
+| 8. Long-audio player, mini-player, 2 h uploads | 8.1–8.6 done; 8.7 gates pass except a green full e2e run (infra flakiness, see `tasks.md`); 8.8 browser check on dev done (see `tasks.md`) |
 
 ## Last verified results (2026-12-04)
 
@@ -53,7 +55,9 @@ in the drive root), the pack «Pack QA» and the work day «QA Soundboard» on 2
    `#historial`, while the history is still loading. A `floating` `ActionMenu` closes on any scroll event, and the jump or
    scroll anchoring fires one when the cards arrive, so the menu closes before the test picks «Guardar en colección». It
    failed in all three runs today. Nothing on this branch touches Peticiones or `ActionMenu`. Not fixed here.
-2. **Production migration:** `bun run db:migrate:prod` before the deploy (it drops and recreates a CHECK, so a person runs it).
+2. **Migrations:** `0020_sounds_duration` (widens the CHECK `sounds_duration` to 2 h) is not applied to development yet:
+   `bun run db:migrate` before the browser check of group 8. Production needs `0019` and `0020`: `bun run db:migrate:prod`
+   before the deploy (both drop and recreate a CHECK, so a person runs them).
 3. Tick 6.4 once the e2e suite is green, then archive the change and open the PR into `main`.
 
 ## Where the build differs from the design (review these)

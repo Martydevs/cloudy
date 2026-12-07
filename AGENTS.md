@@ -12,7 +12,7 @@ configuration must point here instead of copying these rules.
 users and roles (admin / editor), YouTube downloads and playlists, Canciones (Letras.com lyrics turned into `.pptx` slides) and
 Peticiones (approved guest prayer-request photos whose text a model reads, an editor corrects and verifies, and an OpenRouter preset
 then draws onto a template; editors can also add a request themselves from the page, approved on upload) and Calendario (the team's work days:
-admins schedule them with time ranges, members and attached material; each time range is a shift with its own status, which only the people assigned to the day change, and finishing a shift needs a photo that is kept in a drive folder; every dashboard page shows the day that is in progress) and Soundboard (`/soundboard`: sound effects that play instantly during activities, grouped by category, with personal favorites, global play / pause / stop and volume, and team sound packs that admins attach to a work day; the audio is a normal drive file). How each area behaves in detail, and the decisions that shaped it, are recorded in "Known gotchas" below.
+admins schedule them with time ranges, members and attached material; each time range is a shift with its own status, which only the people assigned to the day change, and finishing a shift needs a photo that is kept in a drive folder; every dashboard page shows the day that is in progress) and Soundboard (`/soundboard`: sound effects that play instantly during activities, grouped by category, with personal favorites, global play / pause / stop and volume, and team sound packs that admins attach to a work day; the audio is a normal drive file; sounds longer than 30 s, up to 2 h, are streamed in their own page `/soundboard/<id>` and keep playing in a background mini-player on every dashboard page). How each area behaves in detail, and the decisions that shaped it, are recorded in "Known gotchas" below.
 The old background image-text extraction (`files.text_*`) was removed (migration `0011`); Peticiones reads photos on demand into its own table.
 
 ## Stack
@@ -258,8 +258,8 @@ Never print or commit their values.
   (`bg-base-100/80`) or per-use `bg-*` overrides. A selectable **card** marks its selected state with `border-primary ring-2 ring-primary`
   (rows use `bg-primary/10`; a pending account keeps its warning border or row tint), never with a border colour alone (hover/focus already use `border-primary`). The fixed bar is `ui/SelectionBar.vue` (count in
   `role="status"`, "Limpiar"); `FilesSelectionBar` and `UsersSelectionBar` only add their actions. Every selection
-  bar (this one, `YoutubeSelectionBar`, `SongSelectionBar`, `PrayerSelectionBar`) sits above the floating navigation bar and **both** trays, which can be open on any dashboard page:
-  `bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+0.5rem)]` below `lg` (the Canciones tray stacks on the YouTube one, `z-40`
+  bar (this one, `YoutubeSelectionBar`, `SongSelectionBar`, `PrayerSelectionBar`) sits above the floating navigation bar and **the three** trays, which can be open on any dashboard page:
+  `bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+var(--audio-tray-h,0px)+0.5rem)]` below `lg` (the Canciones tray stacks on the YouTube one and the Soundboard mini-player on both, `z-40`
   over the bar's `z-30`), then `lg:bottom-4 lg:right-[26rem]` beside them (see "Mobile navigation" below for the whole stack); write the full class literal (Tailwind only sees whole names).
   While something is selected the page gets bottom padding at least as tall as its bar: `pb-40 sm:pb-24` in Archivos, `pb-56 sm:pb-24`
   in Usuarios (three stacked actions, ~208 px at 360 px); the layout adds the trays' height on top. Bulk endpoints never fail the whole request for one
@@ -478,18 +478,30 @@ Never print or commit their values.
   ~28 px of exposed width per avatar (accepted: the list's 44 px rows also remove). The form keeps the fetch and its loading/error states.
   In component tests `mountSuspended` navigates to `/` unless given
   `route`, and a form left mounted with changes keeps its guard: always `unmount()`.
-- Soundboard (`/soundboard`, change `soundboard`, migration `0019`): `sounds` (name 1–60, category 1–40, `file_id` UNIQUE → `files`
-  `ON DELETE CASCADE`, `duration_ms` 1–30 000 reported by the browser and used only for display), `sound_favorites` (PK `(user_id, sound_id)`),
+- Soundboard (`/soundboard`, change `soundboard`, migrations `0019` and `0020`): `sounds` (name 1–60, category 1–40, `file_id` UNIQUE → `files`
+  `ON DELETE CASCADE`, `duration_ms` 1–7 200 000 (2 h; CHECK widened by `0020`) reported by the browser and used for display and to tell a «largo»), `sound_favorites` (PK `(user_id, sound_id)`),
   `sound_collections` (packs, name 1–60) + `sound_collection_items` (PK `(collection_id, sound_id)`, both FKs cascade). **The audio is a normal drive
   file** in a root folder «Soundboard» found by `folders.system_key = 'soundboard'` (partial unique index over live folders; `ensureSoundboardFolder`,
   `POST /api/soundboard/carpeta`, creates it on first use or when the old one is in the trash, ` (2)` on a taken name). Upload = the normal flow
   (`/api/uploads` → PUT → `complete` with `source: 'soundboard'`, which tags the `file.upload` activity, no new enum value) and then
-  `POST /api/soundboard/sonidos`: `registerSound` checks in **one `INSERT … SELECT`** that the file is ready, `category = 'audio'`, ≤ 5 MB, in the
+  `POST /api/soundboard/sonidos`: `registerSound` checks in **one `INSERT … SELECT`** that the file is ready, `category = 'audio'`, ≤ `SOUND_MAX_BYTES` (250 MB), in the
   current Soundboard folder, uploaded by the caller, not already a sound, and that the team has < `SOUND_MAX_COUNT` (300) visible sounds; nothing
   written → one count tells **409 `soundboard_full`** from **409 `sound_invalid`**. The category reuses the stored spelling of one with the same
-  `categoryKey` (case and accents ignored; `shared/validation/soundboard.ts`). `SoundUploadDialog` (lazy) checks type, 5 MB and 30 s in the browser
-  (`measureAudioDuration`, `app/utils/audio-duration.ts`), retries a failed registration **without re-uploading**, and trashes the uploaded audio when
-  the person cancels or the server answers one of those 409s. **Deleting = trashing the drive file**: `POST /api/soundboard/sonidos/papelera`
+  `categoryKey` (case and accents ignored; `shared/validation/soundboard.ts`). `SoundUploadDialog` (lazy) takes a **batch** of up to
+  `SOUND_UPLOAD_BATCH_MAX` (20) audios, one `SoundUploadRow` each (own name, category, checks, progress, result). The batch state and the upload
+  live in `useSoundBatchUpload`; a row only renders its item, and its Regle form edits `item.fields` in place. It checks type, 250 MB and 2 h in the
+  browser (`measureAudioDuration`, `app/utils/audio-duration.ts`, at most `SOUND_MEASURE_CONCURRENCY` reads at a time) and uploads up to
+  `SOUND_UPLOAD_CONCURRENCY` (3) rows at a time, with one `carpeta` request per send, but **registers them one at a time** (`registerSound` reads the
+  count and the existing categories before inserting: two at once could pass 300 or store «juegos» next to «Juegos»); a slot frees after its row
+  registers, so a full board is known before another upload starts. The cards sit in a grid (1 / `sm:2` / `lg:3` columns, dialog up to `max-w-5xl`, category
+  help shown once above it); each card's header has a fixed height (file name on one line with `truncate` + `title`, the size line always present,
+  the remove button's slot kept with `invisible` once saved) so the fields line up across a row, and a saved card gets `border-primary`. Cards whose
+  category the person has not typed (`categoryEdited`) copy the first card's category, also when added later; never while sending or once saved.
+  A failed row never stops the others, except `soundboard_full`, which stops the batch so the remaining audios are not uploaded only to be
+  trashed. A row retries a failed registration **without re-uploading**, and its uploaded audio is trashed when the row is removed, the dialog is
+  closed or the server answers one of those 409s. Each success toasts; the page gets a send's new sounds **together** when the send ends
+  (`uploaded: Sound[]` → `useSounds().added(sounds)`, one list update and one refetch), and the dialog closes once every row is saved (a failed or
+  unsendable row keeps it open). A row shows a circular indicator at its bottom right while it is read or saved (spinner) or uploaded (`radial-progress` with the %). **Deleting = trashing the drive file**: `POST /api/soundboard/sonidos/papelera`
   (≤ 100 ids, author or `sounds.moderate` = admin, `trashFileOps` in one `db.batch`, `{ trashed, skipped }`); every read joins `files` visible, so a
   trashed sound disappears from the grid, favorites, packs and the calendar and comes back when the file is restored from Papelera; the purge removes
   the rows by cascade (no cron step, no code that hard-deletes sounds). Favorites: `PUT`/`DELETE …/sonidos/:id/favorito`, idempotent, `isFavorite` by
@@ -518,6 +530,26 @@ Never print or commit their values.
   link) and «Abrir en el soundboard» goes to `/soundboard?pack=<id>`. Search: area `soundboard` (`sound`, `pack`), and «Global» also lists sounds
   (with the «Audio» tag) and packs (only with no tag) from the same full lists. Component tests mock `howler` with `vi.mock('howler', …)`; e2e
   (`test/e2e/soundboard.spec.ts`) upload `test/fixtures/files/audio.wav` and play it for real.
+  **Limits**: audio in the **whole drive** may weigh up to `MAX_AUDIO_FILE_SIZE` (250 MB) through `maxFileSizeFor(ext)` in `checkUploadFile` /
+  `uploadInput` (the 413 names the right cap); every other type keeps `MAX_FILE_SIZE` (100 MB), which YouTube and prayer imports keep using.
+  **Long sounds** (`isLongSound`: over `SOUND_INSTANT_MAX_MS` = 30 s) never go through howler (`preload` skips them, `toggle` ignores them): their card
+  shows «Largo» and its main button is the «Abrir reproductor de <name>» link; short cards get the same link (`lucide:headphones`) before the checkbox.
+  **Sound page** `/soundboard/<id>` (the sound's UUID; `app/pages/soundboard/[id].vue`, the board moved to `soundboard/index.vue`): `useSoundDetail`
+  → `GET /api/soundboard/sonidos/:id` (`getSound`, `SoundDetail` = `Sound` + `sizeBytes`, `mimeType`, `fileName`; 404 when gone; a non-UUID id is
+  never requested and shows the same «ya no está» state), `SoundLongPlayer` (play / pause, ±15 s, position `range` with `aria-valuetext` «m:ss de
+  h:mm:ss», own volume `useLocalStorage('soundboard-player-volume', 1)`), details and «Acciones» (Volver, Descargar = `content?download=1`, Agregar a
+  un pack = `LazySoundPackDialog`, Reproducir en segundo plano = play + toast + `/soundboard`). `formatSoundTime` reads `h:mm:ss` from one hour, and `formatSoundProgress` puts the elapsed time in the same format as the total («0:30:18 de 1:00:00»).
+  **Long-player engine** (`useLongPlayer`): a module singleton created in the browser on first play: one detached `new Audio()` plus a **detached
+  `effectScope(true)`** running `useMediaControls`, so playback survives page and layout changes (`AppShell` remounts between dashboard and calendar).
+  The track lives there too (never written on the server); Media Session (name, «Cloudy», play / pause / ±15 s / seek) and `closeLongPlayer()` on
+  sign-out (`useAuthClient().signOut`) need no Nuxt context. Actions call the element directly (`play()` inside the click, for iOS). Source =
+  `/api/files/<fileId>/content?stream=1`: presigned for 3 h and `Cache-Control: no-store` (the browser keeps the URL for `Range` requests; a reload
+  must get a new one). One automatic recovery per opening (reload, same position, resume), then the error with «Reintentar». Effects' global pause /
+  stop / volume never touch it. **Mini-player** `SoundMiniPlayer` (`LazySoundMiniPlayer v-if` in `AppShell`: a track is loaded and the route is not
+  its page): the **top** tray of the bottom stack (above the YouTube and Canciones trays; `lg:bottom-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+1rem)]`),
+  publishes `--audio-tray-h`, which the four selection bars and `<main>`'s padding add. Component tests stub `Audio` with `vi.stubGlobal` and call
+  `closeLongPlayer()` in `afterEach`; e2e (`test/e2e/soundboard-player.spec.ts`, fixture `audio-largo.mp3`, 40 s) navigate client-side (a `goto`
+  reloads and cuts the audio).
 - `/pendiente` watches the account (change `cuenta-aprobada-en-vivo`): `useAccountWatch` (used only by that page) polls `GET /api/me`
   through `useApi()` every `POLL_INTERVAL_MS` (5 s) with the tab visible and every `ACCOUNT_WATCH_HIDDEN_MS` (30 s) hidden (the tab title is
   the signal for someone in another app), never offline, at once when the tab or the network returns, and not on mount. It polls only
@@ -534,9 +566,9 @@ Never print or commit their values.
   also sets `--keyboard-inset` on itself from `window.visualViewport`, so the bar rises above a virtual keyboard (not while unfocused: pinch-zoom shrinks the visual
   viewport too); that inset is **not** part of `--mobile-nav-h`. **Bottom stack below `lg`** (gap `0.5rem`; from `lg` nothing changed: trays `bottom-4 right-4 w-96`,
   selection bars a card beside them): bar `bottom: max(0.75rem, safe-area)` → YouTube tray `bottom-[calc(var(--mobile-nav-h,0px)+0.5rem)]` → Canciones tray
-  `+var(--youtube-tray-h,0px)` → selection bars `+var(--song-tray-h,0px)`. The tray variables hold **only their own height plus their gap** (8 px below `lg`, 16 px
+  `+var(--youtube-tray-h,0px)` → Soundboard mini-player `+var(--song-tray-h,0px)` → selection bars `+var(--audio-tray-h,0px)`. The tray variables hold **only their own height plus their gap** (8 px below `lg`, 16 px
   from `lg`; the breakpoint inside both trays is `lg`, not `sm`), so every consumer adds `--mobile-nav-h` exactly once; `AppShell` pads `<main>` with
-  `pb-[calc(var(--mobile-nav-h,0px)+1rem)]` and adds the tray heights when they are open. Tray lists cap at `max-h-[20dvh]` below `lg`; selection bars have no
+  `pb-[calc(var(--mobile-nav-h,0px)+var(--audio-tray-h,0px)+1rem)]` and adds the tray heights when they are open. Tray lists cap at `max-h-[20dvh]` below `lg`; selection bars have no
   `max-h`/`overflow` (their pickers open upward, outside the bar, and would be clipped): on a short screen the trays collapse. Toasts are `sticky top-4 lg:top-20`.
   **Menu**: `AppShell` keeps only `mobileOpen`; «Abrir menú» (`aria-expanded`, `aria-controls="app-mobile-menu"`) opens `ui/BottomDrawer.vue`, a native `<dialog>`
   (`modal modal-bottom`) that owns the focus trap, Escape, scroll lock (daisyUI `:root:has(.modal[open])`) and top layer: no `inert`, `useScrollLock` or key handler in the

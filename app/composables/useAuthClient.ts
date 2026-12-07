@@ -1,5 +1,6 @@
 // Cliente de Neon Auth (API Better Auth) que habla con el proxy same-origin `/api/auth`.
 // Se importa bajo demanda para no sumar su peso al JS inicial de cada ruta.
+import { closeLongPlayer } from './useLongPlayer'
 
 type AuthClient = Awaited<ReturnType<typeof createClient>>
 
@@ -65,6 +66,8 @@ export function useAuthClient() {
   }
 
   async function signOut() {
+    // El reproductor de sonidos largos sigue entre páginas: al salir de la cuenta se detiene.
+    closeLongPlayer()
     const client = await getClient()
     unwrap(await client.signOut())
     clearMe()

@@ -3,8 +3,10 @@
 // módulo. Cada sonido tiene una sola instancia (tocar otra vez pausa o reanuda) y varios suenan a la vez. Los controles
 // globales actúan sobre todo: «Pausa» congela lo que suena y lo recuerda, «Reproducir» reanuda solo eso, «Detener» lo
 // silencia y vuelve todo al principio. El volumen global se recuerda en el navegador. Salir de la página lo detiene y
-// libera todo (`dispose`).
+// libera todo (`dispose`). Los sonidos «largos» (más de 30 s) no pasan por aquí: decodificarlos enteros costaría cientos
+// de MB; se escuchan en su página con `useLongPlayer`, que los transmite.
 import { SOUND_DEFAULT_VOLUME, SOUND_PRELOAD_BUDGET_MS } from '#shared/constants/soundboard'
+import { isLongSound } from '#shared/validation/soundboard'
 import type { Sound } from '#shared/types/api'
 import type { SoundHandle } from '~/utils/sound-engine'
 import { createSound, setMasterVolume } from '~/utils/sound-engine'
@@ -120,7 +122,7 @@ export function useSoundPlayer(options: { owner?: boolean } = {}) {
   function preload(ordered: readonly PlayableSound[]) {
     let budget = SOUND_PRELOAD_BUDGET_MS - [...entries.values()].filter(entry => entry.preloaded).reduce((sum, entry) => sum + entry.sound.durationMs, 0)
     for (const sound of ordered) {
-      if (entries.has(sound.id)) continue
+      if (entries.has(sound.id) || isLongSound(sound.durationMs)) continue
       if (sound.durationMs > budget) continue
       budget -= sound.durationMs
       ensure(sound, true)
@@ -129,6 +131,7 @@ export function useSoundPlayer(options: { owner?: boolean } = {}) {
 
   /** El botón de una tarjeta: reproduce, pausa o reanuda ese sonido. */
   async function toggle(sound: PlayableSound) {
+    if (isLongSound(sound.durationMs)) return
     const status = statusOf(sound.id)
     if (status === 'error') return retry(sound)
     const entry = ensure(sound, false)

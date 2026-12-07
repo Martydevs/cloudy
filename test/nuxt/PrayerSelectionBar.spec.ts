@@ -36,6 +36,6 @@ describe('PrayerSelectionBar', () => {
   it('botones de tamaño base (≥ 44 px); bajo lg se apoya sobre la barra flotante, que es la que respeta el área segura', async () => {
     const wrapper = await mountSuspended(PrayerSelectionBar, { props: { count: 2, images: 1 } })
     for (const button of wrapper.findAll('button')) expect(button.classes().some(c => /^btn-(sm|xs)$/.test(c)), button.text()).toBe(false)
-    expect(wrapper.get('[role="region"]').attributes('class')).toContain('bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+0.5rem)]')
+    expect(wrapper.get('[role="region"]').attributes('class')).toContain('bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+var(--audio-tray-h,0px)+0.5rem)]')
   })
 })

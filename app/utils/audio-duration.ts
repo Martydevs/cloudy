@@ -1,5 +1,5 @@
 // Duración de un audio elegido en el navegador, antes de subirlo: se lee de sus metadatos con un `<audio>` sobre una URL
-// local del archivo (nada sale del equipo). Sirve para el límite de 30 s del panel de sonidos y para mostrar el tiempo.
+// local del archivo (nada sale del equipo). Sirve para el límite de 2 h del panel de sonidos y para mostrar el tiempo.
 
 /** Plazo para leer los metadatos: un archivo dañado puede no avisar nunca. */
 export const AUDIO_METADATA_TIMEOUT_MS = 10_000

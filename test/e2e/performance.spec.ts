@@ -314,6 +314,10 @@ describe('Constitución I · Web Vitals en móvil 4G (T155)', () => {
     `
     const kb = await initialJsKb(p, '/soundboard', annotate)
     expect(kb, `/soundboard: ${kb} KB de JS inicial`).toBeLessThanOrEqual(JS_BUDGET_KB)
+    // La página de un sonido: el reproductor y sus acciones también caben en el presupuesto (no pide audio hasta reproducir).
+    const [sound] = await testSql()`SELECT s.id FROM sounds s WHERE s.file_id = ${fileIds[0]!}`
+    const soundKb = await initialJsKb(p, `/soundboard/${sound!.id}`, annotate)
+    expect(soundKb, `/soundboard/<id>: ${soundKb} KB de JS inicial`).toBeLessThanOrEqual(JS_BUDGET_KB)
     await p.route('**/api/files/*/content', route => route.abort())
     try {
       await audit('/soundboard', annotate)

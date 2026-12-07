@@ -66,8 +66,8 @@ describe('soundboard · subir y reproducir', () => {
     await dialog.getByLabel('Categoría', { exact: true }).fill(category)
     await dialog.getByRole('button', { name: 'Subir sonidos', exact: true }).click()
     await expect.poll(() => toast(page, `Se agregó «${name}» al panel`).count()).toBe(1)
-    await expect.poll(() => dialog.getByText('Agregado al panel').isVisible()).toBe(true)
-    await dialog.getByRole('button', { name: 'Cerrar', exact: true }).last().click()
+    // Todas las filas quedaron guardadas: el diálogo se cierra solo.
+    await expect.poll(() => dialog.count()).toBe(0)
 
     const [row] = await sql`
       SELECT s.category, f.category AS file_category, d.system_key, d.parent_id

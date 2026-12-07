@@ -265,17 +265,30 @@ describe('errores', () => {
 
 describe('precarga', () => {
   it('precarga en el orden dado hasta el presupuesto y salta lo que no cabe', () => {
-    const big = SOUND_PRELOAD_BUDGET_MS - 10_000
-    player.preload([sound('fav', big), sound('x', 20_000), sound('y', 5_000), sound('fav', big)])
+    expect(SOUND_PRELOAD_BUDGET_MS).toBe(180_000)
+    const order = [sound('fav', 30_000), sound('a', 30_000), sound('b', 30_000), sound('c', 30_000), sound('d', 30_000), sound('x', 30_000), sound('y', 10_000), sound('fav', 30_000)]
+    player.preload(order)
     return settle().then(() => {
       expect(fake.howls.map(howl => [howl.src, howl.options.preload])).toEqual([
         ['/api/files/file-fav/content', true],
-        ['/api/files/file-y/content', true],
+        ['/api/files/file-a/content', true],
+        ['/api/files/file-b/content', true],
+        ['/api/files/file-c/content', true],
+        ['/api/files/file-d/content', true],
+        ['/api/files/file-x/content', true],
       ])
       // Lo ya precargado cuenta: no queda presupuesto para otro de 6 s.
       player.preload([sound('z', 6_000)])
       return settle()
-    }).then(() => expect(fake.howls).toHaveLength(2))
+    }).then(() => expect(fake.howls).toHaveLength(6))
+  })
+
+  it('un sonido largo (más de 30 s) nunca se precarga ni suena desde su tarjeta', async () => {
+    player.preload([sound('largo', 30_001), sound('corto', 30_000)])
+    await player.toggle(sound('otro-largo', 5_400_000))
+    await settle()
+    expect(fake.howls.map(howl => howl.src)).toEqual(['/api/files/file-corto/content'])
+    expect(player.statusOf('otro-largo')).toBe('idle')
   })
 })
 

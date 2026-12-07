@@ -210,7 +210,7 @@ async function onPackAction(key: string) {
       @clear="selected = []"
     />
 
-    <LazySoundUploadDialog v-if="uploadOpen" :categories="library.categories.value" @close="uploadOpen = false" @uploaded="sound => library.added(sound)" />
+    <LazySoundUploadDialog v-if="uploadOpen" :categories="library.categories.value" @close="uploadOpen = false" @uploaded="sounds => library.added(sounds)" />
     <LazySoundPackDialog
       v-if="packDialog"
       :sound-ids="'soundIds' in packDialog ? packDialog.soundIds : []"

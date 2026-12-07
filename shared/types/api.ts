@@ -448,6 +448,14 @@ export interface Sound {
 
 export interface SoundList { items: Sound[] }
 
+/** Un sonido con los datos de su archivo, para su página (`/soundboard/<id>`). */
+export interface SoundDetail extends Sound {
+  sizeBytes: number
+  mimeType: string
+  /** Nombre del archivo en el drive (`Prédica.mp3`). */
+  fileName: string
+}
+
 /** Pack de sonidos del equipo, con los ids de sus sonidos visibles (como mucho 100). */
 export interface SoundPack {
   id: string

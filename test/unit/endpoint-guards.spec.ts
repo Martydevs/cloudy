@@ -176,6 +176,7 @@ describe('guards de los endpoints', () => {
       'soundboard/packs/index.post.ts',
       'soundboard/sonidos/[id]/favorito.delete.ts',
       'soundboard/sonidos/[id]/favorito.put.ts',
+      'soundboard/sonidos/[id]/index.get.ts',
       'soundboard/sonidos/index.get.ts',
       'soundboard/sonidos/index.post.ts',
       'soundboard/sonidos/papelera.post.ts',
@@ -189,6 +190,8 @@ describe('guards de los endpoints', () => {
     // Los favoritos son siempre de quien llama.
     expect(source('soundboard/sonidos/[id]/favorito.put.ts')).toMatch(/setFavorite\(paramId\(event\), profile\.userId\)/)
     expect(source('soundboard/sonidos/[id]/favorito.delete.ts')).toMatch(/clearFavorite\(paramId\(event\), profile\.userId\)/)
+    // La página de un sonido: el favorito que trae también es de quien llama.
+    expect(source('soundboard/sonidos/[id]/index.get.ts')).toMatch(/getSound\(paramId\(event\), profile\.userId\)/)
     expect(files.filter(f => (isPublic(f) || isCron(f)) && f.includes('soundboard'))).toEqual([])
   })
 

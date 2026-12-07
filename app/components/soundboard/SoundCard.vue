@@ -3,9 +3,11 @@
 // reproducir / pausar y, mientras suena o está en pausa, su avance («0:03 / 0:05»). En reposo dibuja una forma de onda
 // decorativa (sale del id, no del audio). El estado se dice con texto e ícono además del color, y nada depende de pasar el
 // puntero. La casilla de la selección múltiple se ve siempre. No reproduce por sí misma: avisa a la página (`toggle`).
+// «Abrir reproductor» lleva a su página (`/soundboard/<id>`). Un sonido «largo» (más de 30 s) no suena desde aquí: dice
+// «Largo», no dibuja la onda y su botón principal es ese mismo enlace.
 import type { SoundCategoryTone } from '#shared/constants/soundboard'
 import type { Sound } from '#shared/types/api'
-import { categoryTone, formatSoundTime, waveformBars } from '#shared/validation/soundboard'
+import { categoryTone, formatSoundTime, isLongSound, waveformBars } from '#shared/validation/soundboard'
 import type { SoundPlayStatus } from '~/composables/useSoundPlayer'
 
 const props = withDefaults(defineProps<{
@@ -35,6 +37,8 @@ const TONE_TILE: Record<SoundCategoryTone, string> = {
 }
 
 const tile = computed(() => TONE_TILE[categoryTone(props.sound.category)])
+const long = computed(() => isLongSound(props.sound.durationMs))
+const playerPath = computed(() => `/soundboard/${props.sound.id}`)
 const bars = computed(() => waveformBars(props.sound.id))
 const active = computed(() => props.status === 'playing' || props.status === 'paused')
 const duration = computed(() => formatSoundTime(props.sound.durationMs, 'ceil'))
@@ -74,7 +78,8 @@ const stateLabel = computed(() => ({
       <div class="flex min-w-0 flex-1 flex-col">
         <h3 class="truncate font-semibold leading-6" :title="sound.name">{{ sound.name }}</h3>
         <p class="flex flex-wrap items-center gap-x-2 text-sm text-base-content/70">
-          <span>{{ duration }}</span>
+          <span class="tabular-nums">{{ duration }}</span>
+          <span v-if="long" class="badge badge-soft badge-secondary">{{ messages.soundboard.detail.long }}</span>
           <span v-if="stateLabel" class="inline-flex items-center gap-1 font-medium" :class="status === 'error' ? 'text-error' : 'text-base-content'">
             <Icon
               :name="status === 'playing' ? 'lucide:volume-2' : status === 'paused' ? 'lucide:pause' : status === 'error' ? 'lucide:circle-alert' : 'lucide:loader'"
@@ -105,7 +110,16 @@ const stateLabel = computed(() => ({
     </div>
 
     <div class="mt-3 flex items-center gap-3">
+      <NuxtLink
+        v-if="long"
+        :to="playerPath"
+        class="btn btn-circle btn-neutral shrink-0"
+        :aria-label="messages.soundboard.detail.openPlayer(sound.name)"
+      >
+        <Icon name="lucide:headphones" class="size-5" aria-hidden="true" />
+      </NuxtLink>
       <button
+        v-else
         type="button"
         class="btn btn-circle shrink-0"
         :class="status === 'playing' ? 'btn-primary' : status === 'error' ? 'btn-error btn-soft' : 'btn-neutral'"
@@ -121,10 +135,20 @@ const stateLabel = computed(() => ({
           <progress class="progress progress-primary min-w-0 flex-1" :value="progress" max="100" :aria-label="`Avance de ${sound.name}`" />
           <span class="shrink-0 text-sm tabular-nums">{{ elapsed }} / {{ duration }}</span>
         </template>
+        <span v-else-if="long" class="min-w-0 flex-1 text-sm text-base-content/70">{{ messages.soundboard.detail.longHint }}</span>
         <span v-else class="flex h-6 min-w-0 flex-1 items-center gap-0.5 overflow-hidden" aria-hidden="true">
           <span v-for="(bar, index) in bars" :key="index" class="w-0.5 shrink-0 rounded-full bg-base-content/35" :style="{ height: `${bar * 100}%` }" />
         </span>
       </div>
+
+      <NuxtLink
+        v-if="!long"
+        :to="playerPath"
+        class="btn btn-ghost btn-square shrink-0"
+        :aria-label="messages.soundboard.detail.openPlayer(sound.name)"
+      >
+        <Icon name="lucide:headphones" class="size-5" aria-hidden="true" />
+      </NuxtLink>
 
       <label class="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-box">
         <input

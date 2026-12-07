@@ -13,7 +13,16 @@ button that plays instantly, grouped and searchable, and where a set of effects 
   grid of cards grouped by category, inspired by `soundboard-mockup/Panel de sonidos con controles globales.png`.
 - **Upload dialog** (opened with «Subir sonido»): select several audio files and edit each sound's name and category.
   Valid rows upload in order, with progress, results and retry shown per file. Each audio is stored in the drive as a
-  normal file inside a «Soundboard» folder in the root.
+  normal file inside a «Soundboard» folder in the root. A sound lasts up to **2 hours** and weighs up to **250 MB**
+  (audio files anywhere in the drive may now weigh up to 250 MB; every other type keeps 100 MB).
+- **Long sounds** (over 30 s) are «largos»: their card shows a «Largo» badge and opens the player page instead of
+  playing instantly (they are streamed, never decoded whole).
+- **Sound page `/soundboard/<id>`**: every card has «Abrir reproductor», which opens a page with a streaming player
+  (play / pause, −15 s / +15 s, seek, volume), the sound's details and the actions «Volver», «Descargar», «Agregar a un
+  pack» and «Reproducir en segundo plano».
+- **Background mini-player**: the page's playback survives navigation; a tray on every dashboard page shows the track
+  with play / pause, progress, «Abrir» and «Cerrar». Only «Cerrar» or signing out stops it. Lock-screen / headset
+  controls through the Media Session API.
 - **Instant playback** with howler.js: each card plays / pauses its sound and shows progress while playing; sounds are
   preloaded so the first tap does not wait for a download.
 - **Global controls**: Play (resume what was paused), Pause (freeze everything playing), Stop (silence and reset
@@ -36,6 +45,8 @@ button that plays instantly, grouped and searchable, and where a set of effects 
 - A global «play all favorites» action; recording audio in the browser; audio editing or trimming.
 - Changing who can schedule work days (admins only) or the calendar's status / evidence rules.
 - Syncing the volume or view options between devices.
+- For the long-audio player: queues or playlists, playback speed, a real waveform, and playback that outlives the tab or
+  the app (no service worker, no native app).
 
 ### New dependency (AGENTS.md principle II)
 
@@ -62,7 +73,13 @@ flow and presigned downloads.
 
 - **Database**: migration `0019` (additive except for one constraint replacement): tables `sounds`, `sound_favorites`,
   `sound_collections`, `sound_collection_items`; `folders.system_key`; `work_day_materials.sound_collection_id` and its
-  one-reference CHECK now counting four columns. Applying it to dev / test / prod is for a person.
+  one-reference CHECK now counting four columns. Migration `0020` replaces the CHECK `sounds_duration` (1 … 30 000 →
+  1 … 7 200 000 ms; the old range is a subset, no row changes). Applying them to dev / prod is for a person.
+- **Long-audio player**: no new dependency, env variable or storage setting. `shared/constants/files.ts`
+  (`MAX_AUDIO_FILE_SIZE`, `maxFileSizeFor`), `shared/validation/files.ts`, `GET /api/files/:id/content?stream=1`,
+  `GET /api/soundboard/sonidos/:id`, `useLongPlayer`, `useSoundDetail`, `app/pages/soundboard/[id].vue`
+  (`soundboard.vue` moves to `soundboard/index.vue`), `SoundMiniPlayer` in `AppShell`, and the four selection bars and
+  `<main>` padding that stack above the new tray (`--audio-tray-h`).
 - **Shared**: `shared/constants/soundboard.ts`, `shared/validation/soundboard.ts`, `shared/permissions.ts`
   (`sounds.moderate`), `shared/constants/calendar.ts` and `shared/validation/calendar.ts` (material type, ids),
   `shared/types/api.ts`.

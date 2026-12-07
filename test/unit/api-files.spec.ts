@@ -358,6 +358,21 @@ describe('contenido y miniatura', () => {
     await expectGuarded(handler, { params: { id: UUID } })
   })
 
+  it('content?stream=1 firma por 3 h y la redirección no se guarda (el reproductor la vuelve a pedir si falla)', async () => {
+    installNitro([[fileRow()], [fileRow()]])
+    const handler = await loadHandler('api/files/[id]/content.get.ts')
+    s3.presignGet.mockClear()
+    const stream = makeEvent({ params: { id: UUID }, url: '/api/x?stream=1' })
+    await handler(stream)
+    expect(stream.node.res.statusCode).toBe(302)
+    expect(stream.node.res.getHeader('cache-control')).toBe('no-store')
+    expect(s3.presignGet).toHaveBeenLastCalledWith(`pre/files/${UUID}`, {}, 10_800)
+
+    const view = makeEvent({ params: { id: UUID } })
+    await handler(view)
+    expect(s3.presignGet).toHaveBeenLastCalledWith(`pre/files/${UUID}`, {}, undefined)
+  })
+
   it('thumbnail redirige o responde 404 si no hay miniatura', async () => {
     installNitro([[fileRow({ thumbKey: 'pre/thumbs/x.webp' })], [fileRow()]])
     const handler = await loadHandler('api/files/[id]/thumbnail.get.ts')

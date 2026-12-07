@@ -29,25 +29,30 @@ loading, empty, error-with-retry and content states.
 - **THEN** access is denied as for every other dashboard page
 
 ### Requirement: Any team member uploads a sound at any time
-The system SHALL let any team member open «Subir sonido» and select one or more audio files. The dialog SHALL list the
-files vertically and let the member add and remove files before sending. Each row SHALL propose a name from its
+The system SHALL let any team member open «Subir sonido» and select one or more audio files. The dialog SHALL show the
+files as cards in a grid (one column on phones, up to three on wide screens) and let the member add and remove files
+before sending. Each row SHALL propose a name from its
 filename and allow editing its required name (1–60 characters) and required category (1–40 characters). The system
 SHALL store each uploaded audio as a normal file in a «Soundboard» folder in the drive root.
 
 #### Scenario: Successful upload
 - **WHEN** a member confirms a selection of valid files with names and categories
-- **THEN** the dialog uploads and registers them sequentially, shows each row's progress, and adds each sound to its
-  category as soon as registration succeeds
-- **AND** the dialog stays open with each result, a toast confirms each new sound and the files are visible in the drive's
-  «Soundboard» folder
+- **THEN** the dialog uploads up to three files at a time, registers the sounds one at a time and shows each row's
+  progress, with a circular indicator at the bottom right of the row while it is read, uploaded or saved
+- **AND** a toast confirms each new sound and the files are visible in the drive's «Soundboard» folder
+- **AND** when every row is saved, the new sounds appear in their categories together and the dialog closes
+
+#### Scenario: Some rows are left after sending
+- **WHEN** a send finishes with a row that failed or could not be sent
+- **THEN** the sounds saved in that send appear on the page together and the dialog stays open with each row's result
 
 #### Scenario: First upload creates the folder
 - **WHEN** the «Soundboard» folder does not exist, or it is in the trash
 - **THEN** a new «Soundboard» folder is created in the drive root and used
 
 #### Scenario: A batch includes a row that cannot be sent
-- **WHEN** a row has an invalid name or category, an unsupported audio format, a file larger than 5 MB, an unreadable
-  audio file or an audio duration exceeding 30 seconds
+- **WHEN** a row has an invalid name or category, an unsupported audio format, a file larger than 250 MB, an unreadable
+  audio file or an audio duration exceeding 2 hours
 - **THEN** that row shows what to change and is skipped, and the other valid rows still upload
 
 #### Scenario: An upload fails partway through the batch
@@ -64,15 +69,37 @@ SHALL store each uploaded audio as a normal file in a «Soundboard» folder in t
 - **WHEN** the typed category matches an existing one ignoring case and accents
 - **THEN** the sound is stored under the existing spelling, and the category field suggests the existing categories while typing
 
+#### Scenario: Reusing the first card's category in a batch
+- **WHEN** the member types a category in the first card of the batch
+- **THEN** every other card whose category the member has not typed shows that same category, including cards added
+  later, and a card keeps its own category once the member types in it
+
+#### Scenario: Cards stay aligned and a saved card stands out
+- **WHEN** the cards of one grid row have file names of different lengths or a file that cannot be sent
+- **THEN** their name and category fields line up across the row (each file name stays on one line), and a card whose
+  sound was saved shows a primary-coloured border next to its «Agregado al panel» text
+
 #### Scenario: The sound limit is reached
 - **WHEN** the board reaches 300 sounds before or during a batch
 - **THEN** the server refuses further registrations, the affected row shows a message to delete a sound first and the
   dialog sends its rejected audio to the trash
+- **AND** the dialog stops the batch without uploading the remaining rows and says why
+
+#### Scenario: Too many files in one batch
+- **WHEN** a member selects more audio files than fit in one batch (20)
+- **THEN** the dialog adds only the first ones up to that limit, says the rest must go in another batch, and disables
+  adding more until a row is removed
 
 ### Requirement: Sounds play instantly with progress
-The system SHALL play a sound when its card button is activated, SHALL show its progress and elapsed / total time while
-playing, and SHALL let the same button pause and resume it. A sound SHALL play at most one instance at a time and sounds
-SHALL be able to play together.
+The system SHALL play a sound of up to 30 seconds when its card button is activated, SHALL show its progress and
+elapsed / total time while playing, and SHALL let the same button pause and resume it. A sound SHALL play at most one
+instance at a time and sounds SHALL be able to play together. A sound longer than 30 seconds («largo») SHALL NOT be
+preloaded or played from its card: its card SHALL show a «Largo» badge and its main button SHALL open its player page.
+
+#### Scenario: A long sound's card
+- **WHEN** a member sees the card of a sound that lasts 12 minutes
+- **THEN** the card shows «Largo» and «12:00», has no instant play button and its main button opens `/soundboard/<id>`
+- **AND** opening the soundboard never downloads that sound's audio
 
 #### Scenario: Playing a card
 - **WHEN** a member activates a card's play button
@@ -95,9 +122,10 @@ SHALL be able to play together.
 - **THEN** the card's playing state is conveyed by text and icon as well as colour, the play button is named «Reproducir <name>» / «Pausar <name>», and animation respects reduced motion
 
 ### Requirement: Global controls act on everything that is playing
-The system SHALL offer a compact global bar with a Pause / Resume button, a Stop button, a volume slider and
-«Subir sonido». Pause SHALL freeze every sound playing, and Resume SHALL resume only the sounds paused by the global
-button. Stop SHALL silence and reset every sound. Volume SHALL apply to all sounds and be remembered in the browser.
+The system SHALL offer one global Pause / Resume button, a global Stop button and a global volume slider. While any
+sound plays the single button SHALL be «Pausar todos los sonidos» and freeze every sound playing; while nothing plays it
+SHALL be «Reanudar los sonidos en pausa» and resume only the sounds the global pause froze. Stop SHALL silence and reset
+every sound, and the volume SHALL apply to all sounds and be remembered in the browser.
 
 #### Scenario: Pause and resume all
 - **WHEN** three sounds are playing and the member chooses the global button («Pausar todos los sonidos») and then the same button again
@@ -115,26 +143,35 @@ button. Stop SHALL silence and reset every sound. Volume SHALL apply to all soun
 - **WHEN** the member sets the volume to 40 % and reloads the page in the same browser
 - **THEN** the slider shows 40 % and sounds play at that volume
 
+### Requirement: The global volume slider shows its value only while adjusting
+The slider SHALL have no visible label (its accessible name is «Volumen global») and SHALL show its percentage in a
+bubble that follows the thumb only while the member drags it or moves it with the keyboard.
+
+#### Scenario: Volume percentage while adjusting
+- **WHEN** the member drags the volume slider or moves it with the arrow keys
+- **THEN** a bubble above the thumb shows the current percentage and follows it, the bubble hides when the member releases the slider or it loses focus, and the slider announces the value as «N %»
+
+### Requirement: The global controls form one compact bar
+The controls SHALL form one compact bar with no visible title or subtitle (the region is named «Reproducción global» for
+assistive technology) that also holds «Subir sonido» after a separator.
+
 #### Scenario: Compact bar in the header
-- **WHEN** a member opens the soundboard on a screen of 1024 px or wider
+- **WHEN** a member opens the soundboard on a screen of 1280 px or wider
 - **THEN** the header shows the title on the left and, on the right, one bar with Pause / Resume, Stop, the volume slider, a separator and «Subir sonido», and no other «Subir sonido» button outside it except the empty state's
 
-#### Scenario: Accessible names for compact controls
-- **WHEN** the global bar is displayed
-- **THEN** the region is named «Reproducción global» and the slider is named «Volumen global» for assistive technology
-- **AND** the bar has no visible title or subtitle and the slider has no visible label
+### Requirement: The global bar stays reachable while scrolling
+On screens of 1024 px or wider the global bar SHALL sit in the page header's top-right corner and, once the member
+scrolls it out of view, SHALL stay pinned at the top centre of the content column, below the top bar. On narrower
+screens it SHALL stay docked at the bottom of the screen, directly above the floating navigation bar, with trays and
+selection bars stacked above it and the last content never covered.
 
 #### Scenario: Pinned while scrolling on wide screens
 - **WHEN** a member on a screen of 1024 px or wider scrolls the soundboard down past the header
 - **THEN** the global bar stays visible at the top centre of the content column, below the top bar, and returns to the header corner when they scroll back up, without the page jumping
 
 #### Scenario: Docked at the bottom on phones
-- **WHEN** a member opens the soundboard on a screen narrower than 1024 px and scrolls
+- **WHEN** a member opens the soundboard on a 360 px screen and scrolls
 - **THEN** the global bar stays at the bottom, directly above the floating navigation bar (it is never pinned at the top), a selection bar or tray appears above it, and the last sound card can be scrolled clear of it
-
-#### Scenario: Volume percentage while adjusting
-- **WHEN** the member drags the volume slider or moves it with the arrow keys
-- **THEN** a bubble above the thumb shows the current percentage and follows it, the bubble hides when the member releases the slider or it loses focus, and the slider announces the value as «N %»
 
 ### Requirement: Sounds are filtered by category, favorites and search
 The system SHALL show filter chips «Todos», «Favoritos» and one per existing category, and SHALL filter the cards by the
@@ -214,6 +251,111 @@ sounds. Sounds in the trash SHALL NOT be shown or counted in a pack.
 #### Scenario: Deleting a sound or a pack
 - **WHEN** a sound is deleted, or a pack is deleted
 - **THEN** the sound leaves its packs, or the pack disappears while its sounds remain
+
+### Requirement: Sounds may last up to two hours and weigh up to 250 MB
+The system SHALL accept sounds of up to 2 hours (measured by the browser) and up to 250 MB. Audio files uploaded anywhere
+in the drive SHALL be accepted up to 250 MB; every other file type SHALL keep the 100 MB limit.
+
+#### Scenario: A 90-minute recording
+- **WHEN** a member uploads a 90-minute, 180 MB MP3 as a sound
+- **THEN** it is uploaded, registered and shown as a long sound
+
+#### Scenario: Over the limits
+- **WHEN** a member selects an audio longer than 2 hours or heavier than 250 MB
+- **THEN** the row says so and is not sent, and a direct request with such a duration or size is answered 422 or 413
+
+#### Scenario: Other files in the drive
+- **WHEN** a member uploads a 120 MB video, or a 240 MB audio, to any drive folder
+- **THEN** the video is refused for exceeding 100 MB and the audio is accepted
+
+### Requirement: Every sound has a player page
+The system SHALL give each sound a page at `/soundboard/<sound id>`, reachable from an «Abrir reproductor» button on
+every card, that streams the audio and shows its name, category, duration, format, size, uploader and upload date. The
+page SHALL render loading, error-with-retry, not-found and content states and SHALL be restricted to team members.
+
+#### Scenario: Opening the player
+- **WHEN** a member activates «Abrir reproductor de Prédica» on a card
+- **THEN** `/soundboard/<id>` shows the player and the sound's details
+
+#### Scenario: A sound that is gone
+- **WHEN** a member opens the page of a sound that was deleted, whose audio is in the trash, or an address whose id is not
+  valid
+- **THEN** the page says the sound is no longer on the soundboard and offers «Volver al soundboard»
+
+#### Scenario: No session or no team role
+- **WHEN** a person without a session, or without a team role, requests a sound page or its endpoint
+- **THEN** access is denied as for every other dashboard page
+
+### Requirement: The player streams with seek and skip controls
+The player SHALL stream the audio without downloading it whole, and SHALL offer play / pause, back 15 seconds, forward
+15 seconds, a position slider, elapsed and total time, and its own volume, independent of the effects' global controls.
+Times of one hour or more SHALL read `h:mm:ss`.
+
+#### Scenario: Playing and seeking
+- **WHEN** a member plays a long sound and moves the position slider to the middle
+- **THEN** playback continues from there, and the slider announces «<elapsed> de <total>»
+
+#### Scenario: Skipping
+- **WHEN** the member activates «Adelantar 15 segundos» and then «Retroceder 15 segundos»
+- **THEN** the position moves 15 seconds forward and back, never before the start or past the end
+
+#### Scenario: Effects and the long track are independent
+- **WHEN** a long sound plays and the member uses the soundboard's global Pause, Stop or volume
+- **THEN** only the effects change and the long sound keeps playing at its own volume
+
+#### Scenario: The stream fails
+- **WHEN** the stream fails during playback
+- **THEN** the player reloads it once by itself and continues from the same position; if it fails again it shows an error
+  with «Reintentar»
+
+### Requirement: The player page offers actions
+The page SHALL offer an «Acciones» section with «Volver», «Descargar», «Agregar a un pack» and «Reproducir en segundo
+plano».
+
+#### Scenario: Back
+- **WHEN** the member activates «Volver»
+- **THEN** `/soundboard` opens
+
+#### Scenario: Download
+- **WHEN** the member activates «Descargar»
+- **THEN** the browser downloads the original audio file
+
+#### Scenario: Add to a pack
+- **WHEN** the member activates «Agregar a un pack» and picks or names a pack
+- **THEN** the sound is added to that pack
+
+#### Scenario: Background playback
+- **WHEN** the member activates «Reproducir en segundo plano»
+- **THEN** the sound plays (or keeps playing), a toast confirms it and `/soundboard` opens with the mini-player showing it
+
+### Requirement: The long track keeps playing across the app
+The system SHALL keep the player's track playing while the member moves between dashboard pages, SHALL show it in a
+mini-player on every dashboard page except the track's own page, and SHALL stop it only when the member closes the
+mini-player or signs out. Opening another long sound SHALL replace the current one.
+
+#### Scenario: Moving around
+- **WHEN** a long sound plays and the member opens Archivos and then the calendar
+- **THEN** the sound keeps playing and the mini-player shows its name, progress, play / pause, «Abrir» and «Cerrar»
+
+#### Scenario: Back to its page
+- **WHEN** the member activates the mini-player's «Abrir»
+- **THEN** the sound's page opens, the playback continues and the mini-player hides
+
+#### Scenario: Closing
+- **WHEN** the member activates «Cerrar» in the mini-player
+- **THEN** the sound stops and the mini-player disappears
+
+#### Scenario: Signing out
+- **WHEN** the member signs out while a long sound plays
+- **THEN** the sound stops
+
+#### Scenario: Stacked with other trays
+- **WHEN** the mini-player, a download tray and a selection bar are open on a 360 px screen
+- **THEN** they stack above the floating navigation bar without covering each other or the last content
+
+#### Scenario: Locked phone
+- **WHEN** the phone's screen locks while a long sound plays
+- **THEN** the system media controls show the sound's name and can pause, resume and skip 15 seconds
 
 ### Requirement: Soundboard endpoints validate and authorize on the server
 The system SHALL validate every soundboard request with the shared schemas and apply the session and role guard on the

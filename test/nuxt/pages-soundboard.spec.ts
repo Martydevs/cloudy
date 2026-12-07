@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import type { VueWrapper } from '@vue/test-utils'
 import type { SoundPack } from '#shared/types/api'
-import SoundboardPage from '~/pages/soundboard.vue'
+import SoundboardPage from '~/pages/soundboard/index.vue'
 import { buttonsWithText, calls, failFromServer, failWith, flush, mockApi, resetCalls } from './helpers/api'
 import { library, pack, setMe, toasts } from './soundboard-fixtures'
 

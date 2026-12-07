@@ -26,7 +26,7 @@ const linkTo = (pack: SoundPack) => ({ path: '/soundboard', query: { ...route.qu
 <template>
   <section class="flex min-w-0 flex-col gap-2" :aria-labelledby="headingId">
     <h2 :id="headingId" class="text-sm font-semibold uppercase tracking-wide text-base-content/70">{{ m.title }}</h2>
-    <div v-if="!packs && pending" class="flex gap-2" aria-busy="true">
+    <div v-if="!packs && pending" class="flex gap-2 overflow-hidden" aria-busy="true">
       <span class="sr-only">Cargando…</span>
       <div v-for="n in 3" :key="n" class="skeleton h-11 w-40 shrink-0 rounded-box" />
     </div>

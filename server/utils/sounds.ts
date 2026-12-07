@@ -10,7 +10,7 @@ import { SOUNDBOARD_FOLDER_KEY, SOUNDBOARD_FOLDER_NAME, SOUNDBOARD_MESSAGES, SOU
 import type { SoundErrorCode } from '#shared/constants/soundboard'
 import type { Role } from '#shared/permissions'
 import { can } from '#shared/permissions'
-import type { Sound, SoundTrashResult } from '#shared/types/api'
+import type { Sound, SoundDetail, SoundTrashResult } from '#shared/types/api'
 import type { SoundInput } from '#shared/validation/soundboard'
 import { resolveCategory } from '#shared/validation/soundboard'
 import { files, folders, profiles, soundFavorites, sounds } from '../db/schema'
@@ -130,9 +130,27 @@ export async function listSounds(userId: string): Promise<Sound[]> {
   return rows.map(toSound)
 }
 
+/** Un sonido visible con los datos de su archivo (0 o 1 fila), con el favorito de quien pide. */
+export function soundDetailQuery(id: string, userId: string) {
+  return useDb()
+    .select({ ...soundColumns(userId), sizeBytes: files.sizeBytes, mimeType: files.mimeType, fileName: files.name })
+    .from(sounds)
+    .innerJoin(files, visibleSoundJoin())
+    .leftJoin(profiles, eq(sounds.createdBy, profiles.userId))
+    .where(eq(sounds.id, id))
+    .limit(1)
+}
+
+/** La página de un sonido. 404 si no existe o su audio está en la papelera. */
+export async function getSound(id: string, userId: string): Promise<SoundDetail> {
+  const [row] = await soundDetailQuery(id, userId)
+  if (!row) throw soundNotFound()
+  return { ...toSound(row), sizeBytes: Number(row.sizeBytes), mimeType: row.mimeType, fileName: row.fileName }
+}
+
 /**
  * Registra un sonido cuyo audio ya se subió al drive. En una sola sentencia comprueba que el archivo esté listo, sea
- * audio de hasta 5 MB, esté en la carpeta «Soundboard» actual, lo haya subido quien registra y no sea ya otro sonido, y
+ * audio de hasta `SOUND_MAX_BYTES` (250 MB), esté en la carpeta «Soundboard» actual, lo haya subido quien registra y no sea ya otro sonido, y
  * que el equipo tenga menos de `SOUND_MAX_COUNT` sonidos. Si no se escribió nada, una lectura dice por qué: `409
  * soundboard_full` o `409 sound_invalid`. La categoría reutiliza la escritura de una existente con la misma clave.
  */

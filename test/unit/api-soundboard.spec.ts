@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QueryBuilder } from 'drizzle-orm/pg-core'
 import { SOUNDBOARD_MESSAGES, SOUND_MAX_COUNT, SOUND_PACK_MAX_SOUNDS } from '../../shared/constants/soundboard'
 import { authAs, created, expectGuarded, expectStatus, installNitro, loadHandler, makeEvent, sqlText, UUID, UUID2 } from './helpers/nitro'
-import { canDeleteSound, listSoundsQuery, toSound } from '../../server/utils/sounds'
+import { canDeleteSound, listSoundsQuery, soundDetailQuery, toSound } from '../../server/utils/sounds'
 import { canManageSoundPack, listSoundPacksQuery, toSoundPack } from '../../server/utils/sound-collections'
 
 afterEach(() => {
@@ -106,6 +106,39 @@ describe('GET /api/soundboard/sonidos', () => {
   })
 })
 
+describe('GET /api/soundboard/sonidos/:id', () => {
+  it('devuelve el sonido con los datos de su archivo, sin caché', async () => {
+    installNitro([[soundRow({ sizeBytes: 180_000_000, mimeType: 'audio/mpeg', fileName: 'Prédica.mp3', durationMs: 5_400_000 })]])
+    const handler = await loadHandler('api/soundboard/sonidos/[id]/index.get.ts')
+    const event = makeEvent({ params: { id: UUID } })
+    expect(await handler(event)).toEqual({
+      id: UUID, name: 'Aplausos', category: 'Juegos', fileId: UUID2, extension: 'mp3', durationMs: 5_400_000,
+      author: { userId: 'u1', name: 'Ana', active: true }, isFavorite: true, createdAt: created.toISOString(),
+      sizeBytes: 180_000_000, mimeType: 'audio/mpeg', fileName: 'Prédica.mp3',
+    })
+    expect(event.node.res.getHeader('Cache-Control')).toBe('no-store')
+    await expectGuarded(handler, { params: { id: UUID } })
+  })
+
+  it('la consulta une el archivo visible y el favorito de quien pide', () => {
+    installNitro([], { useDb: () => new QueryBuilder() })
+    const query = soundDetailQuery(UUID, 'u7').toSQL()
+    expect(query.sql).toContain('inner join "files" on ("files"."id" = "sounds"."file_id" and ("files"."deleted_at" is null')
+    expect(query.sql).toContain('fav.user_id = $')
+    expect(query.sql).toContain('"sounds"."id" = $')
+    expect(query.params).toContain('u7')
+    expect(query.params).toContain(UUID)
+  })
+
+  it('404 si el sonido no existe, su audio está en la papelera o el id no es válido', async () => {
+    installNitro([[]])
+    const handler = await loadHandler('api/soundboard/sonidos/[id]/index.get.ts')
+    const error = await expectStatus(Promise.resolve(handler(makeEvent({ params: { id: UUID } }))), 404)
+    expect(error.message).toBe(SOUNDBOARD_MESSAGES.soundNotFound)
+    await expectStatus(Promise.resolve(handler(makeEvent({ params: { id: 'no-es-uuid' } }))), 404)
+  })
+})
+
 describe('POST /api/soundboard/sonidos', () => {
   const body = (changes: Record<string, unknown> = {}) => ({ fileId: UUID2, name: ' Aplausos ', category: 'juegos', durationMs: 4200, ...changes })
 
@@ -148,7 +181,7 @@ describe('POST /api/soundboard/sonidos', () => {
   it('422 con nombre o categoría vacíos o largos, sin tocar la base', async () => {
     const fake = installNitro()
     const handler = await loadHandler('api/soundboard/sonidos/index.post.ts')
-    for (const changes of [{ name: '' }, { category: '  ' }, { name: 'a'.repeat(61) }, { category: 'b'.repeat(41) }, { durationMs: 30_001 }, { fileId: 'x' }]) {
+    for (const changes of [{ name: '' }, { category: '  ' }, { name: 'a'.repeat(61) }, { category: 'b'.repeat(41) }, { durationMs: 7_200_001 }, { durationMs: 0 }, { fileId: 'x' }]) {
       await expectStatus(Promise.resolve(handler(makeEvent({ body: body(changes) }))), 422)
     }
     expect(fake.calls).toHaveLength(0)

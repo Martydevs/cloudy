@@ -1,17 +1,33 @@
 // Panel de sonidos (`/soundboard`): límites, valores permitidos y textos que usan el servidor, los validadores
 // (`shared/validation/soundboard.ts`) y los formularios, así no se repiten.
+import { MAX_AUDIO_FILE_SIZE } from './files'
 
 export const SOUND_NAME_MAX = 60
 export const SOUND_CATEGORY_MAX = 40
 export const SOUND_PACK_NAME_MAX = 60
-/** 5 MB por sonido: un efecto, no una canción. */
-export const SOUND_MAX_BYTES = 5_242_880
-/** 30 s por sonido (lo mide el navegador; solo sirve para mostrar). */
-export const SOUND_MAX_DURATION_MS = 30_000
+/** 250 MB por sonido: el tope del audio en el drive (una grabación de 2 h en MP3 cabe). */
+export const SOUND_MAX_BYTES = MAX_AUDIO_FILE_SIZE
+/** 2 h por sonido (lo mide el navegador; solo sirve para mostrar). */
+export const SOUND_MAX_DURATION_MS = 7_200_000
+/**
+ * Hasta 30 s un sonido es un efecto: se decodifica entero (howler) y suena al instante desde su tarjeta. Más largo es
+ * «largo»: nunca se precarga y se escucha en su página (`/soundboard/<id>`), que lo transmite sin bajarlo entero.
+ */
+export const SOUND_INSTANT_MAX_MS = 30_000
+/** Segundos que saltan «Retroceder» y «Adelantar» en el reproductor. */
+export const SOUND_PLAYER_SKIP_S = 15
+/** Volumen del reproductor de sonidos largos la primera vez (0–1); es aparte del volumen global de los efectos. */
+export const SOUND_PLAYER_DEFAULT_VOLUME = 1
 /** Sonidos visibles del equipo: con este tope la lista viaja completa (unos 40 KB) y se filtra en el navegador. */
 export const SOUND_MAX_COUNT = 300
 /** Sonidos por pack. */
 export const SOUND_PACK_MAX_SOUNDS = 100
+/** Audios por lote en «Subir sonidos»: acota la memoria y el DOM del diálogo en un teléfono. */
+export const SOUND_UPLOAD_BATCH_MAX = 20
+/** Audios que suben a la vez en un lote (como la cola de subidas del drive); los registros van de uno en uno. */
+export const SOUND_UPLOAD_CONCURRENCY = 3
+/** Audios cuya duración se lee a la vez en el navegador (cada lectura abre un `<audio>`). */
+export const SOUND_MEASURE_CONCURRENCY = 3
 /** Sonidos por petición de borrado. */
 export const SOUND_TRASH_MAX = 100
 /**
@@ -46,8 +62,8 @@ export type SoundErrorCode = (typeof SOUND_ERROR_CODES)[number]
 
 export const SOUNDBOARD_MESSAGES = {
   fileType: 'Elige un audio MP3, WAV, M4A, AAC u OGG.',
-  fileSize: 'El audio pesa más de 5 MB. Recórtalo o elige otro.',
-  fileDuration: 'El audio dura más de 30 segundos. Recórtalo o elige otro.',
+  fileSize: 'El audio pesa más de 250 MB. Recórtalo o elige otro.',
+  fileDuration: 'El audio dura más de 2 horas. Recórtalo o elige otro.',
   fileUnreadable: 'No pudimos leer ese audio. Prueba con otro archivo.',
   soundInvalid: 'Ese audio ya no sirve para el panel. Súbelo de nuevo.',
   soundboardFull: `El panel ya tiene ${SOUND_MAX_COUNT} sonidos. Elimina alguno antes de subir otro.`,

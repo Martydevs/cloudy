@@ -133,11 +133,62 @@
 
 ## 7. Batch uploads
 
-- [ ] 7.1 Add a vertical file queue to the upload dialog with independent fields, category suggestions, validation,
-      removal and progress. Process valid rows sequentially, publish each success to the page, and keep the results
-      visible. Retry failed rows and clean up incomplete or abandoned uploads.
+- [ ] 7.1 Add a file queue to the upload dialog, shown as a grid of cards (up to 3 columns), with independent fields,
+      category suggestions, validation, removal and progress. Upload valid rows up to three at a time and register them
+      one at a time, publish a send's successes to the page together, and close the dialog when every row is saved. Retry failed rows and clean up incomplete or abandoned uploads. Cap a batch at 20 files, read at most three
+      durations at a time, and stop the batch on `soundboard_full`.
 - [ ] 7.2 Add component coverage for selection, append, row edits and removal, validation, progress, partial results,
       retry and cleanup. Add isolated browser coverage for successful and mixed batches, keyboard operation and layout
       at 360 px and at least 1280 px.
 - [ ] 7.3 Run typecheck, unit, Nuxt and isolated end-to-end tests, the coverage gate, build and strict OpenSpec
       validation. Verify the dialog in the browser at both widths and in both themes.
+
+## 8. Long-audio player, background mini-player and 2-hour uploads
+
+- [x] 8.1 Limits: `MAX_AUDIO_FILE_SIZE` (250 MB) and `maxFileSizeFor` in `shared/constants/files.ts`, used by
+      `checkUploadFile` and `uploadInput` (413 / 422 name the right cap); `SOUND_MAX_BYTES` = 250 MB,
+      `SOUND_MAX_DURATION_MS` = 2 h, `SOUND_INSTANT_MAX_MS` = 30 s, `SOUND_PLAYER_SKIP_S` = 15; messages; `formatSoundTime`
+      renders `h:mm:ss` from one hour; `isLongSound`; migration `0020` replaces the CHECK `sounds_duration`.
+      Verify: `validation-soundboard.spec.ts`, `validation-files.spec.ts`, `api-soundboard.spec.ts`, `api-files.spec.ts`.
+      Done: the plan assumed no migration, but `sounds_duration` was a DB CHECK (1 … 30 000); `0020` widens it to 7 200 000.
+      Drive copy (DropZone hint, dashboard empty state) names the 250 MB audio cap.
+- [x] 8.2 Detail API and stream URL: `getSound` in `server/utils/sounds.ts`, `GET /api/soundboard/sonidos/:id`
+      (`SoundDetail`, 404 `soundNotFound`), `GET /api/files/:id/content?stream=1` (3 h presign, `no-store`).
+      Verify: `api-soundboard.spec.ts` (fields, 404), `endpoint-guards.spec.ts`, `api-files.spec.ts`.
+- [x] 8.3 Engine: `useLongPlayer` (track kept next to the engine in the module singleton, see D12; with one detached `Audio` and a
+      detached `effectScope` running `useMediaControls`; `open`, `play`, `pause`, `toggle`, `seek`, `skip`, `close`,
+      own volume), one automatic recovery per opening, Media Session, `close()` on sign-out.
+      Verify: `test/nuxt/useLongPlayer.spec.ts` with a fake audio element (play / pause / seek / skip, replace track,
+      recovery once then error, retry, close, survives the caller's unmount, Media Session handlers).
+- [x] 8.4 Pages and cards: `soundboard.vue` → `soundboard/index.vue`; `soundboard/[id].vue` (four states, player,
+      details, actions); `SoundCard` «Abrir reproductor» and long cards; `useSoundPlayer` skips long sounds; upload copy.
+      Verify: `SoundCard.spec.ts`, `pages-soundboard.spec.ts`, `useSoundPlayer.spec.ts`, new `pages-soundboard-sound.spec.ts`.
+- [x] 8.5 Tray: `SoundMiniPlayer` (lazy in `AppShell`, hidden on its track's page), `--audio-tray-h`, the four selection
+      bars and `<main>` padding stack above it.
+      Verify: `SoundMiniPlayer.spec.ts` and the exact-class assertions of the selection bars and layouts.
+      Done: the e2e at 360 px caught a pre-existing overflow: `SoundPackRow`'s loading skeletons (3 × 10 rem) scrolled the page
+      horizontally after client-side navigation; the row now has `overflow-hidden` (`SoundPackRow.spec.ts`).
+- [x] 8.6 E2E: fixture `test/fixtures/files/audio-largo.mp3` (~40 s); `soundboard-player.spec.ts` (upload long sound,
+      card → page, details, real playback advances, seek, download link, add to pack, background → tray on `/archivos`,
+      close); `routes-guard.spec.ts` covers `/soundboard/<uuid>`.
+      Verify: the specs are green against the isolated test branch.
+- [ ] 8.7 Gates: `bun run typecheck`, `test:unit`, `test:nuxt`, `test:coverage`, `test:e2e`, `build`, `bun run analyze`
+      (`/soundboard/[id]` and the tray stay out of the entry chunk; 250 KB per route), `openspec validate soundboard --strict`.
+      2026-12-07: typecheck, unit (1678), nuxt (1430+), coverage (3108 tests; 96.83 / 92.55 / 94.86 / 97.8 %), build and analyze
+      pass; strict validation passes. JS: `/soundboard` 187 KB gzip (was 182), `/soundboard/<id>` 179 KB; the engine is its own
+      ~1.5 KB chunk and the tray a lazy chunk. Full e2e: 286 / 295; every failing test passed on a rerun except the
+      `/soundboard` LCP case, which failed three reruns on TTFB of 1.1–22.8 s against the remote test branch (client share
+      LCP − TTFB ≈ 1.5–1.9 s; it passed earlier today at 1544 ms). The other failures were Neon errors (`fetch failed`,
+      account setup 401 / 500). Left open until the e2e suite is green in one run.
+- [x] 8.8 Browser verification with `bun run dev` (dev data, after a person applies `0020` to development): 360 px and
+      ≥ 1280 px, dark and light, keyboard, console; `Range` seeking against the real bucket, the tray over a selection
+      bar below `lg`. Then the AGENTS.md Soundboard entry and product paragraph.
+      Done 2026-12-07 with playwright-core (headed Chromium; agent-browser is not installed), the person's account, after they
+      applied `0020` to development. A 60-min, 27.5 MB MP3 uploaded and shown as «Largo» `1:00:00`; it streams through the 302
+      of `?stream=1` and the dev bucket answers `Range` with 206 (seek to 30:00 asked `bytes=14385152-`); arrow keys, ±15 s,
+      keyboard play with Enter, visible focus ring; background playback kept going across `/soundboard` → `/calendario`
+      (other layout) → `/archivos`; after 16 min paused, seeking to 50:00 played with a 206 on the same signed URL and no
+      recovery reload; at 360 px (dark and light) no horizontal scroll, targets ≥ 44 px, selection bar above the tray above the
+      global bar; «Cerrar» removes the tray; 0 console errors. Fixed on the way: the elapsed time read «30:18 de 1:00:00»;
+      with a total of an hour or more it now reads `h:mm:ss` too (`formatSoundProgress`, «0:30:18 de 1:00:00»).
+      QA data left on dev: the sound «QA Prédica or3gz» (category «QA Reproductor») and its audio in the «Soundboard» folder.

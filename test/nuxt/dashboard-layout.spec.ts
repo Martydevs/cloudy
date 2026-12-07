@@ -223,7 +223,8 @@ describe('layout dashboard', () => {
     const wrapper = await mount()
     await flush()
     const classes = wrapper.get('main').classes()
-    expect(classes).toContain('pb-[calc(var(--mobile-nav-h,0px)+1rem)]')
+    expect(classes).toContain('pb-[calc(var(--mobile-nav-h,0px)+var(--audio-tray-h,0px)+1rem)]')
+    expect(classes).toContain('lg:pb-[calc(var(--audio-tray-h,0px)+1rem)]')
     expect(classes).toEqual(expect.arrayContaining(['p-4', 'lg:p-6']))
     wrapper.unmount()
   })
@@ -241,8 +242,8 @@ describe('layout dashboard', () => {
     const padding = wrapper.get('main').classes().join(' ')
     expect(padding).toContain('--song-tray-h')
     // Bajo `lg` la barra flotante se suma una sola vez; desde `lg` el relleno es el de antes.
-    expect(padding).toContain('pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+1.5rem)]')
-    expect(padding).toContain('lg:pb-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+1.5rem)]')
+    expect(padding).toContain('pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+var(--audio-tray-h,0px)+1.5rem)]')
+    expect(padding).toContain('lg:pb-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+var(--audio-tray-h,0px)+1.5rem)]')
     useState('songs-presentations').value = []
   })
 })

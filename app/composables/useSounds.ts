@@ -70,9 +70,11 @@ export function useSounds() {
     }
   }
 
-  /** Un sonido recién subido entra en la lista sin esperar la recarga. */
-  async function added(sound: Sound) {
-    if (data.value) data.value = { items: [...data.value.items.filter(item => item.id !== sound.id), sound] }
+  /** Los sonidos recién subidos (un envío del diálogo) entran juntos en la lista, y la lista se recarga una sola vez. */
+  async function added(sounds: readonly Sound[]) {
+    if (!sounds.length) return
+    const ids = new Set(sounds.map(sound => sound.id))
+    if (data.value) data.value = { items: [...data.value.items.filter(item => !ids.has(item.id)), ...sounds] }
     await refresh()
   }
 

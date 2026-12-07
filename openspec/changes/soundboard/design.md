@@ -25,7 +25,8 @@
 
 **Non-Goals:**
 
-- Playback that survives leaving the page (no mini-player in the shell): leaving `/soundboard` stops every sound.
+- Effects that survive leaving the page: leaving `/soundboard` stops every howler sound. Only the long-audio player
+  (D12, D13) keeps playing across pages, and only one track at a time.
 - Live sync between members (the list refreshes on load, after each own change and on a manual retry).
 - A hard-delete path for sounds: the drive trash and its 30-day purge are the only way out.
 - Server-side audio inspection or transcoding: the server checks type and size, the duration is reported by the browser.
@@ -46,20 +47,32 @@ duplicates upload, trash and presign logic, and the team could not see or reuse 
 
 ### D2. Each batch row uses the existing drive upload and registration
 
-The lazy dialog appends files from each selection into a vertical list. A stable row key keeps its Regle form, derived
+The lazy dialog appends files from each selection into a grid of cards (1 column on phones, 2 from `sm`, 3 from `lg`, in
+a box up to `max-w-5xl`; the category help is shown once above the grid so the cards stay short). A stable row key keeps its Regle form, derived
 name, category suggestions, file validation, progress and result associated with the selected file. File metadata is
-read in the browser from an object URL. A row with invalid metadata stays visible with its error and can be removed.
-On submit the dialog processes eligible rows one at a time. Each row (1) validates its name, category, format, 5 MB and
-30 s limits, (2) asks `POST /api/soundboard/carpeta`, (3) uploads through the existing path
+read in the browser from an object URL, at most three files at a time (each read opens an `<audio>`), and a batch holds
+at most 20 files: extra files from a selection are left out with a notice. Both bounds protect a phone's memory and the
+dialog's DOM. A row with invalid metadata stays visible with its error and can be removed.
+On submit the dialog processes eligible rows in list order, up to three at a time (like the drive's upload queue), and
+registers them one at a time: `registerSound` reads the sound count and the existing categories before inserting, so two
+registrations at once could pass 300 or store «juegos» next to «Juegos». A slot frees once its row is registered (a
+short request), so the batch knows the board is full before it starts another upload. One `POST /api/soundboard/carpeta`
+per send is shared by its rows. Each row (1) validates its name, category, format, 250 MB and 2 h limits (D14), (2) gets the
+send's folder, (3) uploads through the existing path
 (`/api/uploads` → PUT → `complete`, `source: 'soundboard'` in the `file.upload` activity), then (4)
 `POST /api/soundboard/sonidos { fileId, name, category, durationMs }`. Step 4 checks in one statement that the file is
-ready, `category = 'audio'`, in the current Soundboard folder, uploaded by the caller, `size_bytes ≤ 5 MB`, not already
+ready, `category = 'audio'`, in the current Soundboard folder, uploaded by the caller, `size_bytes ≤ SOUND_MAX_BYTES`, not already
 a sound, and that the team has fewer than 300 sounds; anything else is `409 sound_invalid` / `409 soundboard_full` and
 **the audio is trashed by the dialog** so no stray file remains. Other registration failures retain the file id on its
 row for a registration-only retry. Removing the row or closing the dialog discards any retained unregistered audio.
-An incomplete upload releases its ticket. Each successful registration updates the page immediately and leaves a
-completed row in the open dialog. Subsequent submissions skip completed rows. Requests and failures remain local to a
-row, so validation or upload failure never aborts the remaining rows.
+An incomplete upload releases its ticket. A successful registration toasts and marks its row completed; the page gets
+the new sounds of a send **together** when the send ends (one list update and one refetch, not one per sound). If every
+row is then saved the dialog closes; otherwise it stays open with each result. Subsequent submissions skip completed
+rows. While a row is read, uploaded or saved, a circular indicator sits at the bottom right of its card (the upload one
+shows the percentage). Requests and failures remain local to a
+row, so validation or upload failure never aborts the remaining rows. The one exception is `409 soundboard_full`: every
+later row would be uploaded only to be refused and trashed, so the dialog stops the batch, leaves the remaining rows
+untouched and says why.
 
 The dialog and its rows stay in the existing lazy chunk, keeping their code outside the page's initial 250 KB JS
 budget. The batch uses the existing API, database schema and storage configuration.
@@ -108,6 +121,9 @@ instances and timers in a module map) owns:
   so the composable API stays `pauseAll` / `resumeAll` / `stopAll`.
 - **Failure**: `loaderror` / `playerror` set the card to `error` (retry button → `unload()` and load again); a 404 from
   the content endpoint (the file was trashed by someone else) also refreshes the list.
+- **Long sounds never use howler**: a sound over `SOUND_INSTANT_MAX_MS` (30 s) is skipped by `preload` and ignored by
+  `toggle`; its card opens the player page (D11), which streams it (D12). Decoding a 2 h file into Web Audio would
+  take about 1.3 GB of memory.
 
 *Alternatives considered*: `html5: true` streaming (no decode memory, but a visible start delay and no reliable overlap
 on iOS), and hand-written Web Audio (no dependency, but re-implements unlock, decoding and volume). `html5: true` is the
@@ -156,7 +172,8 @@ names) to the same batch (8 → 10 reads). `WorkDayForm` gets a «Packs de sonid
 ### D9. Page, components and routes
 
 Route `/soundboard` (nav «Soundboard», icon `lucide:audio-lines`, roles `TEAM`; `AREA_BY_PATH` gets `/soundboard`),
-dashboard layout. `app/pages/soundboard.vue` composes: a header with the title and subtitle on the left and `SoundGlobalBar` on the
+dashboard layout, plus `/soundboard/<sound id>` (D11; `searchAreaFor` already treats it as «find in page»).
+`app/pages/soundboard/index.vue` (moved from `soundboard.vue`) composes: a header with the title and subtitle on the left and `SoundGlobalBar` on the
 right from `lg`. `SoundGlobalBar`'s root is an anchor (`contents` below `lg`; `lg:min-h-16 lg:w-[30rem]` from `lg`, so the
 header keeps its space): from `lg`, a `useIntersectionObserver` on the anchor (root margin = the 4 rem top bar) pins the
 bar `fixed` at `top: --app-header-h + 0.5rem`, `left: 50vw + --app-sidebar-w / 2` (centre of the content column) once the
@@ -188,12 +205,72 @@ New action `sounds.moderate` (admin-only in the matrix, like `songs.moderate`) c
 and renaming / deleting another person's pack. Uploading, starring, creating packs and adding sounds to packs are
 `editor` and above. Attaching a pack to a day stays `calendar.manage`.
 
+### D11. Sound page and its API
+
+`/soundboard/<id>` uses the sound's UUID as slug (no new column). `app/pages/soundboard/[id].vue` (dashboard layout,
+roles editor / admin) reads `GET /api/soundboard/sonidos/:id` (`useSoundDetail`, `useApiFetch` key
+`soundboard-sound-<id>`, SSR). The endpoint (editor+) answers `SoundDetail` = `Sound` + `sizeBytes`, `mimeType`,
+`fileName`, from `getSound(id, userId)` in `server/utils/sounds.ts` (one query, visible file join); a missing or
+trashed sound is 404 `soundNotFound`. A non-UUID id never reaches the API: the page shows the same not-found state
+(«Volver al soundboard») instead of Nuxt's error page. Four states: skeleton, error + retry, not found, content.
+
+Layout, mobile first: back link and title → player card (big play / pause, −15 s / +15 s, seek `range` named «Posición»
+with `aria-valuetext` «0:12:30 de 1:45:00», elapsed / total, volume) → details (category, duration `h:mm:ss`, format,
+size, uploader, upload date) → «Acciones»: **Volver** (`/soundboard`), **Descargar** (plain link to
+`/api/files/:fileId/content?download=1`), **Agregar a un pack** (`LazySoundPackDialog` with `soundIds: [id]`) and
+**Reproducir en segundo plano** (starts or keeps playback, toasts and navigates to `/soundboard`, where the tray shows).
+While another track is loaded, the page's controls other than Play are disabled until this sound is played.
+
+Cards get an icon link «Abrir reproductor de <name>» (`lucide:headphones`, 44 px). Cards of long sounds (over
+`SOUND_INSTANT_MAX_MS`) show «Largo», no waveform, and their main button is the same link.
+
+### D12. Streaming engine: one audio element for the whole app
+
+`useLongPlayer` keeps the track (`id`, `fileId`, name, category, `durationMs`) next to the engine, in the module
+singleton: it is only written in the browser (the server always sees «nothing loaded»), and Media Session handlers and
+sign-out reach it without a Nuxt context. The engine is created on first use in the browser and dropped by `close()`: one detached `new Audio()` and a **detached
+`effectScope(true)`** that runs VueUse `useMediaControls` (reactive `currentTime`, `duration`, `playing`, `waiting`,
+`ended`) and an `error` listener. Because the scope belongs to no component, playback outlives page and layout
+changes (dashboard ↔ calendar remount `AppShell`). Actions call the element directly (`play()` inside the click keeps the
+user gesture for iOS). No howler. The total shown is the stored `durationMs` until the element reports a finite
+`duration` (VBR files). The long track's volume is its own (`useLocalStorage('soundboard-player-volume', 1,
+{ initOnMounted: true })`); the effects bar's pause, stop and volume never touch it.
+
+The source is `GET /api/files/:fileId/content?stream=1`: the same guard and 302, but the presigned URL lives 3 h
+(`STREAM_URL_TTL_S` = 10 800) and the redirect is `no-store`, because the browser keeps the redirected URL for later
+`Range` requests and a recovery must get a fresh one. **Recovery**: on the first `error` of an opening the engine
+reloads the source, restores the position and resumes if it was playing; a second error shows the error state with
+«Reintentar» (which resets the counter). Media Session: metadata (sound name, «Cloudy», category) and play / pause /
+±15 s / seek-to handlers, cleared on close. Signing out calls `close()`.
+
+*Alternatives considered*: howler `html5: true` (one more abstraction over the same element and no gain), and an
+`<audio>` inside `AppShell` (unmounted when the layout changes, which would cut playback).
+
+### D13. Mini-player tray and the bottom stack
+
+`SoundMiniPlayer` (lazy, `LazySoundMiniPlayer v-if` in `AppShell`) shows while a track is loaded and the route is not
+that track's page: name (link to its page), progress, time, play / pause, «Abrir» and «Cerrar» (stops, unloads and
+clears). It is the top tray of the stack: below `lg`
+`bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+0.5rem)]`; from `lg`
+`bottom-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+1rem)] right-4 w-96`. It publishes `--audio-tray-h`
+(height + gap, like the other trays); the four selection bars add it to their below-`lg` literal and `AppShell` adds it
+to `<main>`'s padding. From `lg` the selection bars already sit beside the trays.
+
+### D14. Limits
+
+`MAX_AUDIO_FILE_SIZE` = 250 MB (262 144 000 B) applies to audio files in the whole drive through `maxFileSizeFor(ext)`
+in `checkUploadFile` and `uploadInput` (one rule at the upload ticket; the 413 message names the right cap). Every other
+type keeps `MAX_FILE_SIZE` (100 MB), which YouTube and prayer imports keep using. `SOUND_MAX_BYTES` = 250 MB,
+`SOUND_MAX_DURATION_MS` = 7 200 000 (2 h, measured by the browser, enforced by `soundInput`), `SOUND_INSTANT_MAX_MS` =
+30 000. The CHECK `sounds_duration` moves to 1 … 7 200 000 in migration `0020` (the only schema change).
+`formatSoundTime` renders `h:mm:ss` from one hour up; `formatSoundProgress` gives the elapsed time the total's format.
+
 ## Risks / Trade-offs
 
 - **Cross-origin XHR after the 302** (Howler's Web Audio loader) could be blocked by the bucket CORS in some
   browser → verify in dev with real audio at the start of the UI group; fallback `html5: true` per sound, or fetch the
   presigned URL first and give Howler the final URL.
-- **Memory on phones** from decoded buffers → the 180 s preload budget, 5 MB / 30 s per sound, unload on leave.
+- **Memory on phones** from decoded buffers → the 180 s preload budget, howler only for sounds ≤ 30 s, unload on leave.
 - **First tap on a sound that is not preloaded** is delayed by the download → the card shows a spinner and the budget
   prefers favorites and the active pack, which is what live use needs.
 - **Autoplay / audio unlock on iOS** → playback only starts from a tap; Howler resumes its context on the first gesture.
@@ -205,7 +282,17 @@ and renaming / deleting another person's pack. Uploading, starring, creating pac
 - **Client-reported duration** is not trusted for anything but the display and the card progress; the size cap and
   type are enforced by the server.
 - **Constraint replacement in the migration** (`DROP CONSTRAINT` + new CHECK on `work_day_materials`) → it is a Drizzle
-  migration applied by a person; the old CHECK is a subset of the new one, so existing rows stay valid.
+  migration applied by a person; the old CHECK is a subset of the new one, so existing rows stay valid. The same holds
+  for `sounds_duration` in `0020`.
+- **Seeking needs `Range`** support from Neon Object Storage (206) → verified in the browser against the real bucket;
+  without it the player streams without seek and the spec is amended before shipping.
+- **Presigned URL expiry** during a long session → 3 h TTL covers a 2 h sound; past that, the automatic recovery fetches
+  a new URL once per opening.
+- **Audio after a session ends** elsewhere (cookie expiry) keeps playing until the tray is closed → accepted; sign-out
+  from the app closes it.
+- **Memory on phones** → the long track is streamed by the browser, never decoded whole; howler never loads long sounds.
+- **Upload ticket** (presigned PUT, 10 min) for a 250 MB file on a slow network → the PUT starts within the 10 minutes,
+  which is all the signature checks.
 
 ## Migration Plan
 
@@ -214,5 +301,7 @@ and renaming / deleting another person's pack. Uploading, starring, creating pac
 2. **For a person**: `bun run db:migrate` (development), `bun run db:migrate:prod` (production, before the deploy).
    The test branch is migrated by `bun run test:e2e` itself.
 3. Deploy the app. No storage change (`storage:setup` unchanged: `GET` is already allowed); no env variable.
-4. Rollback: the feature is additive. Reverting the code leaves unused tables and a nullable column; the Soundboard
+4. `0020_sounds_duration` (long-audio player) replaces the CHECK `sounds_duration`; **for a person** on development and
+   production like `0019`.
+5. Rollback: the feature is additive. Reverting the code leaves unused tables and a nullable column; the Soundboard
    folder and its audio remain normal drive content.

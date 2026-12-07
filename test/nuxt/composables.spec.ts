@@ -505,6 +505,32 @@ describe('useAuthClient', () => {
     expect(useMe().me.value).toBeNull()
   })
 
+  it('logout detiene el reproductor de sonidos largos, aunque Neon Auth falle', async () => {
+    class StubAudio extends EventTarget {
+      paused = true
+      attrs = new Map<string, string>()
+      set src(value: string) { this.attrs.set('src', value) }
+      getAttribute(name: string) { return this.attrs.get(name) ?? null }
+      removeAttribute(name: string) { this.attrs.delete(name) }
+      querySelectorAll() { return [] }
+      load() {}
+      play() { this.paused = false; return Promise.resolve() }
+      pause() { this.paused = true }
+    }
+    vi.stubGlobal('Audio', StubAudio)
+    try {
+      const player = useLongPlayer()
+      player.open({ id: 's1', name: 'Prédica', category: 'Cultos', fileId: 'f1', durationMs: 5_400_000 }, { autoplay: true })
+      expect(player.track.value?.id).toBe('s1')
+      auth.client.signOut.mockRejectedValueOnce(new Error('red'))
+      await useAuthClient().logout()
+      expect(player.track.value).toBeNull()
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('logout ignora los clics repetidos mientras cierra la sesión', async () => {
     let finish!: (value: { data: object, error: null }) => void
     auth.client.signOut.mockImplementationOnce(() => new Promise((resolve) => {

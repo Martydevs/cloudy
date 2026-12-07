@@ -37,6 +37,11 @@ export const ALLOWED_TYPES: Record<string, AllowedType> = {
 const UNKNOWN_MIMES = new Set(['', 'application/octet-stream'])
 
 export const MAX_FILE_SIZE = 104_857_600 // 100 MB
+/**
+ * 250 MB para el audio, en todo el drive: una grabación de hasta 2 h (una prédica, un ensayo) cabe en MP3. Los demás tipos
+ * se quedan en `MAX_FILE_SIZE`, igual que las importaciones de YouTube y de Peticiones.
+ */
+export const MAX_AUDIO_FILE_SIZE = 262_144_000
 export const MAX_GUEST_FILES = 20
 export const TRASH_RETENTION_DAYS = 30
 export const SUBMISSION_TTL_DAYS = 7
@@ -60,6 +65,16 @@ export function getExtension(name: string): string {
 
 export function categoryOf(ext: string): FileCategory | null {
   return ALLOWED_TYPES[ext.toLowerCase()]?.category ?? null
+}
+
+/** Tope de tamaño de un archivo según su extensión: 250 MB si es audio, 100 MB si no. */
+export function maxFileSizeFor(ext: string): number {
+  return categoryOf(ext) === 'audio' ? MAX_AUDIO_FILE_SIZE : MAX_FILE_SIZE
+}
+
+/** El tope en MB para los mensajes («250 MB»). */
+export function maxFileSizeLabel(ext: string): string {
+  return `${Math.round(maxFileSizeFor(ext) / 1_048_576)} MB`
 }
 
 export function isAllowed(ext: string, mime: string): boolean {

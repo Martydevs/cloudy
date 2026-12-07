@@ -1,184 +1,75 @@
 <script setup lang="ts">
-import { SOUNDBOARD_MESSAGES, SOUND_NAME_MAX } from '#shared/constants/soundboard'
-import { getExtension } from '#shared/constants/files'
-import type { FileItem, Sound, SoundboardFolder, UploadTicket } from '#shared/types/api'
-import { SOUND_FILE_PROBLEM_MESSAGES, formatSoundTime, soundFileProblem } from '#shared/validation/soundboard'
+// Una fila del lote de «Subir sonidos»: muestra el audio, su revisión, progreso y resultado, y edita nombre y categoría.
+// El estado y la subida viven en `useSoundBatchUpload`; el formulario (Regle) trabaja sobre `item.fields`, el mismo objeto
+// que el lote envía, y muestra los errores cada vez que el lote revisa la fila (`item.attempt`).
+import type { SoundUploadItem } from '~/composables/useSoundBatchUpload'
+import { formatSoundTime } from '#shared/validation/soundboard'
 import { soundUploadSchema } from '~/utils/form-schemas'
 
-const props = defineProps<{ file: File, categoryList: string, busy: boolean }>()
-const emit = defineEmits<{ remove: [], retry: [], uploaded: [sound: Sound] }>()
+const props = defineProps<{
+  item: SoundUploadItem
+  /** Prefijo de los ids de la fila: el diálogo lo usa para mover el foco a un campo o un mensaje. */
+  idPrefix: string
+  categoryList: string
+  /** Id de la ayuda de categoría, que el diálogo muestra una sola vez para todas las tarjetas. */
+  categoryHelp: string
+  busy: boolean
+}>()
+const emit = defineEmits<{ remove: [], retry: [], categoryInput: [] }>()
 
 const m = messages.soundboard.uploadDialog
-const api = useApi()
-const toast = useToast()
-const uid = useId()
-const root = useTemplateRef<HTMLLIElement>('root')
-const result = useTemplateRef<HTMLParagraphElement>('result')
-const suggestedName = props.file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim().slice(0, SOUND_NAME_MAX)
-const { r$ } = useFormSchema({ name: suggestedName, category: '' }, soundUploadSchema)
+const id = (part: string) => `${props.idPrefix}-${part}`
+// `item.fields` es el estado compartido con el lote (ver arriba): Regle lo edita en su lugar.
+const { r$ } = useFormSchema(props.item.fields, soundUploadSchema)
 const fieldError = (name: 'name' | 'category') => r$.$errors[name][0] ?? ''
+watch(() => props.item.attempt, () => r$.$validate())
 
-type Stage = 'measuring' | 'ready' | 'uploading' | 'saving' | 'failed' | 'done'
-const stage = ref<Stage>('measuring')
-const durationMs = ref<number | null>(null)
-const fileError = ref('')
-const problem = ref('')
-const progress = ref(0)
-const canSubmit = computed(() => stage.value !== 'done' && !fileError.value)
-// El id queda disponible para reintentar solo el registro si la subida ya terminó.
-let uploadedId: string | null = null
-let disposed = false
+/** Leyendo el audio o guardando el sonido: no hay porcentaje, solo un indicador circular. */
+const working = computed(() => props.item.stage === 'measuring' || props.item.stage === 'saving')
 
 const stageText = computed(() => {
-  if (stage.value === 'measuring') return m.measuring
-  if (stage.value === 'uploading') return m.uploading(progress.value)
-  if (stage.value === 'saving') return m.saving
-  if (stage.value === 'done') return m.done
+  const { stage, progress } = props.item
+  if (stage === 'measuring') return m.measuring
+  if (stage === 'uploading') return m.uploading(progress)
+  if (stage === 'saving') return m.saving
+  if (stage === 'done') return m.done
   return ''
 })
-
-async function inspectFile() {
-  const early = soundFileProblem(props.file)
-  if (early) {
-    fileError.value = SOUND_FILE_PROBLEM_MESSAGES[early]
-    return
-  }
-  const duration = await measureAudioDuration(props.file).catch(() => null)
-  if (duration === null) {
-    fileError.value = SOUNDBOARD_MESSAGES.fileUnreadable
-    return
-  }
-  const durationProblem = soundFileProblem(props.file, duration)
-  if (durationProblem) {
-    fileError.value = SOUND_FILE_PROBLEM_MESSAGES[durationProblem]
-    return
-  }
-  durationMs.value = duration
-}
-
-const inspection = inspectFile().then(() => { stage.value = 'ready' })
-
-/** Descarta solo el archivo que todavía no tiene un sonido registrado. */
-function discardUploaded() {
-  const id = uploadedId
-  uploadedId = null
-  if (id) {
-    // Como texto: varias rutas de `/api/files` coinciden con la plantilla.
-    const url: string = `/api/files/${id}`
-    api(url, { method: 'DELETE' }).catch(() => {})
-  }
-}
-
-async function upload(name: string): Promise<string> {
-  stage.value = 'uploading'
-  progress.value = 0
-  const audio = props.file
-  const { folderId } = await api<SoundboardFolder>('/api/soundboard/carpeta', { method: 'POST' })
-  const ticket = await api<UploadTicket>('/api/uploads', {
-    method: 'POST',
-    body: { folderId, name: `${name}.${getExtension(audio.name)}`, size: audio.size, mimeType: audio.type, withThumbnail: false },
-  })
-  try {
-    await putWithProgress(ticket.uploadUrl, audio, ticket.headers, (ratio) => {
-      progress.value = Math.min(99, Math.round(ratio * 100))
-    })
-    await api<FileItem>(`/api/uploads/${ticket.fileId}/complete`, { method: 'POST', body: { source: 'soundboard' } })
-    return ticket.fileId
-  }
-  catch (error) {
-    api(`/api/uploads/${ticket.fileId}`, { method: 'DELETE' }).catch(() => {})
-    throw error
-  }
-}
-
-async function submit() {
-  await inspection
-  if (disposed) return
-  const { valid, data } = await r$.$validate()
-  if (disposed) return
-  if (!valid || durationMs.value === null) return 'invalid'
-
-  problem.value = ''
-  const name = data.name.trim()
-  try {
-    uploadedId ??= await upload(name)
-  }
-  catch (error) {
-    stage.value = 'failed'
-    problem.value = serverMessage(error, m.uploadFailed, { 422: messages.files.invalidContent })
-    return 'failed'
-  }
-  if (disposed) {
-    discardUploaded()
-    return
-  }
-
-  stage.value = 'saving'
-  try {
-    const sound = await api<Sound>('/api/soundboard/sonidos', {
-      method: 'POST',
-      body: { fileId: uploadedId, name, category: data.category, durationMs: durationMs.value },
-    })
-    uploadedId = null
-    stage.value = 'done'
-    if (disposed) return
-    r$.$value.name = sound.name
-    r$.$value.category = sound.category
-    toast.success(m.uploaded(sound.name))
-    emit('uploaded', sound)
-  }
-  catch (error) {
-    stage.value = 'failed'
-    problem.value = serverMessage(error, m.registerFailed)
-    const code = (error as { data?: { data?: { code?: string } } }).data?.data?.code
-    if (disposed || code === 'sound_invalid' || code === 'soundboard_full') discardUploaded()
-    return 'failed'
-  }
-}
-
-onBeforeUnmount(() => {
-  disposed = true
-  // El resultado de un registro en curso determina si el archivo se conserva.
-  if (stage.value !== 'saving') discardUploaded()
-})
-
-function focusInvalid() {
-  root.value?.querySelector<HTMLElement>('[aria-invalid="true"], [data-file-error]')?.focus()
-}
-
-function focusResult() {
-  (root.value?.querySelector<HTMLElement>('[data-submit-error]') ?? result.value)?.focus()
-}
-
-defineExpose({ canSubmit, submit, focusInvalid, focusResult })
 </script>
 
 <template>
-  <li ref="root" class="min-w-0 shrink-0 rounded-box border border-base-300 p-3">
-    <div class="flex min-w-0 items-start gap-2">
+  <!-- Guardada: borde primario (el estado también se dice en texto, «Agregado al panel»). -->
+  <li
+    class="flex min-w-0 flex-col rounded-box border p-3"
+    :class="item.stage === 'done' ? 'border-primary' : 'border-base-300'"
+    :data-done="item.stage === 'done' || undefined"
+  >
+    <!-- Cabecera de alto fijo para que los campos de las tarjetas de una fila queden alineados: el nombre en una línea
+         (completo en `title` y en el nombre del botón Quitar), los datos siempre presentes y el botón siempre ocupa su sitio. -->
+    <div data-card-header class="flex min-w-0 items-start gap-2">
       <div class="min-w-0 flex-1">
-        <p :id="`${uid}-file`" class="wrap-anywhere text-sm font-semibold">{{ file.name }}</p>
-        <p v-if="durationMs !== null" class="text-sm text-base-content/70">
-          {{ formatSoundTime(durationMs, 'ceil') }} · {{ formatBytes(file.size) }}
+        <p :id="id('file')" class="truncate text-sm font-semibold" :title="item.fileName">{{ item.fileName }}</p>
+        <p class="truncate text-sm text-base-content/70">
+          <template v-if="item.durationMs !== null">{{ formatSoundTime(item.durationMs, 'ceil') }} · </template>{{ formatBytes(item.size) }}
         </p>
       </div>
       <button
-        v-if="stage !== 'done'"
         type="button"
         class="btn btn-ghost btn-square"
-        :aria-label="m.remove(file.name)"
-        :disabled="busy"
+        :class="{ invisible: item.stage === 'done' }"
+        :aria-label="m.remove(item.fileName)"
+        :disabled="busy || item.stage === 'done'"
         @click="emit('remove')"
       >
         <Icon name="lucide:x" class="size-5" aria-hidden="true" />
       </button>
     </div>
 
-    <fieldset class="mt-2 flex min-w-0 flex-col gap-2" :aria-labelledby="`${uid}-file`" :disabled="busy || stage === 'done'">
+    <fieldset class="mt-2 flex min-w-0 flex-col gap-2" :aria-labelledby="id('file')" :disabled="busy || item.stage === 'done'">
       <div class="flex flex-col gap-1">
-        <label :for="`${uid}-name`" class="text-sm font-medium">{{ m.name }}</label>
+        <label :for="id('name')" class="text-sm font-medium">{{ m.name }}</label>
         <input
-          :id="`${uid}-name`"
+          :id="id('name')"
           v-model="r$.$value.name"
           type="text"
           class="input w-full"
@@ -187,43 +78,69 @@ defineExpose({ canSubmit, submit, focusInvalid, focusResult })
           maxlength="80"
           autocomplete="off"
           :aria-invalid="fieldError('name') ? 'true' : undefined"
-          :aria-describedby="fieldError('name') ? `${uid}-name-error` : undefined"
+          :aria-describedby="fieldError('name') ? id('name-error') : undefined"
           @blur="r$.name?.$touch()"
         >
-        <p v-if="fieldError('name')" :id="`${uid}-name-error`" class="text-sm text-error">{{ fieldError('name') }}</p>
+        <p v-if="fieldError('name')" :id="id('name-error')" class="text-sm text-error">{{ fieldError('name') }}</p>
       </div>
 
       <div class="flex flex-col gap-1">
-        <label :for="`${uid}-category`" class="text-sm font-medium">{{ m.category }}</label>
+        <label :for="id('category')" class="text-sm font-medium">{{ m.category }}</label>
         <input
-          :id="`${uid}-category`"
+          :id="id('category')"
           v-model="r$.$value.category"
           type="text"
           class="input w-full"
           :class="{ 'input-error': fieldError('category') }"
           :placeholder="m.categoryPlaceholder"
           :list="categoryList"
+          @input="emit('categoryInput')"
           maxlength="60"
           autocomplete="off"
           :aria-invalid="fieldError('category') ? 'true' : undefined"
-          :aria-describedby="`${uid}-category-help${fieldError('category') ? ` ${uid}-category-error` : ''}`"
+          :aria-describedby="`${categoryHelp}${fieldError('category') ? ` ${id('category-error')}` : ''}`"
           @blur="r$.category?.$touch()"
         >
-        <p :id="`${uid}-category-help`" class="text-sm text-base-content/70">{{ m.categoryHelp }}</p>
-        <p v-if="fieldError('category')" :id="`${uid}-category-error`" class="text-sm text-error">{{ fieldError('category') }}</p>
+        <p v-if="fieldError('category')" :id="id('category-error')" class="text-sm text-error">{{ fieldError('category') }}</p>
       </div>
     </fieldset>
 
-    <p v-if="fileError" role="alert" tabindex="-1" data-file-error class="mt-2 text-sm text-error">{{ fileError }}</p>
-    <p v-if="problem" role="alert" tabindex="-1" data-submit-error class="mt-2 text-sm text-error">{{ problem }}</p>
-    <p ref="result" role="status" tabindex="-1" :class="{ 'mt-2': stageText }" class="text-sm text-base-content/70">
-      {{ stageText }}
+    <p v-if="item.fileError" role="alert" class="mt-2 text-sm text-error">{{ item.fileError }}</p>
+    <p v-if="item.problem" :id="id('problem')" role="alert" tabindex="-1" data-submit-error class="mt-2 text-sm text-error">
+      {{ item.problem }}
     </p>
+    <!-- La pista (sombra interior del mismo grosor) mantiene visible el anillo en 0 %: daisyUI solo dibuja el arco. -->
+    <!-- Última línea de la tarjeta: el estado a la izquierda y, mientras trabaja, el indicador circular abajo a la derecha. -->
+    <!-- `mt-auto`: en la cuadrícula las tarjetas de una fila miden lo mismo y esta línea queda siempre abajo. -->
+    <div class="mt-auto flex min-w-0 items-center gap-2" :class="{ 'pt-2': stageText }">
+      <p :id="id('status')" role="status" tabindex="-1" class="min-w-0 flex-1 text-sm text-base-content/70">
+        {{ stageText }}
+      </p>
+      <div
+        v-if="item.stage === 'uploading'"
+        data-indicator="progress"
+        class="radial-progress shrink-0 text-[0.625rem] font-semibold text-primary [box-shadow:inset_0_0_0_3px_var(--color-base-300)]"
+        :style="{ '--value': item.progress, '--size': '2.5rem', '--thickness': '3px' }"
+        role="progressbar"
+        :aria-valuenow="item.progress"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        :aria-label="m.progress(item.fileName)"
+      >
+        {{ item.progress }}%
+      </div>
+      <span
+        v-else-if="working"
+        data-indicator="spinner"
+        class="loading loading-spinner shrink-0 text-primary motion-reduce:animate-none"
+        aria-hidden="true"
+      />
+    </div>
     <button
-      v-if="stage === 'failed'"
+      v-if="item.stage === 'failed'"
       type="button"
       class="btn btn-soft mt-2"
-      :aria-label="m.retryFile(file.name)"
+      :aria-label="m.retryFile(item.fileName)"
       :disabled="busy"
       @click="emit('retry')"
     >

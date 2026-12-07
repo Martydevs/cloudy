@@ -141,6 +141,13 @@
       "when": 1796415726981,
       "tag": "0019_soundboard",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796664229213,
+      "tag": "0020_sounds_duration",
+      "breakpoints": true
     }
   ]
 }
