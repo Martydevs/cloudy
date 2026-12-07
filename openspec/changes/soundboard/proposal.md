@@ -11,8 +11,9 @@ button that plays instantly, grouped and searchable, and where a set of effects 
 
 - **New page `/soundboard`** («Panel de sonidos», in the dashboard menu for every team member): sound effects arranged as a
   grid of cards grouped by category, inspired by `soundboard-mockup/Panel de sonidos con controles globales.png`.
-- **Upload dialog** («Subir sonido», available at any time): name, category (free text with suggestions from the existing
-  ones) and one audio file. The audio is stored in the drive as a normal file inside a «Soundboard» folder in the root.
+- **Upload dialog** (opened with «Subir sonido»): select several audio files and edit each sound's name and category.
+  Valid rows upload in order, with progress, results and retry shown per file. Each audio is stored in the drive as a
+  normal file inside a «Soundboard» folder in the root.
 - **Instant playback** with howler.js: each card plays / pauses its sound and shows progress while playing; sounds are
   preloaded so the first tap does not wait for a download.
 - **Global controls**: Play (resume what was paused), Pause (freeze everything playing), Stop (silence and reset

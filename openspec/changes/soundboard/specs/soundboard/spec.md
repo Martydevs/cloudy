@@ -29,33 +29,45 @@ loading, empty, error-with-retry and content states.
 - **THEN** access is denied as for every other dashboard page
 
 ### Requirement: Any team member uploads a sound at any time
-The system SHALL let any team member open «Subir sonido» and send one audio file with a required name (1–60
-characters), a required category (1–40 characters) and the audio, and SHALL store the audio in the drive as a normal file
-in a «Soundboard» folder in the drive root.
+The system SHALL let any team member open «Subir sonido» and select one or more audio files. The dialog SHALL list the
+files vertically and let the member add and remove files before sending. Each row SHALL propose a name from its
+filename and allow editing its required name (1–60 characters) and required category (1–40 characters). The system
+SHALL store each uploaded audio as a normal file in a «Soundboard» folder in the drive root.
 
 #### Scenario: Successful upload
-- **WHEN** a member fills name, category and chooses a valid audio file and confirms
-- **THEN** the audio is uploaded, the sound appears in its category, a toast confirms it and the file is visible in the drive's «Soundboard» folder
+- **WHEN** a member confirms a selection of valid files with names and categories
+- **THEN** the dialog uploads and registers them sequentially, shows each row's progress, and adds each sound to its
+  category as soon as registration succeeds
+- **AND** the dialog stays open with each result, a toast confirms each new sound and the files are visible in the drive's
+  «Soundboard» folder
 
 #### Scenario: First upload creates the folder
 - **WHEN** the «Soundboard» folder does not exist, or it is in the trash
 - **THEN** a new «Soundboard» folder is created in the drive root and used
 
-#### Scenario: Invalid audio
-- **WHEN** the chosen file is not mp3, wav, m4a, aac or ogg, is larger than 5 MB or lasts longer than 30 seconds
-- **THEN** the dialog rejects it with a message saying what to change and nothing is uploaded
+#### Scenario: A batch includes a row that cannot be sent
+- **WHEN** a row has an invalid name or category, an unsupported audio format, a file larger than 5 MB, an unreadable
+  audio file or an audio duration exceeding 30 seconds
+- **THEN** that row shows what to change and is skipped, and the other valid rows still upload
+
+#### Scenario: An upload fails partway through the batch
+- **WHEN** a row fails during upload or registration
+- **THEN** the dialog shows the error on that row and continues processing subsequent valid rows
+- **AND** retrying a failed row does not resubmit any successful row, and an incomplete upload releases its reservation
 
 #### Scenario: Registration fails after the audio arrived
 - **WHEN** the audio is uploaded but registering the sound fails
-- **THEN** the dialog offers to retry without uploading again, and if the person cancels the uploaded audio is discarded so no stray file remains
+- **THEN** the dialog offers to retry registration without uploading again, and removing the row or closing the dialog
+  sends its unregistered audio to the trash
 
 #### Scenario: Reusing an existing category
 - **WHEN** the typed category matches an existing one ignoring case and accents
 - **THEN** the sound is stored under the existing spelling, and the category field suggests the existing categories while typing
 
 #### Scenario: The sound limit is reached
-- **WHEN** the team already has 300 sounds
-- **THEN** the upload is refused with a message to delete a sound first
+- **WHEN** the board reaches 300 sounds before or during a batch
+- **THEN** the server refuses further registrations, the affected row shows a message to delete a sound first and the
+  dialog sends its rejected audio to the trash
 
 ### Requirement: Sounds play instantly with progress
 The system SHALL play a sound when its card button is activated, SHALL show its progress and elapsed / total time while
@@ -83,17 +95,9 @@ SHALL be able to play together.
 - **THEN** the card's playing state is conveyed by text and icon as well as colour, the play button is named «Reproducir <name>» / «Pausar <name>», and animation respects reduced motion
 
 ### Requirement: Global controls act on everything that is playing
-The system SHALL offer one global Pause / Resume button, a global Stop button and a global volume slider. While any
-sound plays the single button SHALL be «Pausar todos los sonidos» and freeze every sound playing; while nothing plays it
-SHALL be «Reanudar los sonidos en pausa» and resume only the sounds the global pause froze. Stop SHALL silence and reset
-every sound, and the volume SHALL apply to all sounds and be remembered in the browser. The slider SHALL have no visible
-label (its accessible name is «Volumen global») and SHALL show its percentage in a bubble that follows the thumb only
-while the member drags it or moves it with the keyboard. The controls SHALL form one compact bar with no visible title or
-subtitle (the region is named «Reproducción global» for assistive technology) that also holds «Subir sonido» after a
-separator. On screens of 1024 px or wider it SHALL sit in the page header's top-right corner and, once the member scrolls
-it out of view, SHALL stay pinned at the top centre of the content column, below the top bar. On narrower screens it
-SHALL stay docked at the bottom of the screen, directly above the floating navigation bar, with trays and selection bars
-stacked above it and the last content never covered.
+The system SHALL offer a compact global bar with a Pause / Resume button, a Stop button, a volume slider and
+«Subir sonido». Pause SHALL freeze every sound playing, and Resume SHALL resume only the sounds paused by the global
+button. Stop SHALL silence and reset every sound. Volume SHALL apply to all sounds and be remembered in the browser.
 
 #### Scenario: Pause and resume all
 - **WHEN** three sounds are playing and the member chooses the global button («Pausar todos los sonidos») and then the same button again
@@ -112,15 +116,20 @@ stacked above it and the last content never covered.
 - **THEN** the slider shows 40 % and sounds play at that volume
 
 #### Scenario: Compact bar in the header
-- **WHEN** a member opens the soundboard on a screen of 1280 px or wider
+- **WHEN** a member opens the soundboard on a screen of 1024 px or wider
 - **THEN** the header shows the title on the left and, on the right, one bar with Pause / Resume, Stop, the volume slider, a separator and «Subir sonido», and no other «Subir sonido» button outside it except the empty state's
+
+#### Scenario: Accessible names for compact controls
+- **WHEN** the global bar is displayed
+- **THEN** the region is named «Reproducción global» and the slider is named «Volumen global» for assistive technology
+- **AND** the bar has no visible title or subtitle and the slider has no visible label
 
 #### Scenario: Pinned while scrolling on wide screens
 - **WHEN** a member on a screen of 1024 px or wider scrolls the soundboard down past the header
 - **THEN** the global bar stays visible at the top centre of the content column, below the top bar, and returns to the header corner when they scroll back up, without the page jumping
 
 #### Scenario: Docked at the bottom on phones
-- **WHEN** a member opens the soundboard on a 360 px screen and scrolls
+- **WHEN** a member opens the soundboard on a screen narrower than 1024 px and scrolls
 - **THEN** the global bar stays at the bottom, directly above the floating navigation bar (it is never pinned at the top), a selection bar or tray appears above it, and the last sound card can be scrolled clear of it
 
 #### Scenario: Volume percentage while adjusting

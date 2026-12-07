@@ -130,3 +130,14 @@
 - [ ] 6.4 Final gates: `bun run typecheck`, `bun run build`, `bun run test:unit`, `bun run test:nuxt`,
       `bun run test:coverage` (project thresholds), `bun run test:e2e`, `openspec validate soundboard --strict`.
       Verify: all green; any skipped step is reported with its reason.
+
+## 7. Batch uploads
+
+- [ ] 7.1 Add a vertical file queue to the upload dialog with independent fields, category suggestions, validation,
+      removal and progress. Process valid rows sequentially, publish each success to the page, and keep the results
+      visible. Retry failed rows and clean up incomplete or abandoned uploads.
+- [ ] 7.2 Add component coverage for selection, append, row edits and removal, validation, progress, partial results,
+      retry and cleanup. Add isolated browser coverage for successful and mixed batches, keyboard operation and layout
+      at 360 px and at least 1280 px.
+- [ ] 7.3 Run typecheck, unit, Nuxt and isolated end-to-end tests, the coverage gate, build and strict OpenSpec
+      validation. Verify the dialog in the browser at both widths and in both themes.

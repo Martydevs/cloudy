@@ -44,16 +44,25 @@ person's own folder gets the usual ` (2)` suffix through `takenNames` / `withSuf
 `work_days`-style FK: there is no owning row to hang it on; (c) a hidden bucket prefix with its own storage helpers:
 duplicates upload, trash and presign logic, and the team could not see or reuse the files in the drive.
 
-### D2. Upload is drive-upload-then-register, with the same retry shape as work-day evidence
+### D2. Each batch row uses the existing drive upload and registration
 
-The dialog (1) measures duration in the browser from an object URL (`useObjectUrl` + `loadedmetadata`) and enforces the
-type, 5 MB and 30 s limits, (2) asks `POST /api/soundboard/carpeta`, (3) uploads through the existing single-file path
+The lazy dialog appends files from each selection into a vertical list. A stable row key keeps its Regle form, derived
+name, category suggestions, file validation, progress and result associated with the selected file. File metadata is
+read in the browser from an object URL. A row with invalid metadata stays visible with its error and can be removed.
+On submit the dialog processes eligible rows one at a time. Each row (1) validates its name, category, format, 5 MB and
+30 s limits, (2) asks `POST /api/soundboard/carpeta`, (3) uploads through the existing path
 (`/api/uploads` → PUT → `complete`, `source: 'soundboard'` in the `file.upload` activity), then (4)
 `POST /api/soundboard/sonidos { fileId, name, category, durationMs }`. Step 4 checks in one statement that the file is
 ready, `category = 'audio'`, in the current Soundboard folder, uploaded by the caller, `size_bytes ≤ 5 MB`, not already
 a sound, and that the team has fewer than 300 sounds; anything else is `409 sound_invalid` / `409 soundboard_full` and
-**the audio is trashed by the dialog** so no stray file remains. A failure of step 4 alone keeps the uploaded file in
-the dialog and retries without re-uploading (as `WorkSlotEvidence` does); cancelling discards it.
+**the audio is trashed by the dialog** so no stray file remains. Other registration failures retain the file id on its
+row for a registration-only retry. Removing the row or closing the dialog discards any retained unregistered audio.
+An incomplete upload releases its ticket. Each successful registration updates the page immediately and leaves a
+completed row in the open dialog. Subsequent submissions skip completed rows. Requests and failures remain local to a
+row, so validation or upload failure never aborts the remaining rows.
+
+The dialog and its rows stay in the existing lazy chunk, keeping their code outside the page's initial 250 KB JS
+budget. The batch uses the existing API, database schema and storage configuration.
 
 Category: `normalizeCategory` (shared, pure) trims, collapses spaces and compares with a case- and accent-insensitive
 key; the server reuses the stored spelling of an existing category with the same key, so «juegos» never creates a second
