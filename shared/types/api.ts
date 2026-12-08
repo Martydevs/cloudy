@@ -477,6 +477,15 @@ export interface SoundTrashResult {
   skipped: string[]
 }
 
+/**
+ * Descartar el audio de una subida sin sonido: `discarded` si fue a la papelera; `registered` si en realidad ya era un
+ * sonido (el alta se había guardado aunque el navegador no recibió la respuesta) y por eso se conservó.
+ */
+export interface SoundUploadDiscard {
+  discarded: boolean
+  registered: boolean
+}
+
 /** La carpeta del drive donde se sube el audio. */
 export interface SoundboardFolder { folderId: string }
 

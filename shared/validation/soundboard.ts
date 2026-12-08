@@ -151,6 +151,9 @@ export const soundInput = object({
 })
 export type SoundInput = typeof soundInput extends Validator<infer T> ? T : never
 
+/** Descartar el audio de una subida que no llegó a ser sonido. */
+export const soundDiscardInput = object({ fileId: uuid() })
+
 /** Borrar uno o varios sonidos (mandar su audio a la papelera). */
 export const soundTrashInput = object({ ids: uniqueIds(SOUND_TRASH_MAX) })
 

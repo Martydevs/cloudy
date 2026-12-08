@@ -105,7 +105,7 @@ const stageText = computed(() => {
       </div>
     </fieldset>
 
-    <p v-if="item.fileError" role="alert" class="mt-2 text-sm text-error">{{ item.fileError }}</p>
+    <p v-if="item.fileError" :id="id('file-error')" role="alert" tabindex="-1" class="mt-2 text-sm text-error">{{ item.fileError }}</p>
     <p v-if="item.problem" :id="id('problem')" role="alert" tabindex="-1" data-submit-error class="mt-2 text-sm text-error">
       {{ item.problem }}
     </p>

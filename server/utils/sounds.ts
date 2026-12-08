@@ -10,7 +10,7 @@ import { SOUNDBOARD_FOLDER_KEY, SOUNDBOARD_FOLDER_NAME, SOUNDBOARD_MESSAGES, SOU
 import type { SoundErrorCode } from '#shared/constants/soundboard'
 import type { Role } from '#shared/permissions'
 import { can } from '#shared/permissions'
-import type { Sound, SoundDetail, SoundTrashResult } from '#shared/types/api'
+import type { Sound, SoundDetail, SoundTrashResult, SoundUploadDiscard } from '#shared/types/api'
 import type { SoundInput } from '#shared/validation/soundboard'
 import { isLongSound, resolveCategory } from '#shared/validation/soundboard'
 import { files, folders, profiles, soundFavorites, sounds } from '../db/schema'
@@ -148,12 +148,42 @@ export async function getSound(id: string, userId: string): Promise<SoundDetail>
   return { ...toSound(row), sizeBytes: Number(row.sizeBytes), mimeType: row.mimeType, fileName: row.fileName }
 }
 
+/** El sonido visible que quien llama ya registró con ese archivo (0 o 1 fila): para que repetir el alta sea inofensivo. */
+export function ownSoundByFileQuery(fileId: string, userId: string) {
+  return useDb()
+    .select(soundColumns(userId))
+    .from(sounds)
+    .innerJoin(files, visibleSoundJoin())
+    .leftJoin(profiles, eq(sounds.createdBy, profiles.userId))
+    .where(and(eq(sounds.fileId, fileId), eq(sounds.createdBy, userId)))
+    .limit(1)
+}
+
+/**
+ * Turno por archivo para el alta (`registerSound`) y el descarte (`discardSoundUpload`) del mismo audio: bloquea la fila
+ * de `files` hasta que termine la transacción. Va **como primera sentencia del mismo `db.batch`** (una transacción
+ * `READ COMMITTED`) que la sentencia que decide, nunca dentro de ella: una sentencia que espera un bloqueo sigue leyendo
+ * con la foto que tomó al empezar, así que no vería lo que confirmó la transacción a la que esperó; la sentencia
+ * siguiente toma una foto nueva, ya con el bloqueo en la mano. Sin esto las dos pasaban a la vez (el alta veía el archivo
+ * fuera de la papelera, el descarte no veía ningún sonido) y quedaba un sonido registrado con su audio en la papelera.
+ * `NO KEY UPDATE` es el bloqueo que ya toma el `UPDATE` del descarte: no estorba a las claves foráneas que apuntan al
+ * archivo, y cada archivo tiene su fila (los demás no esperan). Un id que no existe no bloquea nada.
+ */
+function soundFileTurn(fileId: string) {
+  return useDb().execute(sql`SELECT 1 FROM files WHERE id = ${fileId}::uuid FOR NO KEY UPDATE`)
+}
+
 /**
  * Registra un sonido cuyo audio ya se subió al drive. En una sola sentencia comprueba que el archivo esté listo, sea
  * audio de hasta `SOUND_MAX_BYTES` (250 MB; `SOUND_INSTANT_MAX_BYTES`, 10 MB, si se registra como efecto de hasta 30 s: la
  * duración la informa el navegador y un efecto se decodifica entero en cada equipo), esté en la carpeta «Soundboard» actual, lo haya subido quien registra y no sea ya otro sonido, y
- * que el equipo tenga menos de `SOUND_MAX_COUNT` sonidos. Si no se escribió nada, una lectura dice por qué: `409
+ * que el equipo tenga menos de `SOUND_MAX_COUNT` sonidos. Esa sentencia va detrás del turno del archivo (`soundFileTurn`):
+ * nunca se cruza con un descarte del mismo audio. Si no se escribió nada, una lectura dice por qué: `409
  * soundboard_full` o `409 sound_invalid`. La categoría reutiliza la escritura de una existente con la misma clave.
+ *
+ * **Repetir el alta es inofensivo**: si quien llama ya registró ese mismo archivo (la respuesta del primer intento se
+ * perdió en la red y el navegador reintenta), se devuelve ese sonido tal como quedó guardado, sin escribir nada y antes de
+ * mirar el tope. Sin esto el reintento recibía `sound_invalid` y el navegador mandaba a la papelera un audio ya registrado.
  */
 export async function registerSound(input: SoundInput, actor: Actor & { status: string }): Promise<Sound> {
   const db = useDb()
@@ -161,7 +191,8 @@ export async function registerSound(input: SoundInput, actor: Actor & { status: 
   const category = resolveCategory(input.category, existing.map(row => row.category))
   const id = randomUUID()
   const maxBytes = isLongSound(input.durationMs) ? SOUND_MAX_BYTES : SOUND_INSTANT_MAX_BYTES
-  const result = await db.execute<{ id: string, created_at: string | Date, extension: string }>(sql`
+  // El turno del archivo y el alta, en ese orden y en la misma transacción (ver `soundFileTurn`).
+  const [, result] = await db.batch([soundFileTurn(input.fileId), db.execute<{ id: string, created_at: string | Date, extension: string }>(sql`
     WITH inserted AS (
       INSERT INTO sounds (id, name, category, file_id, duration_ms, created_by)
       SELECT ${id}::uuid, ${input.name}::text, ${category}::text, ${input.fileId}::uuid, ${input.durationMs}::int, ${actor.userId}::text
@@ -178,9 +209,11 @@ export async function registerSound(input: SoundInput, actor: Actor & { status: 
       RETURNING id, file_id, created_at
     )
     SELECT inserted.id, inserted.created_at, f.extension FROM inserted INNER JOIN files f ON f.id = inserted.file_id
-  `)
+  `)])
   const row = result.rows[0]
   if (!row) {
+    const [same] = await ownSoundByFileQuery(input.fileId, actor.userId)
+    if (same) return toSound(same)
     const counted = await db.execute<{ count: number | string }>(sql`SELECT ${visibleSoundCountSql()} AS count`)
     throw soundError(Number(counted.rows[0]?.count ?? 0) >= SOUND_MAX_COUNT ? 'soundboard_full' : 'sound_invalid')
   }
@@ -195,6 +228,36 @@ export async function registerSound(input: SoundInput, actor: Actor & { status: 
     isFavorite: false,
     createdAt: new Date(row.created_at).toISOString(),
   }
+}
+
+/**
+ * Descarta el audio de una subida que no llegó a ser sonido (la fila se quitó, el diálogo se cerró o el alta falló): lo
+ * manda a la papelera **solo si ningún sonido lo usa**, en una sola sentencia que va detrás del turno del archivo
+ * (`soundFileTurn`, el mismo del alta): un alta del mismo audio que iba delante ya está confirmada cuando esta decide, y
+ * una que viene detrás ya encuentra el archivo en la papelera. El navegador no siempre sabe si el alta se
+ * guardó (una respuesta perdida no es un fallo del servidor), así que nunca borra el archivo a ciegas: pregunta aquí.
+ * Solo quien subió el archivo; uno ajeno, ya en la papelera o inexistente no cambia nada. `registered` dice si el archivo
+ * es un sonido (el navegador entonces lo muestra en vez de darlo por perdido).
+ */
+export async function discardSoundUpload(fileId: string, actor: Actor): Promise<SoundUploadDiscard> {
+  const db = useDb()
+  const [, result] = await db.batch([soundFileTurn(fileId), db.execute<{ trashed: number | string, registered: boolean }>(sql`
+    WITH trashed AS (
+      UPDATE files SET deleted_at = now(), deleted_by = ${actor.userId}, trash_root_id = id
+      WHERE id = ${fileId}::uuid AND deleted_at IS NULL AND upload_status = 'ready' AND uploaded_by = ${actor.userId}
+        AND NOT EXISTS (SELECT 1 FROM sounds s WHERE s.file_id = files.id)
+      RETURNING id, name
+    ),
+    activity AS (
+      INSERT INTO activity_log (actor_id, actor_label, action, target_type, target_id, target_label)
+      SELECT ${actor.userId}, ${actor.name}, 'file.trash', 'file', trashed.id::text, trashed.name FROM trashed
+      RETURNING id
+    )
+    SELECT (SELECT count(*)::int FROM trashed) AS trashed,
+           EXISTS (SELECT 1 FROM sounds s WHERE s.file_id = ${fileId}::uuid) AS registered
+  `)])
+  const row = result.rows[0]
+  return { discarded: Number(row?.trashed ?? 0) > 0, registered: !!row?.registered }
 }
 
 /** Borrar un sonido: su autor o quien tiene `sounds.moderate` (admin). */

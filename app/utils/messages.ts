@@ -900,6 +900,7 @@ export const messages = {
       uploaded: (name: string) => `Se agregó «${name}» al panel`,
       uploadFailed: `No pudimos subir el audio. ${RETRY}`,
       registerFailed: `El audio se subió, pero no pudimos guardarlo en el panel. ${RETRY}`,
+      keptAfterAll: (name: string) => (name ? `«${name}» sí se había guardado: ya está en el panel.` : 'Ese sonido sí se había guardado: ya está en el panel.'),
     },
     /** Borrar sonidos. */
     remove: {

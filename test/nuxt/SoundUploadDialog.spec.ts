@@ -1,4 +1,9 @@
+// «Subir sonidos»: preparar el lote, enviarlo, reintentar y limpiar. La limpieza nunca borra el archivo a ciegas: pasa por
+// `POST /api/soundboard/sonidos/descartar`, que solo lo manda a la papelera si ningún sonido lo usa (un registro cuya
+// respuesta se perdió pudo haberse guardado). Las carreras se controlan resolviendo promesas, no con esperas.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
+import type { Sound } from '#shared/types/api'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import type { VueWrapper } from '@vue/test-utils'
 import { readBody } from 'h3'
@@ -18,6 +23,9 @@ mockNuxtImport('measureAudioDuration', () => measure)
 const registration = '/api/soundboard/sonidos'
 const posts = (url: string) => calls.filter(c => c.method === 'POST' && c.url === url)
 const deletions = () => calls.filter(c => c.method === 'DELETE').map(c => c.url)
+const discard = '/api/soundboard/sonidos/descartar'
+/** Los archivos que el diálogo pidió descartar (el servidor decide si van a la papelera). */
+const discards = () => posts(discard).map(c => (c.body as { fileId: string }).fileId)
 const picker = 'input[type="file"]'
 /** Un audio de `size` bytes sin reservarlos: el tope es de 250 MB y la prueba no debe ocupar esa memoria. */
 function audio(name = 'aplausos_fuertes.mp3', size = 1000) {
@@ -50,6 +58,7 @@ beforeEach(() => {
     const body = await readBody(event)
     return sound({ ...body, id: `sound-${body.fileId}` })
   })
+  mockApi('POST', discard, { discarded: true, registered: false })
 })
 
 afterEach(() => {
@@ -418,7 +427,10 @@ describe('SoundUploadDialog — envío, reintentos y limpieza', () => {
     else await wrapper.get('button[aria-label="Cerrar"]').trigger('click')
     await flush()
     expect(rows(wrapper)).toHaveLength(0)
-    expect(deletions()).toEqual(['/api/files/file-1'])
+    // Un audio que de verdad no llegó a ser sonido se descarta (el servidor lo manda a la papelera), sin borrarlo a ciegas.
+    expect(discards()).toEqual(['file-1'])
+    expect(deletions()).toEqual([])
+    expect(toasts().some(text => text.includes('sí se había guardado'))).toBe(false)
   })
 
   it('usa el mensaje de capacidad del servidor y descarta el audio rechazado', async () => {
@@ -429,7 +441,8 @@ describe('SoundUploadDialog — envío, reintentos y limpieza', () => {
     await rows(wrapper)[0]!.get(categoryInput).setValue('Juegos')
     await submit(wrapper)
     expect(wrapper.get('[role="alert"]').text()).toBe(message)
-    expect(deletions()).toEqual(['/api/files/file-1'])
+    expect(discards()).toEqual(['file-1'])
+    expect(deletions()).toEqual([])
   })
 
   it('con el panel lleno detiene el lote: no empieza las filas que faltan', async () => {
@@ -443,7 +456,8 @@ describe('SoundUploadDialog — envío, reintentos y limpieza', () => {
     // Las que ya subían terminan y el servidor las rechaza (van a la papelera); las dos últimas no se suben.
     expect(posts('/api/uploads')).toHaveLength(SOUND_UPLOAD_CONCURRENCY)
     expect(put).toHaveBeenCalledTimes(SOUND_UPLOAD_CONCURRENCY)
-    expect(deletions()).toEqual(['/api/files/file-1', '/api/files/file-2', '/api/files/file-3'])
+    expect(discards()).toEqual(['file-1', 'file-2', 'file-3'])
+    expect(deletions()).toEqual([])
     expect(wrapper.findAll('[role="alert"]').map(alert => alert.text())).toEqual([
       'El panel se llenó, así que no subimos los audios que faltaban. Elimina algún sonido y vuelve a intentarlo.',
       message,
@@ -561,6 +575,347 @@ describe('SoundUploadDialog — envío, reintentos y limpieza', () => {
     transfer.resolve()
     await flush(20)
     expect(posts(registration)).toHaveLength(0)
-    expect(deletions()).toEqual(['/api/files/file-1'])
+    expect(discards()).toEqual(['file-1'])
+    expect(deletions()).toEqual([])
+  })
+})
+
+describe('SoundUploadDialog — el registro se guardó pero su respuesta se perdió', () => {
+  // Un servidor mínimo: guarda el sonido y *después* falla la respuesta (la primera vez); repetir el alta del mismo
+  // archivo devuelve el sonido guardado; descartar solo manda a la papelera un archivo que no es sonido.
+  let saved: Sound[]
+  let trashed: string[]
+  beforeEach(() => {
+    clearNuxtData()
+    saved = []
+    trashed = []
+    let lost = false
+    mockApi('GET', registration, () => ({ items: saved }))
+    mockApi('POST', registration, async (event) => {
+      const body = await readBody(event)
+      const existing = saved.find(item => item.fileId === body.fileId)
+      if (existing) return existing
+      saved.push(sound({ ...body, id: `sound-${body.fileId}` }))
+      if (!lost) {
+        lost = true
+        return failWith(502)(event)
+      }
+      return saved.at(-1)
+    })
+    mockApi('POST', discard, async (event) => {
+      const { fileId } = await readBody(event)
+      const registered = saved.some(item => item.fileId === fileId)
+      if (!registered) trashed.push(fileId)
+      return { discarded: !registered, registered }
+    })
+  })
+
+  /** La página en miniatura: la lista del panel (la misma `data` de `useSounds`) y el diálogo. */
+  const Board = defineComponent({
+    setup() {
+      const library = useSounds()
+      return () => h('div', [
+        h('ul', { 'data-board': '' }, library.sounds.value.map(item => h('li', { key: item.id }, item.name))),
+        h(SoundUploadDialog, { categories: [], onUploaded: (sounds: Sound[]) => library.added(sounds) }),
+      ])
+    },
+  })
+  const board = (wrapper: VueWrapper) => wrapper.findAll('[data-board] li').map(item => item.text())
+  const dialogRows = (wrapper: VueWrapper) => wrapper.findAll('dialog li')
+
+  async function failedRow() {
+    mounted = await mountSuspended(Board, { attachTo: document.body })
+    const wrapper = mounted
+    await choose(wrapper, audio())
+    await dialogRows(wrapper)[0]!.get(categoryInput).setValue('Juegos')
+    await submit(wrapper)
+    expect(dialogRows(wrapper)[0]!.get('[data-submit-error]').text()).toContain('no pudimos guardarlo en el panel')
+    expect(saved).toHaveLength(1)
+    return wrapper
+  }
+
+  it('reintentar no duplica ni borra: la fila queda guardada y el sonido aparece una sola vez', async () => {
+    const wrapper = await failedRow()
+    await dialogRows(wrapper)[0]!.get('button[aria-label="Reintentar aplausos_fuertes.mp3"]').trigger('click')
+    await flush(30)
+    expect(posts(registration).map(call => call.body)).toMatchObject([{ fileId: 'file-1' }, { fileId: 'file-1' }])
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(saved).toHaveLength(1)
+    expect(board(wrapper)).toEqual(['aplausos fuertes'])
+    expect(discards()).toEqual([])
+    expect(deletions()).toEqual([])
+    expect(trashed).toEqual([])
+  })
+
+  it.each(['quitar la fila', 'cerrar el diálogo'])('%s no manda a la papelera el audio de un sonido ya guardado: se conserva, se avisa y aparece una sola vez', async (action) => {
+    const wrapper = await failedRow()
+    expect(board(wrapper)).toEqual([])
+    if (action === 'quitar la fila') await dialogRows(wrapper)[0]!.get('button[aria-label="Quitar aplausos_fuertes.mp3"]').trigger('click')
+    else await wrapper.get('dialog button[aria-label="Cerrar"]').trigger('click')
+    await flush(30)
+    // Se preguntó al servidor en vez de borrar el archivo; como ya era un sonido, no se tocó.
+    expect(discards()).toEqual(['file-1'])
+    expect(deletions()).toEqual([])
+    expect(trashed).toEqual([])
+    expect(toasts()).toContain('«aplausos fuertes» sí se había guardado: ya está en el panel.')
+    expect(board(wrapper)).toEqual(['aplausos fuertes'])
+  })
+
+  it('salir de la página tampoco lo borra', async () => {
+    const wrapper = await failedRow()
+    wrapper.unmount()
+    mounted = null
+    await flush(30)
+    expect(discards()).toEqual(['file-1'])
+    expect(deletions()).toEqual([])
+    expect(trashed).toEqual([])
+    expect(saved).toHaveLength(1)
+  })
+
+  it('una subida que de verdad no se registró sí se limpia al abandonarla', async () => {
+    mockApi('POST', registration, failWith(502))
+    mounted = await mountSuspended(Board, { attachTo: document.body })
+    const wrapper = mounted
+    await choose(wrapper, audio())
+    await dialogRows(wrapper)[0]!.get(categoryInput).setValue('Juegos')
+    await submit(wrapper)
+    await dialogRows(wrapper)[0]!.get('button[aria-label="Quitar aplausos_fuertes.mp3"]').trigger('click')
+    await flush(30)
+    expect(trashed).toEqual(['file-1'])
+    expect(deletions()).toEqual([])
+    expect(board(wrapper)).toEqual([])
+    expect(toasts().some(text => text.includes('sí se había guardado'))).toBe(false)
+  })
+})
+
+describe('SoundUploadDialog — detener un envío y lecturas de audio', () => {
+  const footer = (wrapper: VueWrapper) => wrapper.findAll('button[type="button"]').find(button => ['Cerrar', 'Cancelar subida', 'Cancelando…'].includes(button.text()))!
+
+  it('cancelar mientras se lee el audio desbloquea el diálogo sin pedir carpeta ni firma', async () => {
+    const reading = Promise.withResolvers<number | null>()
+    measure.mockReturnValueOnce(reading.promise)
+    const wrapper = await mount()
+    await choose(wrapper, audio())
+    await rows(wrapper)[0]!.get(categoryInput).setValue('Juegos')
+    await submit(wrapper)
+    expect(footer(wrapper).text()).toBe('Cancelar subida')
+    expect(calls).toHaveLength(0)
+
+    await footer(wrapper).trigger('click')
+    await flush(20)
+    // La lectura sigue pendiente, pero el diálogo ya no está bloqueado y no salió ninguna petición.
+    expect(footer(wrapper).text()).toBe('Cerrar')
+    expect(wrapper.get(picker).attributes('disabled')).toBeUndefined()
+    expect(calls).toHaveLength(0)
+    expect(put).not.toHaveBeenCalled()
+
+    // Cuando la lectura por fin termina no arranca nada sola; la fila se puede enviar después.
+    reading.resolve(4200)
+    await flush(20)
+    expect(calls).toHaveLength(0)
+    await submit(wrapper)
+    expect(posts(registration)).toHaveLength(1)
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('con el panel lleno, una fila que aún leía su audio no pide carpeta ni firma ni empieza un PUT', async () => {
+    const message = 'El panel ya tiene 300 sonidos. Elimina alguno antes de subir otro.'
+    mockApi('POST', registration, failFromServer(409, 'Conflict', message, { code: 'soundboard_full' }))
+    const reading = Promise.withResolvers<number | null>()
+    measure.mockResolvedValueOnce(4200).mockReturnValueOnce(reading.promise)
+    const wrapper = await mount()
+    await choose(wrapper, audio('uno.mp3'), audio('dos.mp3'))
+    await rows(wrapper)[0]!.get(categoryInput).setValue('Juegos')
+    await submit(wrapper)
+
+    // La primera llenó el panel mientras la segunda seguía leyendo: el envío termina sin esperarla.
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(posts('/api/uploads')).toHaveLength(1)
+    expect(wrapper.get(picker).attributes('disabled')).toBeUndefined()
+    expect(wrapper.findAll('[role="alert"]').map(alert => alert.text())).toEqual([
+      'El panel se llenó, así que no subimos los audios que faltaban. Elimina algún sonido y vuelve a intentarlo.',
+      message,
+    ])
+    reading.resolve(4200)
+    await flush(20)
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(posts('/api/uploads')).toHaveLength(1)
+  })
+
+  it('con el panel lleno, una fila que esperaba su firma libera la reserva y no empieza el PUT', async () => {
+    const message = 'El panel ya tiene 300 sonidos. Elimina alguno antes de subir otro.'
+    mockApi('POST', registration, failFromServer(409, 'Conflict', message, { code: 'soundboard_full' }))
+    // La firma de la segunda fila tarda; la de la primera llega al momento.
+    const ticket = Promise.withResolvers<void>()
+    let tickets = 0
+    mockApi('POST', '/api/uploads', async () => {
+      const fileId = `file-${++tickets}`
+      if (tickets === 2) await ticket.promise
+      return { fileId, uploadUrl: 'https://s3.test/put', headers: { 'content-type': 'audio/mpeg' } }
+    })
+    const wrapper = await mount()
+    await choose(wrapper, audio('uno.mp3'), audio('dos.mp3'))
+    await rows(wrapper)[0]!.get(categoryInput).setValue('Juegos')
+    await submit(wrapper)
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(rows(wrapper)[0]!.get('[data-submit-error]').text()).toBe(message)
+
+    ticket.resolve()
+    await flush(20)
+    // La firma llegó con el envío ya detenido: no hay PUT, la reserva se libera y la fila queda lista.
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(deletions()).toEqual(['/api/uploads/file-2'])
+    expect(posts(registration)).toHaveLength(1)
+    expect(rows(wrapper)[1]!.find('[data-submit-error]').exists()).toBe(false)
+    expect(rows(wrapper)[1]!.find('[data-indicator]').exists()).toBe(false)
+    expect(wrapper.findAll('[role="alert"]')[0]!.text()).toContain('El panel se llenó')
+    expect(wrapper.get(picker).attributes('disabled')).toBeUndefined()
+  })
+
+  it('cancelar con la carpeta aún sin responder desbloquea el diálogo; la carpeta que llega tarde no pide firma, ni siquiera durante el envío siguiente', async () => {
+    const folders: PromiseWithResolvers<void>[] = []
+    mockApi('POST', '/api/soundboard/carpeta', async () => {
+      const gate = Promise.withResolvers<void>()
+      folders.push(gate)
+      await gate.promise
+      return { folderId: 'folder-1' }
+    })
+    const wrapper = await mount()
+    await choose(wrapper, audio())
+    await rows(wrapper)[0]!.get(categoryInput).setValue('Juegos')
+    await submit(wrapper)
+    expect(folders).toHaveLength(1)
+    expect(footer(wrapper).text()).toBe('Cancelar subida')
+
+    await footer(wrapper).trigger('click')
+    await flush(20)
+    // La carpeta sigue sin responder y el diálogo ya se puede usar: nada quedó «Cancelando…».
+    expect(footer(wrapper).text()).toBe('Cerrar')
+    expect(wrapper.get(picker).attributes('disabled')).toBeUndefined()
+    expect(wrapper.findAll('[data-indicator]')).toHaveLength(0)
+    expect(wrapper.findAll('[role="alert"]')[0]!.text()).toContain('Cancelaste la subida')
+    expect(posts('/api/uploads')).toHaveLength(0)
+
+    // Otro envío pide su propia carpeta; la respuesta del envío cancelado llega mientras tanto y no arranca nada.
+    await submit(wrapper)
+    expect(folders).toHaveLength(2)
+    folders[0]!.resolve()
+    await flush(20)
+    expect(posts('/api/uploads')).toHaveLength(0)
+    expect(put).not.toHaveBeenCalled()
+
+    folders[1]!.resolve()
+    await flush(20)
+    expect(posts('/api/uploads')).toHaveLength(1)
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(posts(registration).map(call => call.body)).toMatchObject([{ fileId: 'file-1' }])
+    expect(deletions()).toEqual([])
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('cancelar con la firma aún sin responder desbloquea el diálogo; la firma que llega tarde libera su reserva una sola vez y nunca empieza un PUT, ni siquiera durante el envío siguiente', async () => {
+    // La primera firma no responde hasta que la prueba la suelta; las demás, al momento.
+    const firstTicket = Promise.withResolvers<void>()
+    let tickets = 0
+    mockApi('POST', '/api/uploads', async () => {
+      const fileId = `file-${++tickets}`
+      if (tickets === 1) await firstTicket.promise
+      return { fileId, uploadUrl: `https://s3.test/put/${fileId}`, headers: { 'content-type': 'audio/mpeg' } }
+    })
+    const puts: PromiseWithResolvers<void>[] = []
+    put.mockImplementation(() => {
+      const gate = Promise.withResolvers<void>()
+      puts.push(gate)
+      return gate.promise
+    })
+    const wrapper = await mount()
+    await choose(wrapper, audio())
+    await rows(wrapper)[0]!.get(categoryInput).setValue('Juegos')
+    await submit(wrapper)
+    expect(tickets).toBe(1)
+    expect(footer(wrapper).text()).toBe('Cancelar subida')
+
+    await footer(wrapper).trigger('click')
+    await flush(20)
+    // La firma sigue sin responder y el diálogo ya se puede usar.
+    expect(footer(wrapper).text()).toBe('Cerrar')
+    expect(wrapper.get(picker).attributes('disabled')).toBeUndefined()
+    expect(wrapper.findAll('[data-indicator]')).toHaveLength(0)
+    expect(put).not.toHaveBeenCalled()
+    expect(deletions()).toEqual([])
+
+    // El envío siguiente recibe su firma y empieza a subir; la firma vieja llega con ese PUT en curso.
+    await submit(wrapper)
+    expect(tickets).toBe(2)
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(put.mock.calls[0]![0]).toBe('https://s3.test/put/file-2')
+    firstTicket.resolve()
+    await flush(20)
+    expect(deletions()).toEqual(['/api/uploads/file-1'])
+    expect(put).toHaveBeenCalledTimes(1)
+
+    puts[0]!.resolve()
+    await flush(20)
+    // El envío nuevo termina con su propio archivo; la reserva vieja se liberó una vez y nada más.
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(posts(registration).map(call => call.body)).toMatchObject([{ fileId: 'file-2' }])
+    expect(deletions()).toEqual(['/api/uploads/file-1'])
+    expect(discards()).toEqual([])
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('una fila quitada mientras esperaba turno nunca abre su audio, y su lugar pasa a la siguiente', async () => {
+    const pending: ((ms: number) => void)[] = []
+    measure.mockImplementation(() => new Promise(resolve => pending.push(resolve)))
+    const wrapper = await mount()
+    const names = Array.from({ length: SOUND_MEASURE_CONCURRENCY + 2 }, (_, i) => `efecto-${i}.mp3`)
+    await choose(wrapper, ...names.map(name => audio(name)))
+    expect(measure).toHaveBeenCalledTimes(SOUND_MEASURE_CONCURRENCY)
+
+    // La primera que espera turno se quita antes de que le toque.
+    const waitingName = names[SOUND_MEASURE_CONCURRENCY]!
+    await wrapper.get(`button[aria-label="Quitar ${waitingName}"]`).trigger('click')
+    pending.shift()!(4200)
+    await flush()
+    const measured = measure.mock.calls.map(([file]) => (file as File).name)
+    expect(measured).not.toContain(waitingName)
+    // El lugar que se liberó fue para la que seguía en espera.
+    expect(measured).toEqual([...names.slice(0, SOUND_MEASURE_CONCURRENCY), names[SOUND_MEASURE_CONCURRENCY + 1]])
+  })
+
+  it('quitar una fila o salir suelta la lectura en curso de su audio', async () => {
+    const signals: AbortSignal[] = []
+    measure.mockImplementation((_file, _timeout, signal) => {
+      signals.push(signal!)
+      return new Promise(resolve => signal!.addEventListener('abort', () => resolve(null)))
+    })
+    const wrapper = await mount()
+    await choose(wrapper, audio('uno.mp3'), audio('dos.mp3'))
+    expect(signals.map(signal => signal.aborted)).toEqual([false, false])
+    await wrapper.get('button[aria-label="Quitar uno.mp3"]').trigger('click')
+    expect(signals.map(signal => signal.aborted)).toEqual([true, false])
+    wrapper.unmount()
+    mounted = null
+    expect(signals.map(signal => signal.aborted)).toEqual([true, true])
+  })
+
+  it('un audio que resulta ilegible al enviar lleva el foco a su error de archivo, no a un campo válido', async () => {
+    const reading = Promise.withResolvers<number | null>()
+    measure.mockReturnValueOnce(reading.promise)
+    const wrapper = await mount()
+    await choose(wrapper, audio('roto.mp3'))
+    const [row] = rows(wrapper)
+    await row!.get(categoryInput).setValue('Juegos')
+    await submit(wrapper)
+    reading.resolve(null)
+    await flush(20)
+
+    const error = row!.get('[id$="-file-error"]')
+    expect(error.text()).toBe('No pudimos leer ese audio. Prueba con otro archivo.')
+    expect(document.activeElement).toBe(error.element)
+    // Los campos son válidos y no se marcan.
+    expect(row!.get(nameInput).attributes('aria-invalid')).toBeUndefined()
+    expect(row!.get(categoryInput).attributes('aria-invalid')).toBeUndefined()
+    expect(calls).toHaveLength(0)
   })
 })

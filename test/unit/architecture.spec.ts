@@ -285,7 +285,7 @@ describe('arquitectura de las capas', () => {
     expect(usersOf(/\bsounds\b\s*[,.)]|\bFROM sounds\b|\bINTO sounds\b|\bJOIN sounds\b/i).filter(path => path.startsWith('server/')))
       .toEqual(['server/utils/sound-collections.ts', 'server/utils/sounds.ts', 'server/utils/work-day-materials.ts'])
     const endpoints = files.filter(f => f.path.startsWith('server/api/soundboard/'))
-    expect(endpoints).toHaveLength(13)
+    expect(endpoints).toHaveLength(14)
     expect(endpoints.filter(f => imports(f.code).some(spec => spec.startsWith('drizzle-orm') || spec.includes('db/schema'))).map(f => f.path)).toEqual([])
   })
 

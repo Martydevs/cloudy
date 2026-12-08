@@ -4,10 +4,15 @@
 // directo → `complete` con `source: 'soundboard'`) y se registran de una en una. Una fila que falla no detiene a las
 // demás, salvo `soundboard_full`, que detiene el lote: las que faltan se subirían solo para que el servidor las rechace y
 // terminar en la papelera.
-// Limpieza: una reserva a medias se libera; un audio subido sin sonido registrado va a la papelera al quitar la fila,
-// cerrar el diálogo, salir de la página o si el servidor lo rechaza (si el registro sigue en curso, su resultado decide).
-// Cancelar (`cancel`, o salir de la página): no empieza más filas y aborta los PUT en curso, que liberan su reserva y
-// vuelven a quedar listas para enviarse; un audio que ya había llegado al bucket termina de guardarse (una petición corta).
+// Limpieza: una reserva a medias se libera; un audio subido sin sonido registrado se descarta al quitar la fila, cerrar el
+// diálogo, salir de la página o si el servidor lo rechaza (si el registro sigue en curso, su resultado decide). Descartar
+// nunca es borrar el archivo a ciegas: un registro cuya respuesta se perdió (red, tiempo agotado, 5xx) pudo haberse
+// guardado, así que se le pide al servidor (`POST /api/soundboard/sonidos/descartar`), que manda el audio a la papelera
+// solo si ningún sonido lo usa; si resulta que sí se guardó, se avisa y la lista de la página se vuelve a pedir. Por lo
+// mismo, reintentar el registro es inofensivo: el servidor devuelve el sonido que ya existe para ese archivo.
+// Detener un envío (`cancel`, salir de la página o el panel lleno): no empieza más filas; las que esperan la lectura de su
+// audio, la carpeta o la firma se sueltan sin subir nada (su reserva se libera); cancelar o salir además aborta los PUT en
+// curso, que vuelven a quedar listos para enviarse. Un audio que ya había llegado al bucket termina de guardarse.
 import {
   SOUNDBOARD_MESSAGES,
   SOUND_MEASURE_CONCURRENCY,
@@ -16,7 +21,7 @@ import {
   SOUND_UPLOAD_BATCH_MAX,
 } from '#shared/constants/soundboard'
 import { getExtension } from '#shared/constants/files'
-import type { FileItem, Sound, SoundboardFolder, UploadTicket } from '#shared/types/api'
+import type { FileItem, Sound, SoundboardFolder, SoundUploadDiscard, UploadTicket } from '#shared/types/api'
 import { SOUND_FILE_PROBLEM_MESSAGES, soundFileProblem } from '#shared/validation/soundboard'
 import { soundUploadSchema } from '~/utils/form-schemas'
 
@@ -48,10 +53,17 @@ export interface SoundUploadItem {
 /** Dónde poner el foco al terminar un envío. */
 export interface SoundUploadFocus {
   id: number
-  target: 'name' | 'category' | 'problem' | 'status'
+  /** `file-error`: el archivo no sirve (no es un campo: el foco va a su mensaje). */
+  target: 'name' | 'category' | 'file-error' | 'problem' | 'status'
 }
 
-type RowResult = { kind: 'done', sound: Sound } | { kind: 'invalid', field: 'name' | 'category' } | { kind: 'failed' } | { kind: 'full' } | { kind: 'gone' } | { kind: 'canceled' }
+/** Lo que detiene un envío para todas sus filas: se consulta después de cada espera y `signal` suelta a las que esperan. */
+interface SubmitControl {
+  halted: () => boolean
+  signal: Promise<void>
+}
+
+type RowResult = { kind: 'done', sound: Sound } | { kind: 'invalid', field: 'name' | 'category' | 'file-error' } | { kind: 'failed' } | { kind: 'full' } | { kind: 'gone' } | { kind: 'canceled' }
 
 export const canSubmitSoundUpload = (item: Pick<SoundUploadItem, 'stage' | 'fileError'>) =>
   item.stage !== 'done' && !item.fileError
@@ -96,6 +108,8 @@ export function useSoundBatchUpload() {
   let disposed = false
   let cancelled = false
   const stopped = () => cancelled || disposed
+  /** Suelta a las filas del envío en curso que esperan algo (la lectura de su audio, la carpeta o la firma). */
+  let releaseWaiting: (() => void) | null = null
 
   const find = (id: number) => items.value.find(item => item.id === id)
 
@@ -103,13 +117,20 @@ export function useSoundBatchUpload() {
   // al siguiente en espera, así nunca hay más de las permitidas).
   let measuring = 0
   const waiting: (() => void)[] = []
-  async function measure(file: File): Promise<number | null> {
+  /** Las lecturas en curso, para soltar su `<audio>` al quitar la fila o salir. */
+  const probes = new Map<number, AbortController>()
+  async function measure(id: number, file: File): Promise<number | null> {
     if (measuring < SOUND_MEASURE_CONCURRENCY) measuring++
     else await new Promise<void>(resolve => waiting.push(resolve))
     try {
-      return await measureAudioDuration(file)
+      // La fila se quitó (o se salió de la página) mientras esperaba turno: no abre ningún `<audio>` y pasa su lugar.
+      if (disposed || !files.has(id)) return null
+      const probe = new AbortController()
+      probes.set(id, probe)
+      return await measureAudioDuration(file, undefined, probe.signal)
     }
     finally {
+      probes.delete(id)
       const next = waiting.shift()
       if (next) next()
       else measuring--
@@ -118,9 +139,9 @@ export function useSoundBatchUpload() {
 
   async function inspect(id: number, file: File) {
     const early = soundFileProblem(file)
-    const duration = early ? null : await measure(file)
+    const duration = early ? null : await measure(id, file)
     const item = find(id)
-    if (!item) return
+    if (!item || disposed) return
     const problem = early ?? (duration === null ? null : soundFileProblem(file, duration))
     if (problem) item.fileError = SOUND_FILE_PROBLEM_MESSAGES[problem]
     else if (duration === null) item.fileError = SOUNDBOARD_MESSAGES.fileUnreadable
@@ -154,19 +175,30 @@ export function useSoundBatchUpload() {
     notice.value = accepted.length < chosen.length ? m.tooMany(SOUND_UPLOAD_BATCH_MAX) : ''
   }
 
-  /** Manda a la papelera el audio subido de una fila que no llegó a ser sonido (nunca bloquea). */
+  /**
+   * Descarta el audio subido de una fila que no llegó a ser sonido (nunca bloquea). El servidor lo manda a la papelera
+   * solo si ningún sonido lo usa. Si responde que sí es un sonido (su registro se guardó y solo se perdió la respuesta), se
+   * conserva: se avisa y la lista de la página se vuelve a pedir, así aparece una sola vez.
+   */
   function discardUploaded(id: number) {
     const fileId = uploaded.get(id)
     uploaded.delete(id)
-    // Como texto: varias rutas de `/api/files` coinciden con la plantilla y su tipo se confunde.
-    const url: string = `/api/files/${fileId}`
-    if (fileId) api(url, { method: 'DELETE' }).catch(() => {})
+    if (!fileId) return
+    const name = find(id)?.fields.name.trim() ?? ''
+    api<SoundUploadDiscard>('/api/soundboard/sonidos/descartar', { method: 'POST', body: { fileId } })
+      .then((result) => {
+        if (!result.registered) return
+        toast.info(m.keptAfterAll(name))
+        return refreshNuxtData(SOUNDS_KEY)
+      })
+      .catch(() => {})
   }
 
   function forget(id: number) {
     discardUploaded(id)
     files.delete(id)
     inspections.delete(id)
+    probes.get(id)?.abort()
   }
 
   function remove(id: number) {
@@ -184,19 +216,41 @@ export function useSoundBatchUpload() {
     notice.value = ''
   }
 
-  /** Sube el audio a la carpeta del envío y devuelve el id del archivo; si falla a medias, libera la reserva. */
-  async function upload(item: SoundUploadItem, file: File, name: string, folder: () => Promise<string>): Promise<string> {
+  /** Libera la reserva de una subida que no llegó a completarse (nunca bloquea). */
+  function releaseTicket(fileId: string) {
+    api(`/api/uploads/${fileId}`, { method: 'DELETE' }).catch(() => {})
+  }
+
+  /**
+   * Espera una petición del envío sin quedar atada a ella: si el envío se detiene antes de que responda, deja de esperar
+   * (`UploadAbort`) y `late` recibe la respuesta cuando por fin llegue, para deshacer lo que haya reservado. La petición
+   * no se aborta: el servidor pudo haberla atendido ya, y solo con su respuesta se sabe qué liberar.
+   */
+  async function unlessStopped<T>(request: Promise<T>, control: SubmitControl, late?: (value: T) => void): Promise<T> {
+    const STOPPED = Symbol('stopped')
+    const first = await Promise.race([request, control.signal.then(() => STOPPED)])
+    if (first !== STOPPED && !control.halted()) return first as T
+    // Un fallo tardío no deja nada que deshacer.
+    request.then(late, () => {})
+    throw new UploadAbort()
+  }
+
+  /**
+   * Sube el audio a la carpeta del envío y devuelve el id del archivo; si falla a medias, libera la reserva. El envío se
+   * puede detener durante cualquiera de las esperas (carpeta, firma): la fila se suelta en ese momento, sin esperar la
+   * respuesta, y nunca empieza un PUT de un envío detenido. Una carpeta que llega tarde no pide ninguna firma; una firma
+   * que llega tarde libera su reserva (una sola vez).
+   */
+  async function upload(item: SoundUploadItem, file: File, name: string, folder: () => Promise<string>, control: SubmitControl): Promise<string> {
+    if (control.halted()) throw new UploadAbort()
     item.stage = 'uploading'
     item.progress = 0
-    const folderId = await folder()
-    if (stopped()) throw new UploadAbort()
-    const ticket = await api<UploadTicket>('/api/uploads', {
+    const folderId = await unlessStopped(folder(), control)
+    const ticket = await unlessStopped(api<UploadTicket>('/api/uploads', {
       method: 'POST',
       body: { folderId, name: `${name}.${getExtension(file.name)}`, size: file.size, mimeType: file.type, withThumbnail: false },
-    })
+    }), control, late => releaseTicket(late.fileId))
     try {
-      // Se canceló mientras se pedía la firma: no se sube nada (el `catch` libera la reserva).
-      if (stopped()) throw new UploadAbort()
       await putWithProgress(ticket.uploadUrl, file, ticket.headers, (ratio) => {
         item.progress = Math.min(99, Math.round(ratio * 100))
       }, xhr => requests.set(item.id, xhr)).finally(() => requests.delete(item.id))
@@ -204,7 +258,7 @@ export function useSoundBatchUpload() {
       return ticket.fileId
     }
     catch (error) {
-      api(`/api/uploads/${ticket.fileId}`, { method: 'DELETE' }).catch(() => {})
+      releaseTicket(ticket.fileId)
       throw error
     }
   }
@@ -242,6 +296,8 @@ export function useSoundBatchUpload() {
       item.stage = 'failed'
       item.problem = serverMessage(error, m.registerFailed)
       const code = (error as { data?: { data?: { code?: string } } }).data?.data?.code
+      // Sin código (red, tiempo agotado, 5xx) no se sabe si se guardó: el id del archivo se conserva para reintentar (el
+      // servidor devuelve el sonido si ya existía) y, si la fila se abandona, el descarte pregunta antes de borrar.
       if (disposed || code === 'sound_invalid' || code === 'soundboard_full') discardUploaded(id)
       return code === 'soundboard_full' ? { kind: 'full' } : { kind: 'failed' }
     }
@@ -251,15 +307,19 @@ export function useSoundBatchUpload() {
    * Revisa, sube y registra una fila. Su lugar de subida se libera al registrarse (una petición corta): así, antes de
    * empezar otra fila ya se sabe si el panel se llenó y no se sube un audio que el servidor rechazaría.
    */
-  async function submitOne(id: number, folder: () => Promise<string>): Promise<RowResult> {
-    await inspections.get(id)
+  async function submitOne(id: number, folder: () => Promise<string>, control: SubmitControl): Promise<RowResult> {
+    // La lectura del audio puede tardar (o no terminar nunca): detener el envío suelta a la fila sin esperarla.
+    await Promise.race([inspections.get(id), control.signal])
     const item = find(id)
     const file = files.get(id)
     if (disposed || !item || !file) return { kind: 'gone' }
+    if (control.halted()) return { kind: 'canceled' }
+    // El archivo resultó no servir (no se pudo leer, dura o pesa de más): es un error del archivo, no de sus campos.
+    if (item.fileError || item.durationMs === null) return { kind: 'invalid', field: 'file-error' }
     item.attempt++
     const parsed = soundUploadSchema.safeParse(item.fields)
-    if (!parsed.success || item.durationMs === null) {
-      const fields = parsed.success ? [] : parsed.error.issues.map(issue => issue.path[0])
+    if (!parsed.success) {
+      const fields = parsed.error.issues.map(issue => issue.path[0])
       return { kind: 'invalid', field: fields.includes('name') ? 'name' : 'category' }
     }
 
@@ -267,11 +327,11 @@ export function useSoundBatchUpload() {
     const name = parsed.data.name.trim()
     if (!uploaded.has(id)) {
       try {
-        uploaded.set(id, await upload(item, file, name, folder))
+        uploaded.set(id, await upload(item, file, name, folder, control))
       }
       catch (error) {
         if (error instanceof UploadAbort) {
-          // Cancelada: la fila queda como antes de enviarla.
+          // Cancelada o detenida antes de subir: la fila queda como antes de enviarla.
           item.stage = 'ready'
           item.progress = 0
           return { kind: 'canceled' }
@@ -292,8 +352,9 @@ export function useSoundBatchUpload() {
 
   /**
    * Envía las filas que se pueden enviar (o solo `onlyId`, al reintentar): hasta `SOUND_UPLOAD_CONCURRENCY` subidas a la
-   * vez, en el orden de la lista, y los registros de uno en uno. Con el panel lleno no empieza ninguna fila más (las que ya
-   * subían terminan e intentan registrarse: el servidor decide). El foco va al primer campo inválido, si no al primer
+   * vez, en el orden de la lista, y los registros de uno en uno. Con el panel lleno no empieza ninguna fila más ni ningún
+   * PUT nuevo: las filas que aún esperaban la lectura de su audio, la carpeta o la firma se sueltan (las que ya subían
+   * terminan e intentan registrarse: el servidor decide). El foco va al primer campo o archivo inválido, si no al primer
    * error, si no al resultado de la fila reintentada; `null` si todo salió. Los sonidos nuevos se devuelven juntos, en el
    * orden de la lista, para que la página se actualice una sola vez por envío.
    */
@@ -314,12 +375,21 @@ export function useSoundBatchUpload() {
     const results = new Map<number, RowResult>()
     let next = 0
     let full = false
+    const control: SubmitControl = {
+      halted: () => stopped() || full,
+      signal: new Promise<void>((resolve) => {
+        releaseWaiting = resolve
+      }),
+    }
     async function worker() {
-      while (!stopped() && !full && next < queue.length) {
+      while (!control.halted() && next < queue.length) {
         const id = queue[next++]!
-        const result = await submitOne(id, folder)
+        const result = await submitOne(id, folder, control)
         results.set(id, result)
-        if (result.kind === 'full') full = true
+        if (result.kind === 'full') {
+          full = true
+          releaseWaiting?.()
+        }
       }
     }
     try {
@@ -328,10 +398,13 @@ export function useSoundBatchUpload() {
     finally {
       busy.value = false
       canceling.value = false
+      releaseWaiting = null
     }
     if (disposed) return outcome
     outcome.canceled = cancelled
-    if (full && next < queue.length) notice.value = m.stopped
+    // Con el panel lleno quedaron audios sin subir: los que nunca empezaron y los que se soltaron antes de su PUT.
+    const heldBack = next < queue.length || queue.some(id => results.get(id)?.kind === 'canceled')
+    if (full && heldBack) notice.value = m.stopped
     else if (cancelled) notice.value = m.canceled
 
     let invalid: SoundUploadFocus | null = null
@@ -348,20 +421,26 @@ export function useSoundBatchUpload() {
   }
 
   /**
-   * Cancela el envío en curso: no empieza más filas y aborta las subidas a medias (liberan su reserva y quedan listas
-   * para enviarse otra vez). Las que ya habían llegado al bucket terminan de guardarse.
+   * Cancela el envío en curso: no empieza más filas, suelta a las que esperan la lectura de su audio, la carpeta o la
+   * firma (sin esperar esas respuestas: si llegan después, la carpeta no pide firma y la firma libera su reserva) y aborta las subidas
+   * a medias (liberan su reserva y quedan listas para enviarse otra vez). Las que ya habían llegado al bucket terminan de
+   * guardarse.
    */
   function cancel() {
     if (!busy.value || cancelled) return
     cancelled = true
     canceling.value = true
-    for (const xhr of [...requests.values()]) xhr.abort()
+    releaseWaiting?.()
+    for (const xhr of requests.values()) xhr.abort()
   }
 
   onScopeDispose(() => {
     disposed = true
+    releaseWaiting?.()
+    // Las lecturas en curso sueltan su `<audio>`; las que esperaban turno ya no abren ninguno.
+    for (const probe of probes.values()) probe.abort()
     // Un PUT a medias no sigue subiendo (hasta 250 MB) solo para acabar en la papelera.
-    for (const xhr of [...requests.values()]) xhr.abort()
+    for (const xhr of requests.values()) xhr.abort()
     // Un registro en curso decide al terminar si el archivo se conserva.
     for (const item of items.value) {
       if (item.stage !== 'saving') discardUploaded(item.id)
