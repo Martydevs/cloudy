@@ -33,6 +33,13 @@ describe('PrayerSelectionBar', () => {
     expect(none.get(`#${button.attributes('aria-describedby')}`).text()).toBe('Elige al menos una petición para generar sus imágenes')
   })
 
+  it('desde lg deja libre la esquina de las bandejas (como las demás barras de selección): no queda bajo el reproductor en segundo plano', async () => {
+    const wrapper = await mountSuspended(PrayerSelectionBar, { props: { count: 2, images: 1 } })
+    const classes = wrapper.get('[role="region"]').classes()
+    expect(classes).toEqual(expect.arrayContaining(['lg:bottom-4', 'lg:right-[26rem]', 'lg:max-w-3xl']))
+    expect(classes).not.toContain('lg:right-4')
+  })
+
   it('botones de tamaño base (≥ 44 px); bajo lg se apoya sobre la barra flotante, que es la que respeta el área segura', async () => {
     const wrapper = await mountSuspended(PrayerSelectionBar, { props: { count: 2, images: 1 } })
     for (const button of wrapper.findAll('button')) expect(button.classes().some(c => /^btn-(sm|xs)$/.test(c)), button.text()).toBe(false)

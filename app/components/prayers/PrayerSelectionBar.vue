@@ -1,6 +1,8 @@
 <script setup lang="ts">
 // Barra de la selección de Peticiones (feature 007, forma de `SongSelectionBar`): fija abajo, al alcance del pulgar, con el
 // la barra flotante del panel debajo (bajo `lg`) y apoyada encima de las bandejas de YouTube y Canciones. Dice cuántas imágenes saldrán; su botón
+// Desde `lg` deja libre la esquina de las bandejas (`lg:right-[26rem]`, como las demás barras de selección): con una
+// bandeja abierta (p. ej. el reproductor en segundo plano) sus botones quedarían debajo de ella. Su botón
 // abre la revisión del texto de cada petición (`PrayerReviewDialog`), que es donde se generan. `busy` lo deshabilita.
 const props = withDefaults(defineProps<{ count: number, images: number, limit?: boolean, busy?: boolean }>(), { limit: false, busy: false })
 const emit = defineEmits<{ generate: [], clear: [] }>()
@@ -10,7 +12,7 @@ const reasonId = useId()
 
 <template>
   <div
-    class="@container fixed inset-x-3 bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+var(--audio-tray-h,0px)+0.5rem)] z-30 rounded-box border border-base-300 bg-base-100 px-4 py-3 shadow-2xl lg:bottom-4 lg:left-[calc(var(--app-sidebar-w,16rem)+1rem)] lg:right-4 lg:mx-auto lg:max-w-3xl"
+    class="@container fixed inset-x-3 bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+var(--audio-tray-h,0px)+0.5rem)] z-30 rounded-box border border-base-300 bg-base-100 px-4 py-3 shadow-2xl lg:bottom-4 lg:left-[calc(var(--app-sidebar-w,16rem)+1rem)] lg:right-[26rem] lg:mx-auto lg:max-w-3xl"
     role="region"
     aria-label="Selección de peticiones"
   >
