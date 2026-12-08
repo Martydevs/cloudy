@@ -168,6 +168,49 @@ describe('soundboard · subir varios audios', () => {
       await page.close()
     }
   })
+
+  it('«Cancelar subida» aborta la subida a medias, libera su reserva y la misma fila se puede enviar después', async () => {
+    const page = await pageAs('editor', EDITOR)
+    try {
+      const name = `Cancelado ${runId()}`
+      // El PUT al bucket se queda sin respuesta: la subida está «a medias» hasta que se cancela.
+      let held = 0
+      const hold = (route: import('playwright-core').Route) => {
+        if (route.request().method() !== 'PUT' || route.request().url().startsWith(E2E_URL)) return route.fallback()
+        held++
+      }
+      await page.route('**/*', hold)
+      await open(page)
+      await page.getByRole('button', { name: 'Subir sonido', exact: true }).first().click()
+      const dialog = page.getByRole('dialog', { name: 'Subir sonidos' })
+      await dialog.getByLabel('Elegir audios').setInputFiles(fixture('audio.wav'))
+      await dialog.getByLabel('Nombre', { exact: true }).fill(name)
+      await dialog.getByLabel('Categoría', { exact: true }).fill(`Cancelar ${runId()}`)
+      await dialog.getByRole('button', { name: 'Subir sonidos', exact: true }).click()
+      await expect.poll(() => held).toBe(1)
+
+      // Mientras se envía, Escape no cierra; el botón del pie cancela.
+      await page.keyboard.press('Escape')
+      expect(await dialog.count()).toBe(1)
+      const cancel = dialog.getByRole('button', { name: 'Cancelar subida', exact: true })
+      expect((await cancel.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      await cancel.click()
+      await expect.poll(() => dialog.getByRole('alert').filter({ hasText: 'Cancelaste la subida' }).count()).toBe(1)
+      expect(await dialog.getByRole('listitem').count()).toBe(1)
+      // La reserva se libera y no queda ningún sonido.
+      await expect.poll(async () => (await sql`SELECT id FROM files WHERE name = ${`${name}.wav`}`).length).toBe(0)
+      expect(await sql`SELECT id FROM sounds WHERE name = ${name}`).toHaveLength(0)
+
+      // La misma fila se envía de nuevo, ya con el bucket respondiendo.
+      await page.unroute('**/*', hold)
+      await dialog.getByRole('button', { name: 'Subir sonidos', exact: true }).click()
+      await expect.poll(() => dialog.count(), { timeout: 30000 }).toBe(0)
+      expect(await sql`SELECT id FROM sounds WHERE name = ${name}`).toHaveLength(1)
+    }
+    finally {
+      await page.close()
+    }
+  })
 })
 
 describe('soundboard · filtros, borrado y papelera', () => {

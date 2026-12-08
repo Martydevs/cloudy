@@ -5,6 +5,7 @@ import {
   SOUNDBOARD_MESSAGES,
   SOUND_ACCEPT,
   SOUND_CATEGORY_TONES,
+  SOUND_INSTANT_MAX_BYTES,
   SOUND_INSTANT_MAX_MS,
   SOUND_MAX_BYTES,
   SOUND_MAX_COUNT,
@@ -135,6 +136,14 @@ describe('soundFileProblem', () => {
     expect(soundFileProblem({ name: 'a.m4a', size: 10 }, SOUND_MAX_DURATION_MS + 1)).toBe('duration')
     expect(soundFileProblem({ name: 'a.aac', size: 10 }, 0)).toBe('duration')
     expect(soundFileProblem({ name: 'a.aac', size: 10 }, Number.NaN)).toBe('duration')
+  })
+
+  it('un efecto (hasta 30 s) no pesa más de 10 MB; uno largo sí, y sin duración aún no se sabe', () => {
+    expect(SOUND_INSTANT_MAX_BYTES).toBe(10 * 1024 * 1024)
+    expect(soundFileProblem({ name: 'a.wav', size: SOUND_INSTANT_MAX_BYTES }, SOUND_INSTANT_MAX_MS)).toBeNull()
+    expect(soundFileProblem({ name: 'a.wav', size: SOUND_INSTANT_MAX_BYTES + 1 }, SOUND_INSTANT_MAX_MS)).toBe('instantSize')
+    expect(soundFileProblem({ name: 'a.wav', size: SOUND_INSTANT_MAX_BYTES + 1 }, SOUND_INSTANT_MAX_MS + 1)).toBeNull()
+    expect(soundFileProblem({ name: 'a.wav', size: SOUND_INSTANT_MAX_BYTES + 1 })).toBeNull()
   })
 })
 

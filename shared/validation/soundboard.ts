@@ -6,6 +6,7 @@ import {
   SOUND_CATEGORY_MAX,
   SOUND_CATEGORY_TONES,
   SOUND_EXTENSIONS,
+  SOUND_INSTANT_MAX_BYTES,
   SOUND_INSTANT_MAX_MS,
   SOUND_MAX_BYTES,
   SOUND_MAX_DURATION_MS,
@@ -102,13 +103,17 @@ export function isLongSound(durationMs: number): boolean {
   return durationMs > SOUND_INSTANT_MAX_MS
 }
 
-export type SoundFileProblem = 'type' | 'size' | 'duration'
+export type SoundFileProblem = 'type' | 'size' | 'duration' | 'instantSize'
 
-/** Qué impide usar un audio en el panel, o `null`. Sin duración (aún no se midió) solo revisa tipo y tamaño. */
+/**
+ * Qué impide usar un audio en el panel, o `null`. Sin duración (aún no se midió) solo revisa tipo y tamaño. Un efecto
+ * (hasta 30 s, se decodifica entero) tiene su propio tope de tamaño; el servidor lo repite al registrar.
+ */
 export function soundFileProblem(file: { name: string, size: number }, durationMs?: number | null): SoundFileProblem | null {
   if (!(SOUND_EXTENSIONS as readonly string[]).includes(getExtension(file.name))) return 'type'
   if (file.size <= 0 || file.size > SOUND_MAX_BYTES) return 'size'
   if (durationMs != null && (!(durationMs > 0) || durationMs > SOUND_MAX_DURATION_MS)) return 'duration'
+  if (durationMs != null && !isLongSound(durationMs) && file.size > SOUND_INSTANT_MAX_BYTES) return 'instantSize'
   return null
 }
 
@@ -116,6 +121,7 @@ export const SOUND_FILE_PROBLEM_MESSAGES: Record<SoundFileProblem, string> = {
   type: SOUNDBOARD_MESSAGES.fileType,
   size: SOUNDBOARD_MESSAGES.fileSize,
   duration: SOUNDBOARD_MESSAGES.fileDuration,
+  instantSize: SOUNDBOARD_MESSAGES.fileInstantSize,
 }
 
 export const soundName = () => str({ max: SOUND_NAME_MAX })

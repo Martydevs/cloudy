@@ -3,7 +3,7 @@
 // packs (permisos de autor o admin, conteo sin sonidos en la papelera, tope por pack).
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QueryBuilder } from 'drizzle-orm/pg-core'
-import { SOUNDBOARD_MESSAGES, SOUND_MAX_COUNT, SOUND_PACK_MAX_SOUNDS } from '../../shared/constants/soundboard'
+import { SOUNDBOARD_MESSAGES, SOUND_INSTANT_MAX_BYTES, SOUND_MAX_BYTES, SOUND_MAX_COUNT, SOUND_PACK_MAX_SOUNDS } from '../../shared/constants/soundboard'
 import { authAs, created, expectGuarded, expectStatus, installNitro, loadHandler, makeEvent, sqlText, UUID, UUID2 } from './helpers/nitro'
 import { canDeleteSound, listSoundsQuery, soundDetailQuery, toSound } from '../../server/utils/sounds'
 import { canManageSoundPack, listSoundPacksQuery, toSoundPack } from '../../server/utils/sound-collections'
@@ -161,6 +161,22 @@ describe('POST /api/soundboard/sonidos', () => {
     ]) expect(insert).toContain(piece)
     expect(insert).toContain('"Juegos"')
     expect(insert).toContain(String(SOUND_MAX_COUNT))
+  })
+
+  it('el tope de tamaño depende de la duración informada: 10 MB para un efecto (se decodifica entero), 250 MB para uno largo', async () => {
+    const handler = await loadHandler('api/soundboard/sonidos/index.post.ts')
+    const params = async (durationMs: number) => {
+      const fake = installNitro([[], { rows: [{ id: UUID, created_at: created, extension: 'mp3' }] }])
+      await handler(makeEvent({ body: body({ durationMs }) }))
+      const text = sqlText(fake.db.execute.mock.calls[0]![0])
+      return JSON.parse(text.slice(text.lastIndexOf(' [') + 1)) as unknown[]
+    }
+    const short = await params(30_000)
+    expect(short).toContain(SOUND_INSTANT_MAX_BYTES)
+    expect(short).not.toContain(SOUND_MAX_BYTES)
+    const long = await params(30_001)
+    expect(long).toContain(SOUND_MAX_BYTES)
+    expect(long).not.toContain(SOUND_INSTANT_MAX_BYTES)
   })
 
   it('409 sound_invalid si el archivo no sirve (ajeno, fuera de la carpeta, no listo, no audio o ya usado)', async () => {

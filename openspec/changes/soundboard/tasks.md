@@ -172,6 +172,15 @@
       card → page, details, real playback advances, seek, download link, add to pack, background → tray on `/archivos`,
       close); `routes-guard.spec.ts` covers `/soundboard/<uuid>`.
       Verify: the specs are green against the isolated test branch.
+- [x] 8.9 Code-review fixes (2026-12-07, review of `d12cea0`):
+      (a) `useLongPlayer`: the seek pending for a load lives in the engine (`pendingSeek`, one `loadedmetadata` listener), so a
+      failed load no longer leaves a `once` listener that made the next track start mid-way.
+      (b) `api-errors.ts` calls `closeLongPlayer()` on 401 and on a 403 by account status (login and `/pendiente` have no tray).
+      (c) `SOUND_INSTANT_MAX_BYTES` (10 MB): a sound of up to 30 s must fit it, in `soundFileProblem` (`instantSize`) and in
+      `registerSound` (409 `sound_invalid`), because the browser reports the duration and effects are decoded whole.
+      (d) `useSoundBatchUpload.cancel()` + «Cancelar subida» in the dialog; leaving the page aborts PUTs in progress.
+      Verify: `useLongPlayer.spec.ts`, `composables.spec.ts`, `validation-soundboard.spec.ts`, `api-soundboard.spec.ts`,
+      `SoundUploadDialog.spec.ts`.
 - [ ] 8.7 Gates: `bun run typecheck`, `test:unit`, `test:nuxt`, `test:coverage`, `test:e2e`, `build`, `bun run analyze`
       (`/soundboard/[id]` and the tray stay out of the entry chunk; 250 KB per route), `openspec validate soundboard --strict`.
       2026-12-07: typecheck, unit (1678), nuxt (1430+), coverage (3108 tests; 96.83 / 92.55 / 94.86 / 97.8 %), build and analyze

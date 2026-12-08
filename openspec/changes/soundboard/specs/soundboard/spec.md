@@ -65,6 +65,16 @@ SHALL store each uploaded audio as a normal file in a «Soundboard» folder in t
 - **THEN** the dialog offers to retry registration without uploading again, and removing the row or closing the dialog
   sends its unregistered audio to the trash
 
+#### Scenario: Cancelling a send
+- **WHEN** the member activates «Cancelar subida» while a batch is being sent
+- **THEN** no further row starts, the uploads in progress are aborted and release their reservations, and an audio that
+  had already arrived finishes being saved
+- **AND** the dialog stays open, says the send was cancelled and leaves the unsent rows ready to send again
+
+#### Scenario: Leaving during a send
+- **WHEN** the member leaves the page while a row is uploading
+- **THEN** that upload is aborted and its reservation released
+
 #### Scenario: Reusing an existing category
 - **WHEN** the typed category matches an existing one ignoring case and accents
 - **THEN** the sound is stored under the existing spelling, and the category field suggests the existing categories while typing
@@ -264,6 +274,11 @@ in the drive SHALL be accepted up to 250 MB; every other file type SHALL keep th
 - **WHEN** a member selects an audio longer than 2 hours or heavier than 250 MB
 - **THEN** the row says so and is not sent, and a direct request with such a duration or size is answered 422 or 413
 
+#### Scenario: A heavy file registered as an effect
+- **WHEN** an audio of up to 30 seconds weighs more than 10 MB
+- **THEN** the row says so and is not sent, and a direct request to register such a file with a duration of up to 30
+  seconds is answered 409 `sound_invalid`
+
 #### Scenario: Other files in the drive
 - **WHEN** a member uploads a 120 MB video, or a 240 MB audio, to any drive folder
 - **THEN** the video is refused for exceeding 100 MB and the audio is accepted
@@ -331,7 +346,8 @@ plano».
 ### Requirement: The long track keeps playing across the app
 The system SHALL keep the player's track playing while the member moves between dashboard pages, SHALL show it in a
 mini-player on every dashboard page except the track's own page, and SHALL stop it only when the member closes the
-mini-player or signs out. Opening another long sound SHALL replace the current one.
+mini-player, signs out, or the session ends (expired session or an account that is no longer active). Opening another
+long sound SHALL replace the current one, starting from its beginning.
 
 #### Scenario: Moving around
 - **WHEN** a long sound plays and the member opens Archivos and then the calendar
@@ -348,6 +364,14 @@ mini-player or signs out. Opening another long sound SHALL replace the current o
 #### Scenario: Signing out
 - **WHEN** the member signs out while a long sound plays
 - **THEN** the sound stops
+
+#### Scenario: The session ends
+- **WHEN** a request is answered 401, or 403 because the account is pending, disabled or removed, while a long sound plays
+- **THEN** the sound stops before the member is taken to the sign-in or pending page, which have no mini-player
+
+#### Scenario: Another sound after a failed one
+- **WHEN** a sound failed to load while resuming at a position and the member opens another long sound
+- **THEN** the other sound starts from its beginning
 
 #### Scenario: Stacked with other trays
 - **WHEN** the mini-player, a download tray and a selection bar are open on a 360 px screen

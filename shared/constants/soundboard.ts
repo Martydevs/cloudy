@@ -14,6 +14,11 @@ export const SOUND_MAX_DURATION_MS = 7_200_000
  * «largo»: nunca se precarga y se escucha en su página (`/soundboard/<id>`), que lo transmite sin bajarlo entero.
  */
 export const SOUND_INSTANT_MAX_MS = 30_000
+/**
+ * 10 MB para un efecto (hasta 30 s): 30 s de WAV estéreo a 48 kHz y 24 bits pesan 8,6 MB. La duración la informa el
+ * navegador; sin este tope, un audio enorme registrado como «corto» se decodificaría entero en cada equipo que abra el panel.
+ */
+export const SOUND_INSTANT_MAX_BYTES = 10_485_760
 /** Segundos que saltan «Retroceder» y «Adelantar» en el reproductor. */
 export const SOUND_PLAYER_SKIP_S = 15
 /** Volumen del reproductor de sonidos largos la primera vez (0–1); es aparte del volumen global de los efectos. */
@@ -64,6 +69,7 @@ export const SOUNDBOARD_MESSAGES = {
   fileType: 'Elige un audio MP3, WAV, M4A, AAC u OGG.',
   fileSize: 'El audio pesa más de 250 MB. Recórtalo o elige otro.',
   fileDuration: 'El audio dura más de 2 horas. Recórtalo o elige otro.',
+  fileInstantSize: 'Un sonido de hasta 30 segundos no puede pesar más de 10 MB. Guárdalo como MP3 o elige otro.',
   fileUnreadable: 'No pudimos leer ese audio. Prueba con otro archivo.',
   soundInvalid: 'Ese audio ya no sirve para el panel. Súbelo de nuevo.',
   soundboardFull: `El panel ya tiene ${SOUND_MAX_COUNT} sonidos. Elimina alguno antes de subir otro.`,

@@ -484,7 +484,7 @@ Never print or commit their values.
   file** in a root folder «Soundboard» found by `folders.system_key = 'soundboard'` (partial unique index over live folders; `ensureSoundboardFolder`,
   `POST /api/soundboard/carpeta`, creates it on first use or when the old one is in the trash, ` (2)` on a taken name). Upload = the normal flow
   (`/api/uploads` → PUT → `complete` with `source: 'soundboard'`, which tags the `file.upload` activity, no new enum value) and then
-  `POST /api/soundboard/sonidos`: `registerSound` checks in **one `INSERT … SELECT`** that the file is ready, `category = 'audio'`, ≤ `SOUND_MAX_BYTES` (250 MB), in the
+  `POST /api/soundboard/sonidos`: `registerSound` checks in **one `INSERT … SELECT`** that the file is ready, `category = 'audio'`, ≤ `SOUND_MAX_BYTES` (250 MB; ≤ `SOUND_INSTANT_MAX_BYTES` = 10 MB when the reported duration is up to 30 s, because the browser reports the duration and an effect is decoded whole on every device; `soundFileProblem` says `instantSize` first), in the
   current Soundboard folder, uploaded by the caller, not already a sound, and that the team has < `SOUND_MAX_COUNT` (300) visible sounds; nothing
   written → one count tells **409 `soundboard_full`** from **409 `sound_invalid`**. The category reuses the stored spelling of one with the same
   `categoryKey` (case and accents ignored; `shared/validation/soundboard.ts`). `SoundUploadDialog` (lazy) takes a **batch** of up to
@@ -501,7 +501,8 @@ Never print or commit their values.
   trashed. A row retries a failed registration **without re-uploading**, and its uploaded audio is trashed when the row is removed, the dialog is
   closed or the server answers one of those 409s. Each success toasts; the page gets a send's new sounds **together** when the send ends
   (`uploaded: Sound[]` → `useSounds().added(sounds)`, one list update and one refetch), and the dialog closes once every row is saved (a failed or
-  unsendable row keeps it open). A row shows a circular indicator at its bottom right while it is read or saved (spinner) or uploaded (`radial-progress` with the %). **Deleting = trashing the drive file**: `POST /api/soundboard/sonidos/papelera`
+  unsendable row keeps it open). While a send runs the dialog cannot be closed, but its «Cerrar» button becomes **«Cancelar subida»** (`cancel()`): no further row starts, PUTs in
+  progress are aborted (reservation released, row back to ready) and an audio that already arrived finishes being saved; leaving the page aborts the PUTs too. A row shows a circular indicator at its bottom right while it is read or saved (spinner) or uploaded (`radial-progress` with the %). **Deleting = trashing the drive file**: `POST /api/soundboard/sonidos/papelera`
   (≤ 100 ids, author or `sounds.moderate` = admin, `trashFileOps` in one `db.batch`, `{ trashed, skipped }`); every read joins `files` visible, so a
   trashed sound disappears from the grid, favorites, packs and the calendar and comes back when the file is restored from Papelera; the purge removes
   the rows by cascade (no cron step, no code that hard-deletes sounds). Favorites: `PUT`/`DELETE …/sonidos/:id/favorito`, idempotent, `isFavorite` by
@@ -542,9 +543,9 @@ Never print or commit their values.
   **Long-player engine** (`useLongPlayer`): a module singleton created in the browser on first play: one detached `new Audio()` plus a **detached
   `effectScope(true)`** running `useMediaControls`, so playback survives page and layout changes (`AppShell` remounts between dashboard and calendar).
   The track lives there too (never written on the server); Media Session (name, «Cloudy», play / pause / ±15 s / seek) and `closeLongPlayer()` on
-  sign-out (`useAuthClient().signOut`) need no Nuxt context. Actions call the element directly (`play()` inside the click, for iOS). Source =
+  sign-out (`useAuthClient().signOut`) and on a lost session (`plugins/api-errors.ts`: 401, or 403 by account status; login and `/pendiente` have no tray) need no Nuxt context. Actions call the element directly (`play()` inside the click, for iOS). Source =
   `/api/files/<fileId>/content?stream=1`: presigned for 3 h and `Cache-Control: no-store` (the browser keeps the URL for `Range` requests; a reload
-  must get a new one). One automatic recovery per opening (reload, same position, resume), then the error with «Reintentar». Effects' global pause /
+  must get a new one). One automatic recovery per opening (reload, same position, resume), then the error with «Reintentar»; the position to resume is the engine's `pendingSeek`, applied by one `loadedmetadata` listener (never a `once` listener per load: a failed load would leave it for the next track). Effects' global pause /
   stop / volume never touch it. **Mini-player** `SoundMiniPlayer` (`LazySoundMiniPlayer v-if` in `AppShell`: a track is loaded and the route is not
   its page): the **top** tray of the bottom stack (above the YouTube and Canciones trays; `lg:bottom-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+1rem)]`),
   publishes `--audio-tray-h`, which the four selection bars and `<main>`'s padding add. Component tests stub `Audio` with `vi.stubGlobal` and call

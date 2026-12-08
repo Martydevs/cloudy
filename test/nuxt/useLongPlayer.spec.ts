@@ -44,6 +44,8 @@ class FakeAudio extends EventTarget {
 
   set src(value: string) {
     this.attrs.set('src', value)
+    // Como el elemento real: una carga nueva empieza desde el principio.
+    this.time = 0
     this.paused = true
     this.ended = false
     this.loads++
@@ -258,6 +260,21 @@ describe('useLongPlayer', () => {
     // Tras «Reintentar» hay otra recuperación automática.
     el().fail()
     expect(el().loads).toBe(4)
+  })
+
+  it('un salto pendiente de una carga fallida no pasa a la pista que se abre después', async () => {
+    const { player } = await setup()
+    player.open(sermon, { autoplay: true })
+    el().metadata(5_400)
+    player.seek(1_200_000)
+    // La recuperación (que saltaría a 20:00) también falla, sin llegar a los metadatos.
+    el().fail()
+    el().fail()
+    expect(player.status.value).toBe('error')
+
+    player.open(rehearsal, { autoplay: true })
+    el().metadata(600)
+    expect(el().currentTime).toBe(0)
   })
 
   it('con error, reproducir es reintentar', async () => {

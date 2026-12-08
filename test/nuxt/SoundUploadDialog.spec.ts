@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import type { VueWrapper } from '@vue/test-utils'
 import { readBody } from 'h3'
-import { SOUND_MAX_BYTES, SOUND_MEASURE_CONCURRENCY, SOUND_UPLOAD_BATCH_MAX, SOUND_UPLOAD_CONCURRENCY } from '#shared/constants/soundboard'
+import { SOUND_INSTANT_MAX_BYTES, SOUND_MAX_BYTES, SOUND_MEASURE_CONCURRENCY, SOUND_UPLOAD_BATCH_MAX, SOUND_UPLOAD_CONCURRENCY } from '#shared/constants/soundboard'
 import SoundUploadDialog from '~/components/soundboard/SoundUploadDialog.vue'
+import { UploadAbort } from '~/utils/upload-put'
 import { calls, failFromServer, failWith, flush, mockApi, resetCalls } from './helpers/api'
 import { sound, toasts } from './soundboard-fixtures'
 
@@ -144,6 +145,15 @@ describe('SoundUploadDialog — preparar el lote', () => {
     expect(measure).toHaveBeenCalledTimes(2)
     await submit(wrapper)
     expect(calls).toHaveLength(0)
+  })
+
+  it('un audio de hasta 30 segundos que pesa más de 10 MB no se envía; uno largo del mismo peso sí', async () => {
+    const wrapper = await mount()
+    measure.mockResolvedValueOnce(30_000).mockResolvedValueOnce(30_001)
+    await choose(wrapper, audio('efecto.wav', SOUND_INSTANT_MAX_BYTES + 1), audio('ensayo.wav', SOUND_INSTANT_MAX_BYTES + 1))
+    const [effect, long] = rows(wrapper)
+    expect(effect!.get('[role="alert"]').text()).toBe('Un sonido de hasta 30 segundos no puede pesar más de 10 MB. Guárdalo como MP3 o elige otro.')
+    expect(long!.find('[role="alert"]').exists()).toBe(false)
   })
 
   it('marca los nombres y categorías inválidos de su fila y sube las demás', async () => {
@@ -471,6 +481,70 @@ describe('SoundUploadDialog — envío, reintentos y limpieza', () => {
     expect(deletions()).toEqual([])
     expect(posts('/api/uploads')).toHaveLength(2)
     expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('«Cancelar subida» aborta las subidas a medias, libera sus reservas, no empieza más filas y deja la lista para enviarla otra vez', async () => {
+    const xhrs: { abort: ReturnType<typeof vi.fn> }[] = []
+    put.mockImplementation((_url, _body, _headers, _progress, register) => new Promise<void>((_resolve, reject) => {
+      const xhr = { abort: vi.fn(() => reject(new UploadAbort())) }
+      xhrs.push(xhr)
+      register?.(xhr as unknown as XMLHttpRequest)
+    }))
+    for (const id of ['file-4', 'file-5', 'file-6', 'file-7']) mockApi('POST', `/api/uploads/${id}/complete`, { id })
+    const wrapper = await mount()
+    await choose(wrapper, audio('uno.mp3'), audio('dos.mp3'), audio('tres.mp3'), audio('cuatro.mp3'))
+    await rows(wrapper)[0]!.get(categoryInput).setValue('Juegos')
+    const footer = () => wrapper.findAll('button[type="button"]').find(button => ['Cerrar', 'Cancelar subida', 'Cancelando…'].includes(button.text()))!
+    expect(footer().text()).toBe('Cerrar')
+
+    await submit(wrapper)
+    expect(xhrs).toHaveLength(SOUND_UPLOAD_CONCURRENCY)
+    expect(footer().text()).toBe('Cancelar subida')
+    // Escape no cierra ni cancela a medias: solo el botón.
+    await wrapper.get('dialog').trigger('cancel')
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(xhrs.every(xhr => xhr.abort.mock.calls.length === 0)).toBe(true)
+
+    await footer().trigger('click')
+    await flush(20)
+    expect(xhrs.every(xhr => xhr.abort.mock.calls.length === 1)).toBe(true)
+    expect(deletions().sort()).toEqual(['/api/uploads/file-1', '/api/uploads/file-2', '/api/uploads/file-3'])
+    // La cuarta fila nunca empezó y nada se registró.
+    expect(posts('/api/uploads')).toHaveLength(SOUND_UPLOAD_CONCURRENCY)
+    expect(posts(registration)).toHaveLength(0)
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(footer().text()).toBe('Cerrar')
+    expect(wrapper.findAll('[role="alert"]').map(alert => alert.text())).toEqual([
+      'Cancelaste la subida. Los audios que ya habían llegado se guardaron; los demás siguen en la lista para subirlos cuando quieras.',
+    ])
+    expect(rows(wrapper)).toHaveLength(4)
+    expect(wrapper.findAll('[data-indicator]')).toHaveLength(0)
+
+    // Las mismas filas se pueden enviar de nuevo.
+    put.mockReset()
+    put.mockResolvedValue(undefined)
+    await submit(wrapper)
+    expect(posts(registration).map(call => call.body)).toMatchObject([{ fileId: 'file-4' }, { fileId: 'file-5' }, { fileId: 'file-6' }, { fileId: 'file-7' }])
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('al salir de la página aborta la subida a medias y libera su reserva', async () => {
+    const abort = vi.fn()
+    put.mockImplementationOnce((_url, _body, _headers, _progress, register) => new Promise<void>((_resolve, reject) => {
+      abort.mockImplementation(() => reject(new UploadAbort()))
+      register?.({ abort } as unknown as XMLHttpRequest)
+    }))
+    const wrapper = await mount()
+    await choose(wrapper, audio())
+    await rows(wrapper)[0]!.get(categoryInput).setValue('Juegos')
+    await submit(wrapper)
+
+    wrapper.unmount()
+    mounted = null
+    await flush(20)
+    expect(abort).toHaveBeenCalledOnce()
+    expect(posts(registration)).toHaveLength(0)
+    expect(deletions()).toEqual(['/api/uploads/file-1'])
   })
 
   it('limpia un audio cuya subida termina después de salir de la página', async () => {

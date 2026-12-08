@@ -3,6 +3,8 @@
 // progreso y resultado. La lógica del lote vive en `useSoundBatchUpload`; aquí solo la lista, el foco y abrir / cerrar.
 // Al terminar un envío, los sonidos nuevos llegan juntos a la página (`uploaded`, una sola vez) y, si todas las filas
 // quedaron guardadas, el diálogo se cierra; si alguna falló o no se pudo enviar, sigue abierto con su resultado.
+// Mientras se envía no se puede cerrar (ni con Escape), pero el botón «Cerrar» pasa a ser «Cancelar subida»: los audios
+// pueden pesar 250 MB y nadie debe quedar atrapado hasta que terminen.
 // Se carga diferido (`LazySoundUploadDialog`).
 import { SOUND_ACCEPT, SOUND_UPLOAD_BATCH_MAX } from '#shared/constants/soundboard'
 import type { Sound } from '#shared/types/api'
@@ -19,7 +21,7 @@ const closeButton = useTemplateRef<HTMLButtonElement>('closeButton')
 const uid = useId()
 const rowPrefix = (id: number) => `${uid}-row-${id}`
 
-const { items, busy, notice, canSubmit, listFull, add, remove: removeItem, clear, submit: submitItems, editCategory } = useSoundBatchUpload()
+const { items, busy, canceling, notice, canSubmit, listFull, add, remove: removeItem, clear, submit: submitItems, cancel, editCategory } = useSoundBatchUpload()
 
 function pick(event: Event) {
   const input = event.target as HTMLInputElement
@@ -119,7 +121,10 @@ function close() {
       </ul>
 
       <div class="flex shrink-0 flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <button ref="closeButton" type="button" class="btn" :disabled="busy" @click="close">{{ m.close }}</button>
+        <!-- Un solo botón (no dos con `v-if`): conserva el foco al pasar de «Cerrar» a «Cancelar subida» y de vuelta. -->
+        <button ref="closeButton" type="button" class="btn" :disabled="canceling" @click="busy ? cancel() : close()">
+          {{ canceling ? m.canceling : busy ? m.cancel : m.close }}
+        </button>
         <button type="submit" class="btn btn-primary" :disabled="busy || !canSubmit">
           <span v-if="busy" class="loading loading-spinner motion-reduce:animate-none" aria-hidden="true" />
           <Icon v-else name="lucide:upload" class="size-4" aria-hidden="true" />

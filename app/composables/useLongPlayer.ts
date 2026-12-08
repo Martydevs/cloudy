@@ -38,6 +38,8 @@ interface Engine {
   wanted: ShallowRef<boolean>
   failed: ShallowRef<boolean>
   recoveries: number
+  /** Segundos a los que saltar cuando lleguen los metadatos de la carga en curso (0 = desde el principio). */
+  pendingSeek: number
 }
 
 const engine = shallowRef<Engine | null>(null)
@@ -77,9 +79,16 @@ function createEngine(): Engine {
       wanted.value = false
     })
     useEventListener(el, 'error', onError)
+    // Un solo oyente para el salto pendiente: cada carga lo reemplaza, así una carga fallida no deja el suyo a la siguiente.
+    useEventListener(el, 'loadedmetadata', () => {
+      const current = engine.value
+      if (!current || current.pendingSeek <= 0) return
+      el.currentTime = current.pendingSeek
+      current.pendingSeek = 0
+    })
     return { currentTime, duration, playing, wanted, failed }
   })!
-  return { el, scope, recoveries: 0, ...parts }
+  return { el, scope, recoveries: 0, pendingSeek: 0, ...parts }
 }
 
 function ensureEngine(): Engine {
@@ -90,7 +99,7 @@ function ensureEngine(): Engine {
 /** Carga la fuente y, si se pide, salta a `at` (segundos) cuando ya se conocen los metadatos. */
 function load(current: Engine, fileId: string, at = 0) {
   current.failed.value = false
-  if (at > 0) current.el.addEventListener('loadedmetadata', () => { current.el.currentTime = at }, { once: true })
+  current.pendingSeek = at
   current.el.src = streamUrl(fileId)
 }
 

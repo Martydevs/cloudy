@@ -6,13 +6,13 @@ import { randomUUID } from 'node:crypto'
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { createError } from 'h3'
-import { SOUNDBOARD_FOLDER_KEY, SOUNDBOARD_FOLDER_NAME, SOUNDBOARD_MESSAGES, SOUND_MAX_BYTES, SOUND_MAX_COUNT } from '#shared/constants/soundboard'
+import { SOUNDBOARD_FOLDER_KEY, SOUNDBOARD_FOLDER_NAME, SOUNDBOARD_MESSAGES, SOUND_INSTANT_MAX_BYTES, SOUND_MAX_BYTES, SOUND_MAX_COUNT } from '#shared/constants/soundboard'
 import type { SoundErrorCode } from '#shared/constants/soundboard'
 import type { Role } from '#shared/permissions'
 import { can } from '#shared/permissions'
 import type { Sound, SoundDetail, SoundTrashResult } from '#shared/types/api'
 import type { SoundInput } from '#shared/validation/soundboard'
-import { resolveCategory } from '#shared/validation/soundboard'
+import { isLongSound, resolveCategory } from '#shared/validation/soundboard'
 import { files, folders, profiles, soundFavorites, sounds } from '../db/schema'
 import type { Actor } from './activity'
 import { activityInsert } from './activity'
@@ -150,7 +150,8 @@ export async function getSound(id: string, userId: string): Promise<SoundDetail>
 
 /**
  * Registra un sonido cuyo audio ya se subió al drive. En una sola sentencia comprueba que el archivo esté listo, sea
- * audio de hasta `SOUND_MAX_BYTES` (250 MB), esté en la carpeta «Soundboard» actual, lo haya subido quien registra y no sea ya otro sonido, y
+ * audio de hasta `SOUND_MAX_BYTES` (250 MB; `SOUND_INSTANT_MAX_BYTES`, 10 MB, si se registra como efecto de hasta 30 s: la
+ * duración la informa el navegador y un efecto se decodifica entero en cada equipo), esté en la carpeta «Soundboard» actual, lo haya subido quien registra y no sea ya otro sonido, y
  * que el equipo tenga menos de `SOUND_MAX_COUNT` sonidos. Si no se escribió nada, una lectura dice por qué: `409
  * soundboard_full` o `409 sound_invalid`. La categoría reutiliza la escritura de una existente con la misma clave.
  */
@@ -159,6 +160,7 @@ export async function registerSound(input: SoundInput, actor: Actor & { status: 
   const existing = await db.select({ category: sounds.category }).from(sounds).groupBy(sounds.category)
   const category = resolveCategory(input.category, existing.map(row => row.category))
   const id = randomUUID()
+  const maxBytes = isLongSound(input.durationMs) ? SOUND_MAX_BYTES : SOUND_INSTANT_MAX_BYTES
   const result = await db.execute<{ id: string, created_at: string | Date, extension: string }>(sql`
     WITH inserted AS (
       INSERT INTO sounds (id, name, category, file_id, duration_ms, created_by)
@@ -167,7 +169,7 @@ export async function registerSound(input: SoundInput, actor: Actor & { status: 
         SELECT 1 FROM files f
         WHERE f.id = ${input.fileId}
           AND f.upload_status = 'ready' AND f.deleted_at IS NULL
-          AND f.category = 'audio' AND f.size_bytes <= ${SOUND_MAX_BYTES}
+          AND f.category = 'audio' AND f.size_bytes <= ${maxBytes}
           AND f.uploaded_by = ${actor.userId}
           AND f.folder_id = (SELECT id FROM folders WHERE system_key = ${SOUNDBOARD_FOLDER_KEY} AND deleted_at IS NULL LIMIT 1)
       )
