@@ -201,3 +201,96 @@
       global bar; «Cerrar» removes the tray; 0 console errors. Fixed on the way: the elapsed time read «30:18 de 1:00:00»;
       with a total of an hour or more it now reads `h:mm:ss` too (`formatSoundProgress`, «0:30:18 de 1:00:00»).
       QA data left on dev: the sound «QA Prédica or3gz» (category «QA Reproductor») and its audio in the «Soundboard» folder.
+
+## 9. Corrections after the frontend review (`SOUNDBOARD-FRONTEND-REVIEW.md`, 2026-12-08)
+
+The review was a source review. «Browser» below is Chromium (playwright-core) on the real pages with the whole API
+answered in the browser (`page.route`): no database, bucket or session was used. See design D15.
+
+- [x] 9.1 Cold effects: the engine starts the download of a non-preloaded `Howl` on the first play and keeps the pending
+      play itself (cancel before load never sounds). The howler fake no longer loads on `play()`.
+      Verify: `useSoundPlayer.spec.ts` («con el presupuesto agotado…», «tocar mientras carga cancela…», «volver a tocar un
+      sonido que sigue cargando no repite la descarga»). Browser: reproduced with the old engine (0 requests, card stuck on
+      «Cargando»); with the fix 1 request and it plays; cancel stays idle and the next tap plays with no second download.
+- [x] 9.2 Ambiguous registration: `registerSound` returns the caller's existing sound for the same file;
+      `POST /api/soundboard/sonidos/descartar` trashes an upload only if no sound uses it; the dialog uses it for every
+      cleanup and never deletes the file itself.
+      Verify: `api-soundboard.spec.ts` («repetir el alta…», the three «descartar» tests), `endpoint-guards.spec.ts`,
+      `architecture.spec.ts`, `SoundUploadDialog.spec.ts` (group «el registro se guardó pero su respuesta se perdió»:
+      retry, remove, close, leave, and a genuinely abandoned upload). Browser: retry → one sound, no discard; remove /
+      close → discard asked, nothing trashed, toast, one card.
+- [x] 9.3 Long-player recovery: attempts scope `play()` results, `pendingSeek` survives a failed load, own `playing` flag.
+      Verify: `useLongPlayer.spec.ts` («el rechazo tardío…», «si la recuperación falla antes de los metadatos…»).
+      Browser: the 0:00 restart was reproduced with the old resume rule and now resumes at 20 s; the late rejection could
+      not be reproduced in Chromium (its pending promise did not reject after the recovery started), so that guard rests
+      on the unit test.
+- [x] 9.4 Stopping a send (cancel, leave, board full) releases rows waiting for metadata, folder or ticket; no PUT starts
+      on a stopped send; removed rows never probe; an unreadable file found while sending focuses its file error.
+      Verify: `SoundUploadDialog.spec.ts` (group «detener un envío y lecturas de audio», six tests).
+- [x] 9.5 Switching long sounds uses the new sound's duration until its metadata arrives.
+      Verify: `useLongPlayer.spec.ts` («al cambiar de pista…»).
+- [x] 9.6 The mini-player hides only while the full player is mounted.
+      Verify: `SoundMiniPlayer.spec.ts` («si la página del sonido que suena responde 404 / 500…»). Browser: tray stays,
+      Pause receives the click and keyboard focus, «Cerrar» works.
+- [x] 9.7 «Reproducir en segundo plano» confirms on real playback.
+      Verify: `pages-soundboard-sound.spec.ts` (three tests). Browser: no toast while the source is held; one toast and
+      the navigation when it plays; error toast and no navigation when it fails.
+- [x] 9.8 Selections over 100: trash in batches after one confirmation; the pack dialog explains the limit.
+      Verify: `pages-soundboard.spec.ts` (group «más de 100 seleccionados»), `SoundPackDialog.spec.ts`. Browser: batches of
+      100 and 1, one toast; dialog warning with both actions disabled, at 360 and 1280 px.
+- [x] 9.9 Favorites are written one at a time per sound.
+      Verify: `pages-soundboard.spec.ts` (group «favoritos: dos toques seguidos»). Browser: PUT, then DELETE.
+- [x] 9.10 Layout: the Peticiones selection bar sits beside the trays from `lg`; the mini-player error has its own line and
+      a visible «Reintentar».
+      Verify: `PrayerSelectionBar.spec.ts`, `SoundMiniPlayer.spec.ts`. Browser at 1024, 1280 and 360 px: with the old class
+      «Generar imágenes» and «Limpiar» were under the tray at 1024 and 1280 px (hit test); now both receive clicks and
+      focus. Error message not clipped at 360 px (2 lines), «Reintentar» 127 × 45 px, no horizontal scroll.
+- [x] 9.11 Grid progress, profiled first (production build, 300 cards, one effect, 4 s window): main thread busy 2009 ms
+      (110 idle), 55 frames with the CPU throttled 4×. After (only the active card reads the progress; no width
+      transition on its `<progress>`): 228 ms (91 idle), 192 frames at 4×, 129 at 6× (was 21).
+      Verify: `SoundGrid.spec.ts`. What is left is the style recalculation of each 1 % step (daisyUI `:has()` rules
+      invalidate the document): not changed.
+- [x] 9.12 Oxlint (`bunx oxlint@1.50.0`, not installed): 0 warnings on the soundboard files.
+- [x] 9.14 Registration and discard of the same file take turns: `soundFileTurn` (row lock on the file) is the first
+      statement of the same `db.batch` as the deciding statement in `registerSound` and `discardSoundUpload`.
+      Verify: `test/db/soundboard-upload-race.spec.ts` (`bun run test:db`, needs `CLOUDY_DB_TEST_URL`): «gana el alta…»,
+      «gana el descarte…», «el turno es por archivo…»; `api-soundboard.spec.ts` checks the batch shape. Run 2026-12-08
+      against a throwaway local PostgreSQL 19 with migrations 0000–0021 (3 passed; without the lock the first two fail
+      with a registered sound whose audio is in the trash). Not run against a Neon branch or through the HTTP driver.
+- [x] 9.15 A cancelled send releases a row whose folder or ticket request is still pending (`unlessStopped`).
+      Verify: `SoundUploadDialog.spec.ts` («cancelar con la carpeta aún sin responder…», «cancelar con la firma aún sin
+      responder…»).
+- [x] 9.16 «Reproducir en segundo plano» drops its pending confirmation when the person leaves the page.
+      Verify: `pages-soundboard-sound.spec.ts` («si la persona sale de la página antes de que el audio suene…», «empezar a
+      navegar a otra página también cancela…»).
+- [x] 9.17 A pending favorite survives a list refresh; the stored value wins over a stale list response.
+      Verify: `pages-soundboard.spec.ts` («una recarga de la lista con el valor viejo…», «una lista pedida antes de la
+      escritura…»).
+      Browser, 9.15–9.17 (2026-12-08, headless Chromium on `bun run dev`, the whole API answered with `page.route`, entered
+      client-side from `/login`; 360 and 1280 px, both themes, 100 checks, all passed): the star survives a list refresh
+      during its write and a stale list after it, with no extra list request; the dialog unlocks with the folder or the
+      ticket still pending, a late folder asks for no ticket, a late ticket is released once during the next send and
+      never uploaded; leaving the sound page before the audio starts gives no toast and no redirect and the tray shows
+      it playing, and staying gives one toast and the board. No horizontal scroll, no console errors besides the injected
+      404s. Not checked in a browser: 9.14 (server only) and anything with real data or SSR of these pages.
+- [ ] 9.13 Gates. Done 2026-12-08: `bun run typecheck` passes; `test:unit` 85 files / 1690 tests; `test:coverage` 191
+      files, 3158 tests, 96.85 / 92.63 / 94.91 / 97.83 %; production build passes (built to a separate directory because
+      a dev server was running on `.nuxt`); `openspec validate soundboard --strict` valid.
+      **Not run: `bun run test:e2e`**: its setup migrates and truncates the test branch (it would apply the pending
+      `0021`) and its teardown deletes bucket objects, which this task was told not to do; e2e cases for 9.1–9.10 are
+      still to be written. It needs a person's go-ahead.
+      **Browser check with dev data, done 2026-12-08** (headless Chromium, the person's admin session, real server and
+      bucket, 360 and 1280 px, both themes): a batch of 7 audios of 29 s uploaded and registered in 14 s; the one left
+      outside the preload budget requested its audio on the first tap and played, and cancelling before it loaded
+      stayed idle; a registration whose response was dropped after the server saved it answered 201 with the same
+      sound on retry (one row, one card), and removing such a row answered `{ discarded: false, registered: true }`;
+      an upload that was never registered answered `{ discarded: true }` and no direct file delete was sent; two
+      quick taps on a star sent PUT and then DELETE (after the PUT answered) and stayed unstarred after a reload; the
+      60-minute sound sought to 20:00 with 206 `Range` answers, showed «0:20:00» with the error after the recovery
+      failed, resumed at 20:00 with «Reintentar» and paused; «Reproducir en segundo plano» toasted once when it
+      played; with its detail request answering 500 the tray stayed and Pause worked from the keyboard; the tray's
+      error at 360 px showed two unclipped lines and «Reintentar»; no horizontal scroll, no target under 44 px,
+      visible focus, Enter plays a card; console errors only from the injected failures.
+      **Not checked with real data**: the Peticiones selection bar beside the tray (dev has no approved requests; seen
+      only with the mocked API) and a selection over 100 (dev has 15 sounds).
+      QA data left on dev: 9 sounds in the category «QA rev k7x2» and one audio «QA rev k7x2 abandonado» in Papelera.

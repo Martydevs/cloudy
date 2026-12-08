@@ -65,11 +65,40 @@ SHALL store each uploaded audio as a normal file in a «Soundboard» folder in t
 - **THEN** the dialog offers to retry registration without uploading again, and removing the row or closing the dialog
   sends its unregistered audio to the trash
 
+#### Scenario: The registration was saved but its response was lost, then retried
+- **WHEN** the server saved the sound but the browser never received the answer, and the member retries the row
+- **THEN** the server answers with the sound it already saved for that file, the row is marked as saved, the sound shows
+  on the soundboard exactly once and no audio is sent to the trash
+
+#### Scenario: The registration was saved but its response was lost, then the row is abandoned
+- **WHEN** the server saved the sound but the browser never received the answer, and the member removes the row, closes
+  the dialog or leaves the page
+- **THEN** the audio is not sent to the trash, the member is told the sound had been saved and it shows on the soundboard
+  exactly once
+
+#### Scenario: An upload that never became a sound is abandoned
+- **WHEN** the audio arrived, no sound was registered for it and the member removes the row, closes the dialog or leaves
+  the page
+- **THEN** that audio is sent to the trash
+
+#### Scenario: A file that cannot be read is found while sending
+- **WHEN** a row's audio turns out to be unreadable (or over a limit) only after the member pressed «Subir sonidos»
+- **THEN** the row shows the file's error, nothing is requested for it and the focus moves to that error, not to a valid
+  field
+
+#### Scenario: Removing a row that is waiting to be read
+- **WHEN** a member removes a row whose audio is still waiting its turn to be read
+- **THEN** that audio is never opened and the next waiting row takes the turn
+
 #### Scenario: Cancelling a send
 - **WHEN** the member activates «Cancelar subida» while a batch is being sent
 - **THEN** no further row starts, the uploads in progress are aborted and release their reservations, and an audio that
   had already arrived finishes being saved
 - **AND** the dialog stays open, says the send was cancelled and leaves the unsent rows ready to send again
+
+#### Scenario: Cancelling while an audio is still being read
+- **WHEN** the member activates «Cancelar subida» while a row is still waiting for its audio to be read
+- **THEN** the dialog unlocks without waiting for that reading and without requesting the folder or an upload ticket
 
 #### Scenario: Leaving during a send
 - **WHEN** the member leaves the page while a row is uploading
@@ -94,6 +123,9 @@ SHALL store each uploaded audio as a normal file in a «Soundboard» folder in t
 - **THEN** the server refuses further registrations, the affected row shows a message to delete a sound first and the
   dialog sends its rejected audio to the trash
 - **AND** the dialog stops the batch without uploading the remaining rows and says why
+- **AND** a row that was still waiting for its audio to be read, for the folder or for its upload ticket does not start
+  its transfer: an unused reservation is released and the row stays ready to send again; an audio that had already
+  arrived is not undone by this
 
 #### Scenario: Too many files in one batch
 - **WHEN** a member selects more audio files than fit in one batch (20)
@@ -114,6 +146,19 @@ preloaded or played from its card: its card SHALL show a «Largo» badge and its
 #### Scenario: Playing a card
 - **WHEN** a member activates a card's play button
 - **THEN** the sound plays at the global volume and the card shows its pause button, a progress bar and «0:03 / 0:05»
+
+#### Scenario: First play of a sound that was not preloaded
+- **WHEN** a member activates the play button of a sound whose audio was not preloaded
+- **THEN** its audio is requested then, the card shows «Cargando» and the sound plays once when the audio is ready
+
+#### Scenario: Cancelling before the audio is ready
+- **WHEN** a member activates a card that shows «Cargando» again
+- **THEN** the card returns to idle, the sound does not play when its audio finishes loading, and the next activation
+  plays it without downloading the audio again
+
+#### Scenario: One sound playing on a full board
+- **WHEN** one sound plays on a board with 300 sounds
+- **THEN** only that sound's card updates its progress; the other cards and the grid are not redrawn for it
 
 #### Scenario: Two sounds together
 - **WHEN** a sound is playing and another card is activated
@@ -212,6 +257,11 @@ be visible to or change another's.
 - **WHEN** a member activates a card's star
 - **THEN** the star fills, `aria-pressed` is true and the sound appears under «Favoritos»
 
+#### Scenario: Two quick taps on a star
+- **WHEN** a member activates the same star twice before the first change was saved
+- **THEN** the changes are saved one after the other and, after reloading, the stored favorite equals the last state the
+  member chose
+
 #### Scenario: Favorites are personal
 - **WHEN** two members star different sounds
 - **THEN** each sees only their own stars
@@ -228,6 +278,11 @@ person may not delete SHALL be skipped and reported without failing the rest.
 #### Scenario: Deleting several
 - **WHEN** a member selects three of their own sounds and confirms «Eliminar»
 - **THEN** the three disappear, a toast confirms it and their audio is in the drive trash
+
+#### Scenario: Deleting more than 100 at once
+- **WHEN** a member selects 101 or more sounds and confirms «Eliminar» once
+- **THEN** the sounds are deleted in requests of at most 100, one message sums the result, and the sounds that were
+  skipped or not reached stay selected
 
 #### Scenario: Someone else's sound
 - **WHEN** an editor includes a sound uploaded by another person in a deletion
@@ -249,6 +304,10 @@ sounds. Sounds in the trash SHALL NOT be shown or counted in a pack.
 #### Scenario: Creating a pack from a selection
 - **WHEN** a member selects sounds and chooses «Agregar a pack», then names a new pack
 - **THEN** the pack is created with those sounds and appears in the packs row with its sound count
+
+#### Scenario: Adding more than 100 sounds to a pack
+- **WHEN** a member chooses «Agregar a pack» with more than 100 sounds selected
+- **THEN** the dialog explains the limit and how many to remove from the selection, and no request is sent
 
 #### Scenario: Opening a pack
 - **WHEN** a member opens a pack
@@ -323,6 +382,19 @@ Times of one hour or more SHALL read `h:mm:ss`.
 - **THEN** the player reloads it once by itself and continues from the same position; if it fails again it shows an error
   with «Reintentar»
 
+#### Scenario: Retrying after the reload also failed
+- **WHEN** a recording interrupted at 20:00 fails again while reloading, before its metadata arrives, and the member
+  activates «Reintentar»
+- **THEN** it resumes at 20:00, not at the beginning
+
+#### Scenario: A late result of the failed attempt
+- **WHEN** the automatic reload is already playing and the browser then reports that the earlier play request failed
+- **THEN** the player still shows the sound as playing and «Pausar» pauses it
+
+#### Scenario: Switching to another long sound
+- **WHEN** a 40-second sound is loaded and the member opens a 90-minute one whose metadata has not arrived yet
+- **THEN** the position control shows the new sound's duration and lets the member seek beyond 40 seconds
+
 ### Requirement: The player page offers actions
 The page SHALL offer an «Acciones» section with «Volver», «Descargar», «Agregar a un pack» and «Reproducir en segundo
 plano».
@@ -341,11 +413,17 @@ plano».
 
 #### Scenario: Background playback
 - **WHEN** the member activates «Reproducir en segundo plano»
-- **THEN** the sound plays (or keeps playing), a toast confirms it and `/soundboard` opens with the mini-player showing it
+- **THEN** the sound plays (or keeps playing) and, once it is actually playing, a toast confirms it once and
+  `/soundboard` opens with the mini-player showing it
+
+#### Scenario: Background playback does not start
+- **WHEN** the member activates «Reproducir en segundo plano» and the audio fails to start
+- **THEN** no success is announced, the member stays on the page with the player's error and «Reintentar», and a message
+  says the audio did not start
 
 ### Requirement: The long track keeps playing across the app
 The system SHALL keep the player's track playing while the member moves between dashboard pages, SHALL show it in a
-mini-player on every dashboard page except the track's own page, and SHALL stop it only when the member closes the
+mini-player on every dashboard page except while the track's full player is on screen, and SHALL stop it only when the member closes the
 mini-player, signs out, or the session ends (expired session or an account that is no longer active). Opening another
 long sound SHALL replace the current one, starting from its beginning.
 
@@ -356,6 +434,15 @@ long sound SHALL replace the current one, starting from its beginning.
 #### Scenario: Back to its page
 - **WHEN** the member activates the mini-player's «Abrir»
 - **THEN** the sound's page opens, the playback continues and the mini-player hides
+
+#### Scenario: The track's page fails to load
+- **WHEN** a long sound plays and its page is opened but answers 404 or an error
+- **THEN** the mini-player stays on screen and its play / pause and «Cerrar» keep working
+
+#### Scenario: The mini-player after the retries ran out
+- **WHEN** the track failed after its automatic reload and the mini-player is shown on a 360 px screen with a long title
+- **THEN** the whole recovery message is readable without truncation or hover, and a button labelled «Reintentar» loads
+  the audio again
 
 #### Scenario: Closing
 - **WHEN** the member activates «Cerrar» in the mini-player
@@ -377,6 +464,11 @@ long sound SHALL replace the current one, starting from its beginning.
 - **WHEN** the mini-player, a download tray and a selection bar are open on a 360 px screen
 - **THEN** they stack above the floating navigation bar without covering each other or the last content
 
+#### Scenario: Beside a selection bar on wide screens
+- **WHEN** the mini-player is open at 1024 px or wider and a selection bar appears (files, users, YouTube, songs, prayers
+  or sounds)
+- **THEN** the bar sits beside the mini-player and every button of the bar receives clicks and keyboard focus
+
 #### Scenario: Locked phone
 - **WHEN** the phone's screen locks while a long sound plays
 - **THEN** the system media controls show the sound's name and can pause, resume and skip 15 seconds
@@ -384,11 +476,24 @@ long sound SHALL replace the current one, starting from its beginning.
 ### Requirement: Soundboard endpoints validate and authorize on the server
 The system SHALL validate every soundboard request with the shared schemas and apply the session and role guard on the
 server. A request to register a sound SHALL be rejected unless the named file is a ready audio file in the Soundboard
-folder uploaded by the caller and not already used by another sound.
+folder uploaded by the caller and not already used by another sound. Registering the caller's own sound again SHALL return it
+unchanged. Discarding an upload SHALL trash it only if no sound uses it.
 
 #### Scenario: A file that does not belong
-- **WHEN** a request registers a file that is not ready, not audio, outside the Soundboard folder, uploaded by someone else, or already a sound
+- **WHEN** a request registers a file that is not ready, not audio, outside the Soundboard folder, uploaded by someone else, or already a sound of another person
 - **THEN** the server answers 409 and nothing is stored
+
+#### Scenario: The same registration twice
+- **WHEN** the caller registers a file that is already their own sound
+- **THEN** the server answers with that sound as it was saved, without creating another one, even when the board is full
+
+#### Scenario: Discarding an upload
+- **WHEN** the caller asks to discard an audio they uploaded that no sound uses
+- **THEN** the audio goes to the trash and the answer says so
+
+#### Scenario: Discarding an audio that is a sound
+- **WHEN** the caller asks to discard an audio that is already registered as a sound
+- **THEN** nothing changes and the answer says it is registered
 
 #### Scenario: Invalid fields
 - **WHEN** a request has an empty or over-long name or category

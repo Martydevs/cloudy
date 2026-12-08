@@ -46,6 +46,7 @@ bun run test:unit        # test/unit — pure logic
 bun run test:nuxt        # test/nuxt — components (happy-dom, loads .env.test)
 bun run test:e2e         # test/e2e — real browser against the test branch (.env.test)
 bun run test:coverage    # unit + nuxt with coverage thresholds
+bun run test:db          # test/db — regressions that need a real PostgreSQL; skipped unless CLOUDY_DB_TEST_URL is a disposable migrated database
 bun run db:generate      # new Drizzle migration from server/db/schema.ts
 bun run db:migrate       # development branch · db:migrate:test · db:migrate:prod
 bun run storage:setup    # bucket CORS, development · storage:setup:test · storage:setup:prod
@@ -498,15 +499,31 @@ Never print or commit their values.
   the remove button's slot kept with `invisible` once saved) so the fields line up across a row, and a saved card gets `border-primary`. Cards whose
   category the person has not typed (`categoryEdited`) copy the first card's category, also when added later; never while sending or once saved.
   A failed row never stops the others, except `soundboard_full`, which stops the batch so the remaining audios are not uploaded only to be
-  trashed. A row retries a failed registration **without re-uploading**, and its uploaded audio is trashed when the row is removed, the dialog is
-  closed or the server answers one of those 409s. Each success toasts; the page gets a send's new sounds **together** when the send ends
+  trashed. A row retries a failed registration **without re-uploading**, and its uploaded audio is discarded when the row is removed, the dialog is
+  closed, the page is left or the server answers one of those 409s. **A lost registration response is not a failed registration** (the server may have
+  saved it), so the browser never deletes that file itself: `registerSound` is idempotent for the caller (registering again a file that is already their
+  sound answers with that sound, before the 300 count) and every cleanup goes through `POST /api/soundboard/sonidos/descartar { fileId }`
+  (`discardSoundUpload`: one statement that trashes the file only if the caller uploaded it and no sound uses it, and answers `{ discarded, registered }`);
+  on `registered` the dialog toasts «… sí se había guardado» and refetches the list (`refreshNuxtData(SOUNDS_KEY)`). Never call `DELETE /api/files/:id` from the
+  upload flow. **Registering and discarding the same file take turns**: both run `soundFileTurn` (`SELECT 1 FROM files WHERE id = … FOR NO KEY UPDATE`) as the
+  **first statement of the same `db.batch`** as the statement that decides. An `EXISTS` in each statement is not mutual exclusion (both passed at once and left a
+  registered sound with its audio in the trash), and the lock must not move into the deciding statement: a statement that waits for a lock keeps the snapshot it
+  took before waiting; the next statement of a `READ COMMITTED` transaction takes a new one. The lock is the file's row, so other files never wait.
+  `test/db/soundboard-upload-race.spec.ts` (`bun run test:db`) runs both orderings on two real sessions behind a barrier transaction; it needs
+  `CLOUDY_DB_TEST_URL` (a disposable migrated database; it refuses the app's three env files' databases and the process's own `NUXT_DATABASE_URL`, pooled or direct, checked in `test/db/target.ts` before any connection and covered offline by `test/unit/db-test-target.spec.ts`; it deletes nothing and leaves rows tagged `race-<run>`). Stopping a send (cancel, leaving, or a full board) also releases rows still waiting for their audio to be read, the folder or the ticket
+  (`SubmitControl`: `halted()` is rechecked after every wait, so no PUT starts on a stopped send; the folder and ticket requests are awaited through
+  `unlessStopped`, so the row is released **while the request is still pending**: a late folder asks for no ticket, a late ticket releases its reservation once,
+  also when it arrives during the next send); a full board does not abort PUTs already running. A row
+  removed while its duration read is queued never opens an `<audio>`; an unreadable file found during a send focuses its file error (`file-error`), not a field. Each success toasts; the page gets a send's new sounds **together** when the send ends
   (`uploaded: Sound[]` → `useSounds().added(sounds)`, one list update and one refetch), and the dialog closes once every row is saved (a failed or
   unsendable row keeps it open). While a send runs the dialog cannot be closed, but its «Cerrar» button becomes **«Cancelar subida»** (`cancel()`): no further row starts, PUTs in
   progress are aborted (reservation released, row back to ready) and an audio that already arrived finishes being saved; leaving the page aborts the PUTs too. A row shows a circular indicator at its bottom right while it is read or saved (spinner) or uploaded (`radial-progress` with the %). **Deleting = trashing the drive file**: `POST /api/soundboard/sonidos/papelera`
   (≤ 100 ids, author or `sounds.moderate` = admin, `trashFileOps` in one `db.batch`, `{ trashed, skipped }`); every read joins `files` visible, so a
   trashed sound disappears from the grid, favorites, packs and the calendar and comes back when the file is restored from Papelera; the purge removes
-  the rows by cascade (no cron step, no code that hard-deletes sounds). Favorites: `PUT`/`DELETE …/sonidos/:id/favorito`, idempotent, `isFavorite` by
-  `EXISTS` for the caller only. Packs mirror song collections (`server/utils/sound-collections.ts`): any member creates and adds/removes sounds, author
+  the rows by cascade (no cron step, no code that hard-deletes sounds). The board holds 300 sounds and both id lists cap at 100: `useSounds().trash` sends
+  batches of `SOUND_TRASH_MAX` after one confirmation and sums the result, and `SoundPackDialog` explains the limit instead of sending more than
+  `SOUND_PACK_MAX_SOUNDS`. Favorites: `PUT`/`DELETE …/sonidos/:id/favorito`, idempotent, `isFavorite` by
+  `EXISTS` for the caller only; the browser writes them one at a time per sound (`favoriteWrites`), so quick taps cannot be stored out of order. Writes and the overlay belong to the account that tapped (`favoriteWrites` is keyed by user id + sound, the overlay state is `{ owner, shown }`): a write that finishes after another account signed in on the same tab sends nothing more, toasts nothing and never touches that account's list or overlay. The star on screen while a write is pending is an overlay (`useState(FAVORITE_OVERRIDES_KEY)`, applied in `useSounds().sounds`), not a patch of the `useFetch` data: a list refresh replaces that data and may carry the value from before the write. When the write ends, the stored value is written into the list and the overlay dropped; if a list request is in flight then (it started before the write ended), that waits for it first. No extra refresh. Packs mirror song collections (`server/utils/sound-collections.ts`): any member creates and adds/removes sounds, author
   or admin renames/deletes (403 otherwise; the UI hides the actions), `GET /api/soundboard/packs` returns each pack's visible `soundIds` (JSON, ≤ 100,
   `SOUND_PACK_MAX_SOUNDS` → 409 `pack_full`) so `?pack=<id>` filters in the browser. The list (`GET /api/soundboard/sonidos`) is **one unpaginated
   query** (≤ 300 rows) fetched with the SSR (`useFetch` key `soundboard-sounds`); chips («Todos», «Favoritos», categories), `?buscar=` and `?pack=` filter
@@ -517,8 +534,13 @@ Never print or commit their values.
   that the XHR follows to the bucket, `format` from the extension) and one instance per sound (the card toggles play / pause; sounds overlap).
   `useSoundPlayer` keeps UI state in `useState('soundboard-player')` and the handles in a module map; the page owns it (`{ owner: true }`: leaving the page
   stops and unloads everything). Preload after `onNuxtReady`: favorites, then the open pack, then what is visible, up to `SOUND_PRELOAD_BUDGET_MS`
-  (180 s of audio, about 10 MB decoded per 30 s); the rest loads on the first tap (card shows «Cargando», a second tap cancels). Progress is read with
-  `useRafFn` only while something plays. `SoundGlobalBar` is a compact bar in the header's top-right corner from `lg` (pinned `fixed` at the top centre of the content column once its header anchor scrolls under the top bar; `useIntersectionObserver`) and docked at the bottom above the floating bar below `lg` (publishes `--mobile-dock-h`, see Mobile navigation), with no visible title (region «Reproducción global»): Pause / Resume, Stop, volume, separator and «Subir sonido» (emits `upload`). Global Pause / Resume is **one** button: Pause while anything plays (remembers what it froze in
+  (180 s of audio, about 10 MB decoded per 30 s); the rest loads on the first tap (card shows «Cargando», a second tap cancels). **howler does not start a download on `play()`** when `preload` is false
+  (it only queues it), so the engine keeps the pending play itself: `play()` on an unloaded `Howl` calls `load()` once (howler's `load()` would repeat a
+  download in progress) and plays on `onload`; a `stop()` before that just drops the pending play (howler's queue would play for an instant first). The
+  howler fake of `useSoundPlayer.spec.ts` mirrors this: `play()` alone never loads. Progress is read with
+  `useRafFn` only while something plays, and **only the active card reads it**: `SoundGrid` passes `positionOf` (the function) to each `SoundCard`, never
+  `positionOf(id)`, or one effect re-renders the 300-card grid on every frame; the card's `<progress>` drops daisyUI's `inline-size` transition for the same
+  reason (it animated layout on every frame). Measured in a production build with 300 cards and one effect playing: main thread busy 2009 → 228 ms per 4 s (91 idle); with the CPU throttled 4×, 55 → 192 frames in 4 s. `SoundGlobalBar` is a compact bar in the header's top-right corner from `lg` (pinned `fixed` at the top centre of the content column once its header anchor scrolls under the top bar; `useIntersectionObserver`) and docked at the bottom above the floating bar below `lg` (publishes `--mobile-dock-h`, see Mobile navigation), with no visible title (region «Reproducción global»): Pause / Resume, Stop, volume, separator and «Subir sonido» (emits `upload`). Global Pause / Resume is **one** button: Pause while anything plays (remembers what it froze in
   `pausedByGlobal`), Resume otherwise (only that; disabled when there is nothing, with the reason «No hay sonidos sonando ni en pausa» as `sr-only`);
   Stop resets everything; the slider has no visible label (`aria-label` «Volumen global») and its percentage is an `aria-hidden` bubble over
   the thumb, shown only while dragging or with keyboard focus; the volume is `Howler.volume` stored in `useLocalStorage('soundboard-volume', 0.7,
@@ -545,9 +567,10 @@ Never print or commit their values.
   The track lives there too (never written on the server); Media Session (name, «Cloudy», play / pause / ±15 s / seek) and `closeLongPlayer()` on
   sign-out (`useAuthClient().signOut`) and on a lost session (`plugins/api-errors.ts`: 401, or 403 by account status; login and `/pendiente` have no tray) need no Nuxt context. Actions call the element directly (`play()` inside the click, for iOS). Source =
   `/api/files/<fileId>/content?stream=1`: presigned for 3 h and `Cache-Control: no-store` (the browser keeps the URL for `Range` requests; a reload
-  must get a new one). One automatic recovery per opening (reload, same position, resume), then the error with «Reintentar»; the position to resume is the engine's `pendingSeek`, applied by one `loadedmetadata` listener (never a `once` listener per load: a failed load would leave it for the next track). Effects' global pause /
-  stop / volume never touch it. **Mini-player** `SoundMiniPlayer` (`LazySoundMiniPlayer v-if` in `AppShell`: a track is loaded and the route is not
-  its page): the **top** tray of the bottom stack (above the YouTube and Canciones trays; `lg:bottom-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+1rem)]`),
+  must get a new one). One automatic recovery per opening (reload, same position, resume), then the error with «Reintentar»; the position to resume is the engine's `pendingSeek`, applied by one `loadedmetadata` listener (never a `once` listener per load: a failed load would leave it for the next track). `pendingSeek` **survives a failed load**: recovery and «Reintentar» resume from it (`resumePoint`), not from the element's clock, which the new load already reset to 0. Until `loadedmetadata` of the current source the duration is the sound's stored one and a seek only moves `pendingSeek` (the previous track must not cap the new one). Every `load()` / `start()` takes a new `attempt` and a `play()` rejection of an older attempt is ignored. `playing` is the engine's own flag (the element's `playing` event), not `useMediaControls`' one, which is already true on `play`; «Reproducir en segundo plano» waits for it before its toast and navigation, and stays on the page with an error toast when the audio does not start. That wait is dropped when the person leaves the page (a `router.beforeEach` to another path, or unmount): no late toast or redirect on another page, and the audio keeps playing (the watcher is created in the click, outside `setup`, so nothing else would stop it). Effects' global pause /
+  stop / volume never touch it. **Mini-player** `SoundMiniPlayer` (`LazySoundMiniPlayer v-if` in `AppShell`: a track is loaded and its full player is not on screen; `SoundLongPlayer` registers its id in
+  `useLongPlayer().fullPlayerId` while mounted, because a detail page that answers 404 or 500 shows no controls and the tray must stay; after the retries ran
+  out it shows the whole message on its own line and a visible «Reintentar»): the **top** tray of the bottom stack (above the YouTube and Canciones trays; `lg:bottom-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+1rem)]`),
   publishes `--audio-tray-h`, which the four selection bars and `<main>`'s padding add. Component tests stub `Audio` with `vi.stubGlobal` and call
   `closeLongPlayer()` in `afterEach`; e2e (`test/e2e/soundboard-player.spec.ts`, fixture `audio-largo.mp3`, 40 s) navigate client-side (a `goto`
   reloads and cuts the audio).

@@ -248,8 +248,8 @@ reloads the source, restores the position and resumes if it was playing; a secon
 
 ### D13. Mini-player tray and the bottom stack
 
-`SoundMiniPlayer` (lazy, `LazySoundMiniPlayer v-if` in `AppShell`) shows while a track is loaded and the route is not
-that track's page: name (link to its page), progress, time, play / pause, «Abrir» and «Cerrar» (stops, unloads and
+`SoundMiniPlayer` (lazy, `LazySoundMiniPlayer v-if` in `AppShell`) shows while a track is loaded and that track's full
+player is not on screen (D15: `SoundLongPlayer` reports it; the route alone is not enough): name (link to its page), progress, time, play / pause, «Abrir» and «Cerrar» (stops, unloads and
 clears). It is the top tray of the stack: below `lg`
 `bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+0.5rem)]`; from `lg`
 `bottom-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+1rem)] right-4 w-96`. It publishes `--audio-tray-h`
@@ -265,7 +265,69 @@ type keeps `MAX_FILE_SIZE` (100 MB), which YouTube and prayer imports keep using
 30 000. The CHECK `sounds_duration` moves to 1 … 7 200 000 in migration `0020` (the only schema change).
 `formatSoundTime` renders `h:mm:ss` from one hour up; `formatSoundProgress` gives the elapsed time the total's format.
 
+### D15. Corrections after the frontend review (2026-12-08)
+
+The review in `SOUNDBOARD-FRONTEND-REVIEW.md` was a source review. Each decision below came from one of its findings;
+«browser» means what was observed in Chromium (see group 9 in `tasks.md`).
+
+- **Cold effects load explicitly.** With `preload: false` howler queues `play()` and never calls `load()`
+  (`howler.core.js`, `play`), so a sound outside the preload budget stayed on «Cargando» for ever (reproduced in the
+  browser: zero requests for its audio). `sound-engine.ts` now keeps the pending play itself (`wanted`): `play()` on an
+  unloaded `Howl` calls `load()` once (howler's `load()` has no «already loading» guard) and plays on `onload`;
+  `stop()` before the load ends only clears `wanted`. howler's own queue is not used: a queued `stop` runs after the
+  queued `play`, so the sound would start for an instant and be announced.
+- **A lost registration response is not a failed registration.** Two server rules replace the browser's blind
+  `DELETE /api/files/:id`: (1) `registerSound` is **idempotent for the caller**: when the insert writes nothing and the
+  caller already owns a visible sound for that file, it answers with that sound (before counting the 300 limit); (2)
+  `POST /api/soundboard/sonidos/descartar { fileId }` (`discardSoundUpload`) trashes the file **only if** the caller
+  uploaded it and no sound uses it, in one statement with the `file.trash` activity, and answers
+  `{ discarded, registered }`. Every cleanup of the dialog (row removed, dialog closed, page left, `sound_invalid`,
+  `soundboard_full`) goes through (2); when it answers `registered`, the browser says so and refetches the list
+  (`refreshNuxtData(SOUNDS_KEY)`, which also works after the dialog is gone). Uploads stay direct to storage and
+  registrations stay one at a time.
+  *Alternative considered*: reconcile in the browser by reading the list before deleting. Rejected: it leaves the
+  read-then-delete race in the client and needs the 300-row list for one file.
+- **Stopping a send releases every wait.** A send has one `SubmitControl` (`halted()` = cancelled, page left or board
+  full; `signal` resolves when any of them happens). A row waiting for its audio to be read races that signal; `halted()`
+  is checked again after the folder and after the ticket, so no PUT starts on a stopped send and an unused reservation
+  is released. A PUT already in progress is only aborted by cancel or leaving (a full board lets it finish: the server
+  decides). Queued duration reads skip rows that were removed and running ones are aborted (`AbortSignal` in
+  `measureAudioDuration`). A file that turns out unreadable during a send is a **file** error (focus target
+  `file-error`), not a field error.
+- **Long player.** Every `load()` and `start()` takes a new attempt number and the `catch` of a `play()` promise only
+  acts on the current attempt. `pendingSeek` survives a failed load: recovery and «Reintentar» resume from it
+  (`resumePoint`) instead of the element's clock, which a new load has already reset (reproduced in the browser: the
+  retry restarted at 0:00). Until `loadedmetadata` of the current source, the duration is the stored one and a seek
+  only moves `pendingSeek` (the previous track's duration no longer caps the new one). `playing` is the engine's own
+  flag (true on the element's `playing` event), not `useMediaControls`' one, which is already true on `play`: «Sonando»
+  and the background confirmation need real playback.
+- **The mini-player hides for the full player, not for the URL.** `SoundLongPlayer` registers its sound id while
+  mounted (`fullPlayerId` in `useLongPlayer`); `AppShell` shows the tray unless that id is the track's. A detail page
+  that answers 404 or 500 renders no player, so the tray stays.
+- **«Reproducir en segundo plano»** still calls `play()` inside the click, then waits for the track's status to leave
+  `loading`: `playing` → toast and navigate; anything else → stay, with an error toast.
+- **Selections over 100.** The board holds 300 sounds and the API takes 100 ids: `useSounds().trash` sends batches of
+  `SOUND_TRASH_MAX` after one confirmation and sums the result (a failed batch keeps what was trashed and leaves the
+  rest selected); `SoundPackDialog` explains the limit and disables its actions instead of sending an oversized list.
+- **Favorites are written one at a time per sound** (module map of the last intent; the write in flight sends the next
+  one if the intent changed).
+- **Grid progress.** Measured in a production build with 300 cards and one effect playing: the main thread was busy
+  2009 ms of a 4000 ms window (110 ms idle), and with the CPU throttled 4× the page dropped to 55 frames in 4 s. Two
+  causes: `SoundGrid` read `positionOf(id)` for every card, so each frame re-rendered the whole grid; and daisyUI's
+  `transition: inline-size .3s` on the progress value, restarted by every 1 % step, animated layout on every frame.
+  Now the grid passes `positionOf` and only an active card reads it (its render depends on the whole second and the
+  whole percent it shows), and the card's `<progress>` has no width transition.
+- **Selection bar of Peticiones**: `lg:right-[26rem]` like the other bars (it used `lg:right-4` and its buttons sat
+  under the tray at 1024 and 1280 px: reproduced in the browser).
+- **Mini-player error**: its own wrapping line plus a visible «Reintentar» button.
+
 ## Risks / Trade-offs
+
+- **Discard racing a registration still in flight**: if the browser gives up on a registration that the server is still
+  executing and the member abandons the row in that instant, the discard can read «no sound» just before the insert
+  commits. The file is then in the trash with a sound row: the sound is hidden and comes back by restoring the file from
+  Papelera (nothing is lost). Closing this needs a transaction that locks the file row, which `neon-http` does not
+  offer in one statement; accepted.
 
 - **Cross-origin XHR after the 302** (Howler's Web Audio loader) could be blocked by the bucket CORS in some
   browser → verify in dev with real audio at the start of the UI group; fallback `html5: true` per sound, or fetch the
