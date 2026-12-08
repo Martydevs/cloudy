@@ -163,7 +163,7 @@ export const files = pgTable('files', {
   extension: text('extension').notNull(),
   mimeType: text('mime_type').notNull(),
   category: fileCategory('category').notNull(),
-  /** 1 … 104 857 600 */
+  /** 1–250 MiB para audio; 1–100 MiB para las demás categorías. */
   sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
   storageKey: text('storage_key').notNull().unique(),
   thumbKey: text('thumb_key'),
@@ -179,6 +179,7 @@ export const files = pgTable('files', {
   trashRootId: uuid('trash_root_id'),
   ...previewColumns(),
 }, t => [
+  check('files_size_range', sql`${t.sizeBytes} BETWEEN 1 AND CASE WHEN ${t.category} = 'audio' THEN 262144000 ELSE 104857600 END`),
   index('files_folder_created_idx').on(t.folderId, t.createdAt.desc()),
   index('files_category_idx').on(t.category),
   index('files_deleted_at_idx').on(t.deletedAt),

@@ -12,7 +12,7 @@ export default defineEventHandler(async (event) => {
   const file = await getVisibleFile(paramId(event))
   const query = getQuery(event)
   const download = query.download === '1'
-  const stream = query.stream === '1' && !download
+  const stream = query.stream === '1' && !download && file.category === 'audio'
   const url = await presignGet(file.storageKey, download ? { download: file.name } : {}, stream ? STREAM_URL_TTL_S : undefined)
   setResponseHeader(event, 'Cache-Control', stream ? 'no-store' : 'private, max-age=600')
   return sendRedirect(event, url, 302)

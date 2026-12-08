@@ -205,4 +205,36 @@ describe('US1 · archivos del equipo', () => {
     expect((await post({ name: 'foto.jpg', size: 0, mimeType: 'image/jpeg' })).status).toBe(422)
     await page.close()
   })
+
+  it('acepta tickets de audio hasta 250 MiB y rechaza archivos que exceden sus límites', async () => {
+    const page = await createPage()
+    await signedInAs(page, 'editor', 'files-api-size-limits')
+    const cookies = (await page.context().cookies()).map(c => `${c.name}=${c.value}`).join('; ')
+    const headers = { 'content-type': 'application/json', cookie: cookies, origin: E2E_URL }
+    const mib = 1024 * 1024
+    const ticketIds: string[] = []
+    const post = (name: string, mimeType: string, size: number) => fetch(`${E2E_URL}/api/uploads`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ folderId: null, withThumbnail: false, name, mimeType, size }),
+    })
+
+    try {
+      for (const size of [100 * mib + 1, 250 * mib]) {
+        const response = await post('audio.mp3', 'audio/mpeg', size)
+        expect(response.status).toBe(201)
+        const ticket = await response.json() as { fileId: string, uploadUrl: string }
+        ticketIds.push(ticket.fileId)
+        expect(ticket.fileId).toBeTruthy()
+        expect(ticket.uploadUrl).toBeTruthy()
+      }
+      expect((await post('audio.mp3', 'audio/mpeg', 250 * mib + 1)).status).toBe(413)
+      expect((await post('video.mp4', 'video/mp4', 100 * mib + 1)).status).toBe(413)
+    } finally {
+      for (const id of ticketIds) {
+        await fetch(`${E2E_URL}/api/uploads/${id}`, { method: 'DELETE', headers })
+      }
+      await page.close()
+    }
+  })
 })

@@ -358,19 +358,20 @@ describe('contenido y miniatura', () => {
     await expectGuarded(handler, { params: { id: UUID } })
   })
 
-  it('content?stream=1 firma por 3 h y la redirección no se guarda (el reproductor la vuelve a pedir si falla)', async () => {
-    installNitro([[fileRow()], [fileRow()]])
+  it.each([
+    ['audio', '?stream=1', 10_800, 'no-store'],
+    ['image', '?stream=1', undefined, 'private, max-age=600'],
+    ['audio', '', undefined, 'private, max-age=600'],
+    ['audio', '?stream=1&download=1', undefined, 'private, max-age=600'],
+  ] as const)('content: %s %s firma con la vigencia y la caché de su modo', async (category, query, ttl, cache) => {
+    const row = category === 'audio' ? fileRow({ category, name: 'audio.mp3', extension: 'mp3', mimeType: 'audio/mpeg' }) : fileRow()
+    installNitro([[row]])
     const handler = await loadHandler('api/files/[id]/content.get.ts')
-    s3.presignGet.mockClear()
-    const stream = makeEvent({ params: { id: UUID }, url: '/api/x?stream=1' })
-    await handler(stream)
-    expect(stream.node.res.statusCode).toBe(302)
-    expect(stream.node.res.getHeader('cache-control')).toBe('no-store')
-    expect(s3.presignGet).toHaveBeenLastCalledWith(`pre/files/${UUID}`, {}, 10_800)
-
-    const view = makeEvent({ params: { id: UUID } })
-    await handler(view)
-    expect(s3.presignGet).toHaveBeenLastCalledWith(`pre/files/${UUID}`, {}, undefined)
+    const event = makeEvent({ params: { id: UUID }, url: `/api/x${query}` })
+    await handler(event)
+    expect(event.node.res.statusCode).toBe(302)
+    expect(event.node.res.getHeader('cache-control')).toBe(cache)
+    expect(s3.presignGet).toHaveBeenLastCalledWith(row.storageKey, query.includes('download') ? { download: row.name } : {}, ttl)
   })
 
   it('thumbnail redirige o responde 404 si no hay miniatura', async () => {
