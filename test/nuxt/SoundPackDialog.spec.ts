@@ -31,6 +31,34 @@ async function mount(props: Record<string, unknown>) {
 }
 
 describe('SoundPackDialog', () => {
+  it('con más de 100 sonidos elegidos explica el tope antes de enviar y no manda ninguna petición', async () => {
+    const soundIds = Array.from({ length: 101 }, (_, i) => `s${i}`)
+    const wrapper = await mount({ soundIds })
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toBe('Elegiste 101 sonidos y a un pack se le pueden agregar hasta 100 a la vez. Cierra este diálogo y quita 1 sonido de la selección.')
+    const existing = wrapper.findAll('button').find(b => b.text().includes('Juegos de hoy'))!
+    const create = wrapper.get('button[type="submit"]')
+    for (const button of [existing, create]) {
+      expect(button.attributes('disabled')).toBeDefined()
+      expect(button.attributes('aria-describedby')).toBe(alert.attributes('id'))
+    }
+    await existing.trigger('click')
+    await wrapper.get('input[type="text"]').setValue('Todo')
+    await wrapper.get('form').trigger('submit')
+    await flush(10)
+    expect(calls.filter(c => c.method !== 'GET')).toEqual([])
+    expect(wrapper.emitted('done')).toBeUndefined()
+
+    // Con 100 justos no hay aviso y se envía.
+    mounted!.unmount()
+    mockApi('POST', '/api/soundboard/packs/k1/sonidos', pack())
+    const ok = await mount({ soundIds: soundIds.slice(0, 100) })
+    expect(ok.find('[role="alert"]').exists()).toBe(false)
+    await ok.findAll('button').find(b => b.text().includes('Juegos de hoy'))!.trigger('click')
+    await flush(10)
+    expect((calls.find(c => c.url === '/api/soundboard/packs/k1/sonidos')?.body as { soundIds: string[] }).soundIds).toHaveLength(100)
+  })
+
   it('agrega la selección a un pack existente y termina', async () => {
     mockApi('POST', '/api/soundboard/packs/k1/sonidos', pack({ soundIds: ['s1', 's4', 's2'], itemCount: 3 }))
     const wrapper = await mount({ soundIds: ['s2'] })

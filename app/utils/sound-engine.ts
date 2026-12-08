@@ -44,19 +44,31 @@ export interface SoundHandle {
   unload: () => void
 }
 
-/** Crea el sonido; con `preload` empieza a descargarlo ya, si no, al primer `play()`. */
+/**
+ * Crea el sonido; con `preload` empieza a descargarlo ya, si no, al primer `play()`. La reproducción pedida antes de que
+ * cargue se guarda aquí (`wanted`) y no en la cola de howler: con `preload: false` howler encola el `play()` pero no
+ * empieza la descarga, y su cola no sabe cancelar (un `stop` encolado sonaría un instante antes de detenerse).
+ */
 export async function createSound(src: string, format: string, preload: boolean, events: SoundEvents): Promise<SoundHandle> {
   const { Howl } = await howler()
   /** Id de la instancia en curso (reproduciendo o en pausa); `null` = parado. */
   let current: number | null = null
+  /** Se pidió reproducir y el audio aún no carga: empieza al cargar (`onload`), salvo que se cancele antes. */
+  let wanted = false
   const howl = new Howl({
     src: [src],
     format: [format],
     html5: false,
     preload,
-    onload: () => events.onLoad(),
+    onload: () => {
+      events.onLoad()
+      if (!wanted) return
+      wanted = false
+      current = howl.play()
+    },
     onloaderror: () => {
       current = null
+      wanted = false
       events.onLoadError()
     },
     onplay: () => events.onPlay(),
@@ -72,13 +84,28 @@ export async function createSound(src: string, format: string, preload: boolean,
   })
   return {
     play: () => {
-      if (current !== null) howl.play(current)
-      else current = howl.play()
+      if (current !== null) {
+        howl.play(current)
+        return
+      }
+      if (howl.state() === 'loaded') {
+        current = howl.play()
+        return
+      }
+      wanted = true
+      // Solo si nadie la empezó: `load()` de howler no revisa si ya hay una descarga en curso y la repetiría.
+      if (howl.state() === 'unloaded') howl.load()
     },
     pause: () => {
       if (current !== null) howl.pause(current)
     },
     stop: () => {
+      if (wanted) {
+        // Cancelado antes de cargar: no llega a sonar (la descarga sigue y queda lista para el próximo toque).
+        wanted = false
+        events.onStop()
+        return
+      }
       if (current !== null) howl.stop(current)
       current = null
     },
@@ -90,6 +117,7 @@ export async function createSound(src: string, format: string, preload: boolean,
     loaded: () => howl.state() === 'loaded',
     unload: () => {
       current = null
+      wanted = false
       howl.unload()
     },
   }

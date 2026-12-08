@@ -911,6 +911,7 @@ export const messages = {
       done: (n: number) => (n === 1 ? 'Se eliminó el sonido' : `Se eliminaron ${n} sonidos`),
       skipped: (n: number) => `${pluralize(n, 'sonido no se pudo', 'sonidos no se pudieron')} eliminar: solo quien los subió o un administrador puede hacerlo.`,
       failed: `No pudimos eliminar los sonidos. ${RETRY}`,
+      failedSome: 'No pudimos eliminar el resto de los sonidos: siguen seleccionados. Inténtalo de nuevo.',
     },
     /** Packs de sonidos. */
     packs: {
@@ -923,6 +924,7 @@ export const messages = {
       gone: 'Ese pack ya no existe.',
       add: 'Agregar a pack',
       dialogTitle: (n: number) => `Agregar ${pluralize(n, 'sonido', 'sonidos')} a un pack`,
+      tooMany: (n: number, max: number) => `Elegiste ${n} sonidos y a un pack se le pueden agregar hasta ${max} a la vez. Cierra este diálogo y quita ${pluralize(n - max, 'sonido', 'sonidos')} de la selección.`,
       existing: 'Packs existentes',
       newPack: 'Pack nuevo',
       newName: 'Nombre del pack',

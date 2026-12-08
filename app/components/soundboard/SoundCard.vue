@@ -15,6 +15,12 @@ const props = withDefaults(defineProps<{
   status?: SoundPlayStatus
   /** Milisegundos transcurridos mientras suena o está en pausa. */
   positionMs?: number
+  /**
+   * El avance leído del reproductor (cambia en cada cuadro). La rejilla pasa la función en vez del valor: así solo la
+   * tarjeta que suena o está en pausa se suscribe al avance, y la rejilla (hasta 300 tarjetas) no se vuelve a dibujar 60
+   * veces por segundo por un solo sonido.
+   */
+  positionOf?: (id: string) => number
   selected?: boolean
 }>(), { status: 'idle', positionMs: 0, selected: false })
 
@@ -42,8 +48,10 @@ const playerPath = computed(() => `/soundboard/${props.sound.id}`)
 const bars = computed(() => waveformBars(props.sound.id))
 const active = computed(() => props.status === 'playing' || props.status === 'paused')
 const duration = computed(() => formatSoundTime(props.sound.durationMs, 'ceil'))
-const elapsed = computed(() => formatSoundTime(Math.min(props.positionMs, props.sound.durationMs)))
-const progress = computed(() => (props.sound.durationMs > 0 ? Math.min(100, Math.round(props.positionMs / props.sound.durationMs * 100)) : 0))
+const positionMs = computed(() => (active.value && props.positionOf ? props.positionOf(props.sound.id) : props.positionMs))
+// Lo que se ve son segundos enteros y un porcentaje entero: la tarjeta solo se redibuja cuando uno de los dos cambia.
+const elapsed = computed(() => formatSoundTime(Math.min(positionMs.value, props.sound.durationMs)))
+const progress = computed(() => (props.sound.durationMs > 0 ? Math.min(100, Math.round(positionMs.value / props.sound.durationMs * 100)) : 0))
 
 const button = computed(() => {
   switch (props.status) {
@@ -132,7 +140,15 @@ const stateLabel = computed(() => ({
 
       <div class="flex min-w-0 flex-1 items-center gap-2">
         <template v-if="active">
-          <progress class="progress progress-primary min-w-0 flex-1" :value="progress" max="100" :aria-label="`Avance de ${sound.name}`" />
+          <!-- Sin la transición de ancho de daisyUI (`inline-size .3s`): encadenada con cada cambio de valor animaba el
+               ancho sin parar, y eso es estilo, layout y pintura en cada cuadro de una página con cientos de tarjetas. La
+               barra avanza en pasos de 1 %. -->
+          <progress
+            class="progress progress-primary min-w-0 flex-1 [&::-moz-progress-bar]:transition-none [&::-webkit-progress-value]:transition-none"
+            :value="progress"
+            max="100"
+            :aria-label="`Avance de ${sound.name}`"
+          />
           <span class="shrink-0 text-sm tabular-nums">{{ elapsed }} / {{ duration }}</span>
         </template>
         <span v-else-if="long" class="min-w-0 flex-1 text-sm text-base-content/70">{{ messages.soundboard.detail.longHint }}</span>

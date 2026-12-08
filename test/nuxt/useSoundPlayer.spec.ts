@@ -17,10 +17,18 @@ const fake = vi.hoisted(() => {
     queue: (() => void)[] = []
     nextId = 1
     unloaded = false
+    /** Veces que empezó la descarga (la petición del audio). */
+    loads = 0
     constructor(options: Options) {
       this.options = options
-      if (options.preload) this.loadState = 'loading'
+      if (options.preload) this.load()
       howls.push(this)
+    }
+
+    /** Como howler: empieza la descarga sin mirar si ya había una en curso. */
+    load() {
+      this.loads++
+      this.loadState = 'loading'
     }
 
     private emit(name: string, ...args: unknown[]) {
@@ -37,12 +45,15 @@ const fake = vi.hoisted(() => {
 
     /** La descarga y decodificación terminaron: corre lo que esperaba. */
     finishLoad() {
+      // Sin `preload` ni `load()` howler nunca pide el audio: un `play()` solo se queda en su cola.
+      if (this.loadState !== 'loading') throw new Error('La descarga nunca empezó')
       this.loadState = 'loaded'
       this.emit('onload')
       for (const run of this.queue.splice(0)) run()
     }
 
     failLoad() {
+      if (this.loadState !== 'loading') throw new Error('La descarga nunca empezó')
       this.loadState = 'unloaded'
       this.emit('onloaderror', 0, 'x')
     }
@@ -53,10 +64,8 @@ const fake = vi.hoisted(() => {
         this.sounds.set(sid, { playing: true, seek: this.sounds.get(sid)?.seek ?? 0 })
         this.emit('onplay', sid)
       }
-      if (this.loadState !== 'loaded') {
-        this.loadState = 'loading'
-        this.queue.push(run)
-      }
+      // Como howler (`howler.core.js`, `play`): sin cargar solo encola; la descarga no empieza por esto.
+      if (this.loadState !== 'loaded') this.queue.push(run)
       else run()
       return sid
     }
@@ -157,11 +166,31 @@ describe('reproducir', () => {
     expect(player.statusOf('a')).toBe('playing')
   })
 
-  it('tocar mientras carga cancela', async () => {
+  it('tocar mientras carga cancela: al terminar de cargar no suena, y el siguiente toque suena sin otra descarga', async () => {
     await player.toggle(sound('a'))
     await player.toggle(sound('a'))
-    howlOf('a').finishLoad()
     expect(player.statusOf('a')).toBe('idle')
+    const howl = howlOf('a')
+    howl.finishLoad()
+    expect(player.statusOf('a')).toBe('idle')
+    expect(howl.sounds.size).toBe(0)
+    expect(player.state.value.announcement).toBe('')
+
+    await player.toggle(sound('a'))
+    expect(player.statusOf('a')).toBe('playing')
+    expect(howl.loads).toBe(1)
+  })
+
+  it('volver a tocar un sonido que sigue cargando no repite la descarga', async () => {
+    await player.toggle(sound('a'))
+    await player.toggle(sound('a'))
+    await player.toggle(sound('a'))
+    const howl = howlOf('a')
+    expect(howl.loads).toBe(1)
+    expect(player.statusOf('a')).toBe('loading')
+    howl.finishLoad()
+    expect(player.statusOf('a')).toBe('playing')
+    expect([...howl.sounds.keys()]).toEqual([1])
   })
 
   it('el avance se lee de howler mientras suena', async () => {
@@ -281,6 +310,33 @@ describe('precarga', () => {
       player.preload([sound('z', 6_000)])
       return settle()
     }).then(() => expect(fake.howls).toHaveLength(6))
+  })
+
+  it('con el presupuesto agotado, el primer toque de un sonido sin precargar pide su audio y suena una sola vez', async () => {
+    player.preload(Array.from({ length: 6 }, (_, i) => sound(`p${i}`, 30_000)))
+    player.preload([sound('frio', 4000)])
+    await settle()
+    expect(fake.howls).toHaveLength(6)
+
+    await player.toggle(sound('frio', 4000))
+    const howl = howlOf('frio')
+    expect(howl.options.preload).toBe(false)
+    expect(howl.loads).toBe(1)
+    expect(player.statusOf('frio')).toBe('loading')
+    howl.finishLoad()
+    expect(player.statusOf('frio')).toBe('playing')
+    expect([...howl.sounds.keys()]).toEqual([1])
+    expect(howl.queue).toHaveLength(0)
+  })
+
+  it('un sonido precargado que aún descarga suena al terminar, sin pedirlo otra vez', async () => {
+    player.preload([sound('pre', 4000)])
+    await settle()
+    const howl = howlOf('pre')
+    await player.toggle(sound('pre', 4000))
+    expect(howl.loads).toBe(1)
+    howl.finishLoad()
+    expect(player.statusOf('pre')).toBe('playing')
   })
 
   it('un sonido largo (más de 30 s) nunca se precarga ni suena desde su tarjeta', async () => {

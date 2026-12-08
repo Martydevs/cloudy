@@ -4,10 +4,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import type { VueWrapper } from '@vue/test-utils'
+import { createError } from 'h3'
 import type { SoundPack } from '#shared/types/api'
 import SoundboardPage from '~/pages/soundboard/index.vue'
 import { buttonsWithText, calls, failFromServer, failWith, flush, mockApi, resetCalls } from './helpers/api'
-import { library, pack, setMe, toasts } from './soundboard-fixtures'
+import { library, pack, setMe, sound, toasts } from './soundboard-fixtures'
 
 // howler nunca se carga de verdad: un sonido simulado que «carga» al instante.
 vi.mock('howler', () => {
@@ -47,6 +48,7 @@ beforeEach(() => {
   resetCalls()
   useToast().toasts.value = []
   useState('soundboard-player').value = undefined
+  useState('soundboard-favorite-overrides').value = { owner: null, shown: {} }
   setMe('editor')
   mockApi('GET', '/api/me', () => useMe().me.value)
   mockApi('GET', '/api/soundboard/sonidos', { items: library() })
@@ -167,6 +169,359 @@ describe('/soundboard — favoritos', () => {
     await flush(10)
     expect(other().attributes('aria-pressed')).toBe('true')
     expect(toasts()).toContain('No pudimos guardar el favorito. Inténtalo de nuevo.')
+  })
+})
+
+describe('/soundboard — favoritos: dos toques seguidos', () => {
+  it('con la primera escritura detenida, lo guardado acaba igual a lo último que se pidió (también tras recargar la lista)', async () => {
+    // Un servidor mínimo: guarda el favorito cuando *termina* cada petición, y la lista lo refleja.
+    let stored = false
+    const first = Promise.withResolvers<void>()
+    const order: string[] = []
+    mockApi('PUT', '/api/soundboard/sonidos/s1/favorito', async () => {
+      order.push('PUT empieza')
+      await first.promise
+      stored = true
+      order.push('PUT termina')
+      return null
+    })
+    mockApi('DELETE', '/api/soundboard/sonidos/s1/favorito', () => {
+      stored = false
+      order.push('DELETE')
+      return null
+    })
+    mockApi('GET', '/api/soundboard/sonidos', () => ({ items: library().map(item => (item.id === 's1' ? { ...item, isFavorite: stored } : item)) }))
+    const wrapper = await mount()
+    const star = () => card(wrapper, 'Aplausos').get('[aria-label="Marcar Aplausos como favorito"]')
+
+    await star().trigger('click')
+    await star().trigger('click')
+    await flush(10)
+    // La estrella ya muestra la intención final, y la segunda escritura espera a la primera.
+    expect(star().attributes('aria-pressed')).toBe('false')
+    expect(order).toEqual(['PUT empieza'])
+
+    first.resolve()
+    await flush(20)
+    expect(order).toEqual(['PUT empieza', 'PUT termina', 'DELETE'])
+    expect(stored).toBe(false)
+
+    await refreshNuxtData('soundboard-sounds')
+    await flush(10)
+    expect(star().attributes('aria-pressed')).toBe('false')
+  })
+
+  const LIST = '/api/soundboard/sonidos'
+  const listRequests = () => calls.filter(c => c.method === 'GET' && c.url === LIST).length
+
+  it('una recarga de la lista con el valor viejo, mientras la escritura sigue en curso, no cambia la estrella; al terminar, lo que se ve es lo guardado sin otra recarga', async () => {
+    // El servidor guarda el favorito cuando *termina* la escritura; hasta entonces la lista responde lo de antes.
+    let stored = false
+    const write = Promise.withResolvers<void>()
+    mockApi('PUT', '/api/soundboard/sonidos/s1/favorito', async () => {
+      await write.promise
+      stored = true
+      return null
+    })
+    mockApi('DELETE', '/api/soundboard/sonidos/s2/favorito', () => null)
+    mockApi('GET', LIST, () => ({ items: library().map(item => (item.id === 's1' ? { ...item, isFavorite: stored } : item)) }))
+    const wrapper = await mount()
+    const star = (name = 'Aplausos') => card(wrapper, name).get(`[aria-label="Marcar ${name} como favorito"]`)
+
+    await star().trigger('click')
+    await flush(10)
+    expect(star().attributes('aria-pressed')).toBe('true')
+
+    await refreshNuxtData('soundboard-sounds')
+    await flush(10)
+    // La lista trajo «no favorito» (la escritura no ha terminado): la estrella sigue como la dejó la persona.
+    expect(stored).toBe(false)
+    expect(star().attributes('aria-pressed')).toBe('true')
+
+    // Otro sonido se escribe por su cuenta, sin esperar al primero.
+    expect(star('Correcto').attributes('aria-pressed')).toBe('true')
+    await star('Correcto').trigger('click')
+    await flush(10)
+    expect(calls.filter(c => c.method === 'DELETE').map(c => c.url)).toEqual(['/api/soundboard/sonidos/s2/favorito'])
+    expect(star('Correcto').attributes('aria-pressed')).toBe('false')
+
+    const requested = listRequests()
+    write.resolve()
+    await flush(20)
+    expect(stored).toBe(true)
+    expect(star().attributes('aria-pressed')).toBe('true')
+    expect(star('Correcto').attributes('aria-pressed')).toBe('false')
+    expect(listRequests()).toBe(requested)
+    // Y la lista quedó con lo guardado: el toque siguiente desmarca (DELETE), no vuelve a marcar.
+    mockApi('DELETE', '/api/soundboard/sonidos/s1/favorito', () => null)
+    await star().trigger('click')
+    await flush(10)
+    expect(calls.filter(c => c.method === 'DELETE').map(c => c.url)).toContain('/api/soundboard/sonidos/s1/favorito')
+    expect(star().attributes('aria-pressed')).toBe('false')
+  })
+
+  it('una lista pedida antes de la escritura que llega después de que termine no desmarca la estrella', async () => {
+    let stored = false
+    const stale = Promise.withResolvers<void>()
+    let holdNext = false
+    mockApi('GET', LIST, async () => {
+      // La respuesta se arma al recibir la petición: lo guardado en ese momento.
+      const favorite = stored
+      if (holdNext) {
+        holdNext = false
+        await stale.promise
+      }
+      return { items: library().map(item => (item.id === 's1' ? { ...item, isFavorite: favorite } : item)) }
+    })
+    mockApi('PUT', '/api/soundboard/sonidos/s1/favorito', () => {
+      stored = true
+      return null
+    })
+    const wrapper = await mount()
+    const star = () => card(wrapper, 'Aplausos').get('[aria-label="Marcar Aplausos como favorito"]')
+
+    holdNext = true
+    const refreshing = refreshNuxtData('soundboard-sounds')
+    await flush(10)
+    expect(listRequests()).toBe(2)
+
+    await star().trigger('click')
+    await flush(20)
+    // La escritura ya terminó y la lista vieja sigue en camino.
+    expect(stored).toBe(true)
+    expect(calls.filter(c => c.method === 'PUT')).toHaveLength(1)
+    expect(star().attributes('aria-pressed')).toBe('true')
+
+    stale.resolve()
+    await refreshing
+    await flush(20)
+    expect(star().attributes('aria-pressed')).toBe('true')
+    expect(listRequests()).toBe(2)
+    // Y la lista quedó con lo guardado: el toque siguiente desmarca.
+    mockApi('DELETE', '/api/soundboard/sonidos/s1/favorito', () => {
+      stored = false
+      return null
+    })
+    await star().trigger('click')
+    await flush(20)
+    expect(calls.filter(c => c.method === 'DELETE')).toHaveLength(1)
+    expect(stored).toBe(false)
+    expect(star().attributes('aria-pressed')).toBe('false')
+  })
+
+  it('tres toques terminan en favorito con una sola escritura más; si la última falla, la estrella vuelve a lo guardado', async () => {
+    const first = Promise.withResolvers<void>()
+    let puts = 0
+    mockApi('PUT', '/api/soundboard/sonidos/s1/favorito', async () => {
+      puts++
+      await first.promise
+      return null
+    })
+    mockApi('DELETE', '/api/soundboard/sonidos/s1/favorito', failWith(500))
+    const wrapper = await mount()
+    const star = () => card(wrapper, 'Aplausos').get('[aria-label="Marcar Aplausos como favorito"]')
+    await star().trigger('click')
+    await star().trigger('click')
+    await star().trigger('click')
+    first.resolve()
+    await flush(20)
+    // Marcar, desmarcar, marcar: lo guardado ya coincide, no hace falta otra petición.
+    expect(puts).toBe(1)
+    expect(calls.filter(c => c.method === 'DELETE')).toHaveLength(0)
+    expect(star().attributes('aria-pressed')).toBe('true')
+
+    await star().trigger('click')
+    await flush(20)
+    expect(star().attributes('aria-pressed')).toBe('true')
+    expect(toasts()).toContain('No pudimos guardar el favorito. Inténtalo de nuevo.')
+  })
+})
+
+describe('/soundboard — favoritos: otra cuenta entra en la misma pestaña', () => {
+  const FAVORITE = '/api/soundboard/sonidos/s1/favorito'
+  /** Las escrituras de favorito que llegaron al servidor, con la cuenta de la sesión al llegar. */
+  let writes: string[] = []
+  /** Lo que el servidor tiene guardado de `s1` para cada cuenta. */
+  let stored: Record<string, boolean> = {}
+  /** La cuenta de la sesión (la cookie): el servidor atribuye cada petición a quien la tenía al llegar. */
+  let session: string | null = null
+  let held = Promise.withResolvers<void>()
+  /** Cómo termina la primera escritura (la de A), una vez soltada. */
+  let firstFails = false
+  let wrapper: Wrapper
+
+  const star = () => card(wrapper, 'Aplausos').get('[aria-label="Marcar Aplausos como favorito"]')
+  const pressed = () => star().attributes('aria-pressed')
+
+  beforeEach(() => {
+    writes = []
+    stored = { u1: false, u2: true }
+    session = 'u1'
+    held = Promise.withResolvers<void>()
+    firstFails = false
+    // Un servidor mínimo con favoritos por cuenta. La primera escritura (de A) queda detenida hasta `held.resolve()`.
+    const write = (method: 'PUT' | 'DELETE') => async () => {
+      const account = session!
+      const first = writes.length === 0
+      writes.push(`${method} ${account}`)
+      if (first) {
+        await held.promise
+        if (firstFails) throw createError({ statusCode: 500 })
+      }
+      stored[account] = method === 'PUT'
+      return null
+    }
+    mockApi('PUT', FAVORITE, write('PUT'))
+    mockApi('DELETE', FAVORITE, write('DELETE'))
+    mockApi('GET', '/api/soundboard/sonidos', () => ({ items: library().map(item => (item.id === 's1' ? { ...item, isFavorite: stored[session!]! } : item)) }))
+  })
+
+  /** A marca la estrella (su PUT queda detenido) y la desmarca (un DELETE en cola); sale, y B entra en la misma pestaña. */
+  async function switchAccounts() {
+    wrapper = await mount()
+    await star().trigger('click')
+    await star().trigger('click')
+    await flush(10)
+    expect(writes).toEqual(['PUT u1'])
+    expect(pressed()).toBe('false')
+
+    // Como `logout()`: se limpia el perfil y la página privada se desmonta. El estado de Nuxt y el módulo siguen ahí.
+    wrapper.unmount()
+    useMe().clearMe()
+    session = null
+    await flush()
+    setMe('editor', 'u2')
+    session = 'u2'
+    wrapper = await mount()
+    // B ve lo suyo, no la estrella que A dejó pedida.
+    expect(pressed()).toBe('true')
+  }
+
+  it('al terminar el PUT de A, la estrella de B sigue igual a lo guardado de B y no sale el DELETE que A dejó en cola', async () => {
+    await switchAccounts()
+
+    held.resolve()
+    await flush(20)
+    expect(writes).toEqual(['PUT u1'])
+    expect(stored).toEqual({ u1: true, u2: true })
+    expect(pressed()).toBe('true')
+    expect(toasts()).toEqual([])
+
+    // Tampoco quedó nada de A encima de la lista: una recarga muestra lo guardado de B.
+    await refreshNuxtData('soundboard-sounds')
+    await flush(10)
+    expect(pressed()).toBe('true')
+
+    // Y B usa esa misma estrella con normalidad.
+    await star().trigger('click')
+    await flush(20)
+    expect(writes).toEqual(['PUT u1', 'DELETE u2'])
+    expect(stored).toEqual({ u1: true, u2: false })
+    expect(pressed()).toBe('false')
+  })
+
+  it('B cambia la misma estrella con el PUT de A aún detenido: su escritura sale ya y la de A, al terminar, no la pisa', async () => {
+    await switchAccounts()
+
+    await star().trigger('click')
+    await flush(20)
+    // No esperó a la escritura de A ni se sumó a ella.
+    expect(writes).toEqual(['PUT u1', 'DELETE u2'])
+    expect(stored.u2).toBe(false)
+    expect(pressed()).toBe('false')
+
+    held.resolve()
+    await flush(20)
+    expect(writes).toEqual(['PUT u1', 'DELETE u2'])
+    expect(stored).toEqual({ u1: true, u2: false })
+    expect(pressed()).toBe('false')
+
+    await star().trigger('click')
+    await flush(20)
+    expect(writes).toEqual(['PUT u1', 'DELETE u2', 'PUT u2'])
+    expect(pressed()).toBe('true')
+  })
+
+  it('si el PUT de A falla cuando ya entró B, B no ve el aviso ni cambia su estrella', async () => {
+    firstFails = true
+    await switchAccounts()
+
+    held.resolve()
+    await flush(20)
+    expect(writes).toEqual(['PUT u1'])
+    expect(toasts()).toEqual([])
+    expect(pressed()).toBe('true')
+  })
+})
+
+describe('/soundboard — más de 100 seleccionados', () => {
+  const many = () => Array.from({ length: 101 }, (_, i) => sound({ id: `m${String(i).padStart(3, '0')}`, name: `Efecto ${String(i).padStart(3, '0')}`, fileId: `mf${i}` }))
+
+  async function selectAll(wrapper: Wrapper) {
+    for (const box of wrapper.findAll('article input[type="checkbox"]')) await box.trigger('change')
+    expect(wrapper.get('[role="region"][aria-label="Selección"]').text()).toContain('101 seleccionados')
+  }
+
+  it('borrar pide una sola confirmación, manda lotes de hasta 100, suma el resultado y conserva seleccionados los saltados', async () => {
+    const all = many()
+    mockApi('GET', '/api/soundboard/sonidos', { items: all })
+    // El servidor rechaza más de 100 ids, como el real, y salta uno ajeno de cada lote.
+    mockApi('POST', '/api/soundboard/sonidos/papelera', async (event) => {
+      const { ids } = await (await import('h3')).readBody<{ ids: string[] }>(event)
+      if (ids.length > 100) return failWith(422)(event)
+      return { trashed: ids.length - 1, skipped: [ids[0]!] }
+    })
+    const wrapper = await mount()
+    await selectAll(wrapper)
+    mockApi('GET', '/api/soundboard/sonidos', { items: [all[0]!, all[100]!] })
+    await buttonsWithText(wrapper, 'Eliminar')[0]!.trigger('click')
+    await flush(5)
+    expect(useConfirm().options.value?.title).toBe('¿Eliminar 101 sonidos?')
+    useConfirm().accept()
+    await flush(30)
+
+    const batches = calls.filter(c => c.url === '/api/soundboard/sonidos/papelera').map(c => (c.body as { ids: string[] }).ids)
+    expect(batches.map(ids => ids.length)).toEqual([100, 1])
+    expect(batches.flat()).toEqual(all.map(item => item.id))
+    expect(toasts()).toEqual(expect.arrayContaining(['Se eliminaron 99 sonidos', expect.stringContaining('2 sonidos no se pudieron eliminar')]))
+    expect(toasts().filter(text => text.startsWith('Se eliminaron'))).toHaveLength(1)
+    // Los dos saltados siguen en la rejilla y seleccionados.
+    expect(names(wrapper)).toEqual(['Efecto 000', 'Efecto 100'])
+    expect(wrapper.get('[role="region"][aria-label="Selección"]').text()).toContain('2 seleccionados')
+  })
+
+  it('si el segundo lote falla, lo ya borrado se conserva y el resto sigue seleccionado', async () => {
+    const all = many()
+    mockApi('GET', '/api/soundboard/sonidos', { items: all })
+    let requests = 0
+    mockApi('POST', '/api/soundboard/sonidos/papelera', async (event) => {
+      if (++requests === 2) return failWith(500)(event)
+      return { trashed: 100, skipped: [] }
+    })
+    const wrapper = await mount()
+    await selectAll(wrapper)
+    mockApi('GET', '/api/soundboard/sonidos', { items: [all[100]!] })
+    await buttonsWithText(wrapper, 'Eliminar')[0]!.trigger('click')
+    await flush(5)
+    useConfirm().accept()
+    await flush(30)
+    expect(toasts()).toEqual(expect.arrayContaining(['Se eliminaron 100 sonidos', 'No pudimos eliminar el resto de los sonidos: siguen seleccionados. Inténtalo de nuevo.']))
+    expect(names(wrapper)).toEqual(['Efecto 100'])
+    expect(wrapper.get('[role="region"][aria-label="Selección"]').text()).toContain('1 seleccionado')
+  })
+
+  it('«Agregar a pack» explica el tope y no manda la selección entera', async () => {
+    mockApi('GET', '/api/soundboard/sonidos', { items: many() })
+    const wrapper = await mount()
+    await selectAll(wrapper)
+    await buttonsWithText(wrapper, 'Agregar a pack')[0]!.trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('dialog').exists()).toBe(true), { timeout: 5000 })
+    const dialog = wrapper.get('dialog')
+    expect(dialog.get('[role="alert"]').text()).toContain('Elegiste 101 sonidos')
+    await dialog.get('input[type="text"]').setValue('Todo')
+    await dialog.get('form').trigger('submit')
+    await flush(10)
+    expect(calls.filter(c => c.method === 'POST')).toEqual([])
   })
 })
 

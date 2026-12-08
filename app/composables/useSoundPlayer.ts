@@ -153,7 +153,8 @@ export function useSoundPlayer(options: { owner?: boolean } = {}) {
       setStatus(sound.id, 'idle')
       return
     }
-    // Sin decodificar todavía, la tarjeta muestra que carga; howler empieza en cuanto termina (`onPlay`).
+    // Sin decodificar todavía, la tarjeta muestra que carga; el motor empieza la descarga si hace falta y suena al
+    // terminar (`onPlay`).
     if (!handle.loaded()) setStatus(sound.id, 'loading')
     handle.play()
   }
@@ -214,12 +215,13 @@ export function useSoundPlayer(options: { owner?: boolean } = {}) {
   /** Suelta los sonidos que ya no están en la lista. */
   function forget(keep: readonly string[]) {
     const alive = new Set(keep)
-    for (const id of [...entries.keys()]) if (!alive.has(id)) release(id)
+    // Quitar del mapa mientras se recorre es seguro: `release` solo borra la clave que se está visitando.
+    for (const id of entries.keys()) if (!alive.has(id)) release(id)
   }
 
   /** Al salir de la página: todo se detiene y se libera la memoria del audio decodificado. */
   function dispose() {
-    for (const id of [...entries.keys()]) release(id)
+    for (const id of entries.keys()) release(id)
     progress.pause()
     state.value = emptyState()
   }
