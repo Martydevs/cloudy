@@ -14,11 +14,16 @@ const PROD = 'ep-prod-branch-333333'
 const ONLY_ENV = 'ep-env-only-444444'
 const DISPOSABLE = 'ep-race-branch-555555'
 
-/** Los tres archivos de la app, como los devolvería `readEnvFile` (que lanza si el archivo falta). */
-const files = (values: Partial<Record<AppEnv, string>>) => (appEnv: AppEnv): Record<string, string> => {
+/** Los tres archivos de la app, como los devolvería `readEnvFileIfPresent` (`null` si el archivo falta). */
+const files = (values: Partial<Record<AppEnv, string>>) => (appEnv: AppEnv): Record<string, string> | null => {
   const value = values[appEnv]
-  if (value === undefined) throw new Error(`Falta el archivo de ${appEnv}`)
-  return { NUXT_DATABASE_URL: value }
+  return value === undefined ? null : { NUXT_DATABASE_URL: value }
+}
+
+/** Un archivo que existe y no se puede leer: el error del sistema lleva la ruta y aquí, además, el secreto. */
+const unreadable = (broken: AppEnv, rest: Partial<Record<AppEnv, string>> = {}) => (appEnv: AppEnv): Record<string, string> | null => {
+  if (appEnv !== broken) return files(rest)(appEnv)
+  throw Object.assign(new Error(`EACCES: permission denied, open '/app/${SECRET}' ${direct(PROD)}`), { code: 'EACCES', path: `/app/${SECRET}` })
 }
 const appFiles = files({ development: direct(DEV), test: pooled(E2E), production: direct(PROD) })
 const noFiles = files({})
@@ -76,6 +81,22 @@ describe('protectedTargets', () => {
     expect(() => protectedTargets({ NUXT_DATABASE_URL: broken }, noFiles)).toThrow('No se pudo leer NUXT_DATABASE_URL del entorno')
     expect(() => protectedTargets({}, files({ test: broken }))).toThrow('No se pudo leer .env.test')
     expect(refusal(direct(DISPOSABLE), { NUXT_DATABASE_URL: broken }, noFiles)).toContain('NUXT_DATABASE_URL del entorno')
+  })
+
+  it('regresión: un archivo de la app que existe y no se puede leer detiene la prueba (no cuenta como ausente)', () => {
+    const message = 'No se pudo leer .env: no se puede comprobar que la base de pruebas sea otra.'
+    expect(() => protectedTargets({}, unreadable('production'))).toThrow(message)
+    // Con una base desechable válida también: la de producción no se conoce y podría ser esa misma.
+    expect(refusal(direct(DISPOSABLE), {}, unreadable('production'))).toBe(message)
+    expect(refusal(direct(PROD), {}, unreadable('production'))).toBe(message)
+    expect(refusal(direct(DISPOSABLE), {}, unreadable('test'))).toContain('No se pudo leer .env.test:')
+  })
+
+  it('regresión: los otros dos archivos legibles y apuntando a otras ramas no bastan', () => {
+    const read = unreadable('production', { development: direct(DEV), test: pooled(E2E) })
+    expect(refusal(direct(DISPOSABLE), { NUXT_DATABASE_URL: direct(ONLY_ENV) }, read)).toContain('No se pudo leer .env:')
+    expect(refusal(direct(DISPOSABLE), {}, unreadable('development', { test: pooled(E2E), production: direct(PROD) })))
+      .toContain('No se pudo leer .env.development:')
   })
 })
 
