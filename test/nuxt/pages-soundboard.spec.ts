@@ -10,12 +10,15 @@ import SoundboardPage from '~/pages/soundboard/index.vue'
 import { buttonsWithText, calls, failFromServer, failWith, flush, mockApi, resetCalls } from './helpers/api'
 import { library, pack, setMe, sound, toasts } from './soundboard-fixtures'
 
-// howler nunca se carga de verdad: un sonido simulado que «carga» al instante.
+// howler nunca se carga de verdad: un sonido simulado que «carga» al instante. `howls` guarda cada uno, para provocar
+// sus errores de carga.
+const howls = vi.hoisted(() => [] as { options: Record<string, (...args: unknown[]) => void> }[])
 vi.mock('howler', () => {
   class Howl {
     options: Record<string, (...args: unknown[]) => void>
     constructor(options: Record<string, (...args: unknown[]) => void>) {
       this.options = options
+      howls.push(this)
     }
 
     state() {
@@ -44,6 +47,7 @@ vi.mock('howler', () => {
 type Wrapper = VueWrapper
 
 beforeEach(() => {
+  howls.length = 0
   clearNuxtData()
   resetCalls()
   useToast().toasts.value = []
@@ -454,6 +458,133 @@ describe('/soundboard — favoritos: otra cuenta entra en la misma pestaña', ()
   })
 })
 
+describe('/soundboard — favoritos: la misma cuenta sale y vuelve a entrar', () => {
+  const FAVORITE = '/api/soundboard/sonidos/s1/favorito'
+  /** Las escrituras de favorito que llegaron al servidor, en orden. */
+  let writes: string[] = []
+  /** Lo que el servidor tiene guardado de `s1` para la cuenta. */
+  let stored = false
+  let held = Promise.withResolvers<void>()
+  /** Cómo termina la primera escritura (la de la sesión anterior), una vez soltada. */
+  let firstFails = false
+  let wrapper: Wrapper
+
+  const star = () => card(wrapper, 'Aplausos').get('[aria-label="Marcar Aplausos como favorito"]')
+  const pressed = () => star().attributes('aria-pressed')
+  const listRequests = () => calls.filter(c => c.method === 'GET' && c.url === '/api/soundboard/sonidos').length
+
+  beforeEach(() => {
+    writes = []
+    stored = false
+    held = Promise.withResolvers<void>()
+    firstFails = false
+    // La primera escritura queda detenida hasta `held.resolve()`; las demás responden al momento.
+    const write = (method: 'PUT' | 'DELETE') => async () => {
+      const first = writes.length === 0
+      writes.push(method)
+      if (first) {
+        await held.promise
+        if (firstFails) throw createError({ statusCode: 500 })
+      }
+      stored = method === 'PUT'
+      return null
+    }
+    mockApi('PUT', FAVORITE, write('PUT'))
+    mockApi('DELETE', FAVORITE, write('DELETE'))
+    mockApi('GET', '/api/soundboard/sonidos', () => ({ items: library().map(item => (item.id === 's1' ? { ...item, isFavorite: stored } : item)) }))
+  })
+
+  /** A marca la estrella (su PUT queda detenido) y la desmarca (un DELETE en cola), y sale. */
+  async function signOut() {
+    wrapper = await mount()
+    await star().trigger('click')
+    await star().trigger('click')
+    await flush(10)
+    expect(writes).toEqual(['PUT'])
+    expect(pressed()).toBe('false')
+
+    // Como `logout()`: se limpia el perfil y la página privada se desmonta. El estado de Nuxt y el módulo siguen ahí.
+    wrapper.unmount()
+    useMe().clearMe()
+    await flush()
+  }
+
+  /** La misma cuenta vuelve a entrar en la misma pestaña: mismo id de usuario, otra sesión. */
+  async function signBackIn() {
+    await signOut()
+    setMe('editor', 'u1')
+    wrapper = await mount()
+    expect(pressed()).toBe('false')
+  }
+
+  it('al terminar el PUT de la sesión anterior no sale el DELETE en cola ni un aviso, y la lista se pide una vez para mostrar lo guardado', async () => {
+    await signBackIn()
+    const before = listRequests()
+
+    held.resolve()
+    await flush(20)
+    expect(writes).toEqual(['PUT'])
+    expect(stored).toBe(true)
+    expect(toasts()).toEqual([])
+    expect(listRequests()).toBe(before + 1)
+    expect(pressed()).toBe('true')
+
+    // La estrella sigue funcionando con normalidad en la sesión nueva.
+    await star().trigger('click')
+    await flush(20)
+    expect(writes).toEqual(['PUT', 'DELETE'])
+    expect(stored).toBe(false)
+    expect(pressed()).toBe('false')
+  })
+
+  it('un toque en la sesión nueva con el PUT anterior aún detenido manda su propia escritura ya, y la anterior no la pisa', async () => {
+    await signBackIn()
+
+    await star().trigger('click')
+    await flush(20)
+    // No esperó a la escritura de la sesión anterior ni se sumó a ella.
+    expect(writes).toEqual(['PUT', 'PUT'])
+    expect(stored).toBe(true)
+    expect(pressed()).toBe('true')
+
+    held.resolve()
+    await flush(20)
+    expect(writes).toEqual(['PUT', 'PUT'])
+    expect(toasts()).toEqual([])
+    expect(pressed()).toBe(String(stored))
+    expect(pressed()).toBe('true')
+
+    await star().trigger('click')
+    await flush(20)
+    expect(writes).toEqual(['PUT', 'PUT', 'DELETE'])
+    expect(pressed()).toBe('false')
+  })
+
+  it('si el PUT anterior falla cuando la cuenta ya volvió a entrar, no hay aviso, la estrella no cambia y la lista no se pide', async () => {
+    firstFails = true
+    await signBackIn()
+    const before = listRequests()
+
+    held.resolve()
+    await flush(20)
+    expect(writes).toEqual(['PUT'])
+    expect(toasts()).toEqual([])
+    expect(pressed()).toBe('false')
+    expect(listRequests()).toBe(before)
+  })
+
+  it('si nadie volvió a entrar cuando termina el PUT, no se pide la lista ni sale un aviso', async () => {
+    await signOut()
+    const before = listRequests()
+
+    held.resolve()
+    await flush(20)
+    expect(writes).toEqual(['PUT'])
+    expect(listRequests()).toBe(before)
+    expect(toasts()).toEqual([])
+  })
+})
+
 describe('/soundboard — más de 100 seleccionados', () => {
   const many = () => Array.from({ length: 101 }, (_, i) => sound({ id: `m${String(i).padStart(3, '0')}`, name: `Efecto ${String(i).padStart(3, '0')}`, fileId: `mf${i}` }))
 
@@ -648,5 +779,46 @@ describe('/soundboard — reproducción', () => {
     await wrapper.get('button[aria-label="Detener todos los sonidos"]').trigger('click')
     await flush(10)
     expect(card(wrapper, 'Aplausos').attributes('data-status')).toBe('idle')
+  })
+})
+
+describe('/soundboard — audio que no carga', () => {
+  const lists = () => calls.filter(call => call.method === 'GET' && call.url === '/api/soundboard/sonidos').length
+
+  /** Monta, espera a que se precarguen los sonidos y pasa a relojes simulados para la ventana de 5 s. */
+  async function mountWithHowls() {
+    const wrapper = await mount()
+    await vi.waitFor(() => expect(howls.length).toBeGreaterThanOrEqual(2))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    return wrapper
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('una ráfaga de errores pide la lista al empezar y una vez más al cerrar la ventana', async () => {
+    await mountWithHowls()
+    const before = lists()
+    howls[0]!.options.onloaderror?.(0, 'x')
+    howls[1]!.options.onloaderror?.(0, 'x')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(lists()).toBe(before + 1)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(lists()).toBe(before + 2)
+  })
+
+  // Regresión: la llamada final de la ráfaga salía después de dejar la página (p. ej. al cerrar sesión, ya sin sesión).
+  it('si la persona deja la página dentro de la ventana, la lista no se vuelve a pedir', async () => {
+    const wrapper = await mountWithHowls()
+    const before = lists()
+    howls[0]!.options.onloaderror?.(0, 'x')
+    howls[1]!.options.onloaderror?.(0, 'x')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(lists()).toBe(before + 1)
+    wrapper.unmount()
+    mounted = null
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(lists()).toBe(before + 1)
   })
 })

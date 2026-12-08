@@ -273,6 +273,79 @@ answered in the browser (`page.route`): no database, bucket or session was used.
       never uploaded; leaving the sound page before the audio starts gives no toast and no redirect and the tray shows
       it playing, and staying gives one toast and the board. No horizontal scroll, no console errors besides the injected
       404s. Not checked in a browser: 9.14 (server only) and anything with real data or SSR of these pages.
+- [x] 9.18 A 401/403 that answers a request sent in an earlier session is ignored: `useMe()` keeps a session counter
+      (`sessionEpoch`, `useState('me-epoch')`; up on `clearMe()` and when `refreshMe()` returns another user id or none)
+      and `$api` runs its 401/403 handling only when the counter is the one read before sending. The caller still gets
+      the error. Several 401s of one session now redirect once.
+      Verify: `test/nuxt/api-errors.spec.ts` (10 tests; the 6 on stale and repeated responses fail without the check).
+- [x] 9.19 `test:db` guard: an app env file that exists and cannot be read stops the run instead of counting as
+      missing (`readEnvFileIfPresent` in `scripts/env.ts`: `null` only on `ENOENT`; `protectedTargets` rethrows with the
+      file name only).
+      Verify: `test/unit/db-test-target.spec.ts` («un archivo de la app que existe y no se puede leer…», «los otros dos
+      archivos legibles…»), `test/unit/env.spec.ts` (`readEnvFileIfPresent`).
+      Ran for 9.18–9.19 (2026-12-08): `bun run typecheck` passes; `test:coverage` (unit + nuxt in full) 193 files, 3190
+      tests, 96.87 / 92.65 / 94.91 / 97.85 %; e2e **targeted** with the person's go-ahead (`routes-guard`, `calendar`,
+      `responsive-theme`: 84 passed; its setup applied `0021` to the **test** branch). Browser (headless Chromium on
+      `bun run dev`, the whole API answered with `page.route`, entered from `/login`; 360 and 1280 px, both themes, 144
+      checks, all passed): the mini-player survives Archivos / Soundboard / Calendario; a 401, a 403 by account status
+      and a plain 403 held across a sign-out and sign-in of the same account leave the page, the session and the playing
+      audio untouched while the caller gets the error; a 401 of the current session goes to `/login?redirect=…` and
+      closes the player, signing in returns to the page, a plain 403 goes to `/acceso-denegado` (player kept), a 403 by
+      account status to `/pendiente` (player closed); visible keyboard focus on the login form, no horizontal scroll, no
+      console errors or hydration warnings.
+      Browser with real data (2026-12-08, agent-browser's Chrome, headed, on `bun run dev`; the person signed in by
+      hand with their admin account, real server, database and bucket): the 60-minute sound kept playing in the
+      mini-player across Archivos / Calendario / Soundboard at 1280 px dark and 360 px light; three requests held in
+      the page across a real sign-out and sign-in (1280 dark), and three more across a 401 of the current session and a
+      new sign-in (360 light), were answered late with 401, 403 by account status and plain 403: each rejected for its
+      caller and the page, the profile, the session counter and the playing audio did not change; in the current
+      session a plain 403 went to `/acceso-denegado` (player kept) and a 401 to `/login?redirect=%2Farchivos` (player
+      closed), and signing in returned to `/archivos`; full loads (SSR) of `/`, Archivos, Soundboard and Calendario at
+      360 and 1280 px in both themes showed content, no horizontal scroll and no console errors or hydration warnings;
+      keyboard focus on the login form is visible and in order; sign-out from the user menu and from the mobile menu
+      works. Only the late 401/403 answers were simulated (a `fetch` wrapper for two test URLs). Not checked with real
+      data: a 403 by account status of the current session (it needs a disabled account).
+      Not done: the full e2e suite (9.13) and `bun run test:db` (needs `CLOUDY_DB_TEST_URL`).
+- [x] 9.20 A pending favorite belongs to the session, not the user id: `useSounds().toggleFavorite` reads
+      `useMe().sessionEpoch` at the tap (map key and overlay `owner` are that counter), so a write left by a session
+      that ended is abandoned also when the **same account** signs back in on the tab: no queued request, no toast, no
+      write into the new list, and a new tap sends its own write. If the abandoned write's request was saved and there
+      is a session, the list is refetched once (`refreshNuxtData(SOUNDS_KEY)`). No delta spec.
+      Verify: `pages-soundboard.spec.ts`, «favoritos: la misma cuenta sale y vuelve a entrar» (4 tests; all fail on the
+      previous user-id comparison); the three «otra cuenta» tests pass unchanged.
+      Ran (2026-12-08): `bun run typecheck` passes; `test:coverage` (unit + nuxt in full) 193 files, 3194 tests,
+      96.87 / 92.66 / 94.91 / 97.85 %. Browser (headless Chromium on `bun run dev`, the whole API answered with
+      `page.route`, signed in, out and in again through the UI without reloading; 360 and 1280 px, both themes, 72
+      checks, all passed): with the PUT held and a DELETE queued across sign-out and sign-in, the DELETE is never sent,
+      no toast, one list request and the star shows the stored value; a tap in the new session sends its own write at
+      once and the old one does not undo it; a late failure gives no toast, no change and no list request; with nobody
+      signed in nothing is requested when the write ends; a normal star / unstar sends one request each; no horizontal
+      scroll, no console errors or hydration warnings.
+      Browser with real data (2026-12-08, agent-browser's Chrome, headed, on `bun run dev`; the person signed in by
+      hand twice with the same account, real server and database; only the first favorite PUT was held, by a `fetch`
+      wrapper in the page): at 1280 px dark, star + unstar of one sound with the PUT held, sign-out from the user menu
+      and sign-in again without reloading, then the PUT released: no DELETE sent, no toast, one list request, and the
+      star showed the stored value; in the new session an unstar and a star sent one request each and the value
+      survived a reload; at 360 px light the star was put back to its original value (one request, kept after a
+      reload). No horizontal scroll, no console errors. Nothing else was written and nothing deleted.
+      Not done: e2e (no route or protected flow changes; the suite stays with 9.13), `bun run test:db`, and with real
+      data the held scenario at 360 px or in the light theme (it would need more sign-ins), a failing PUT and the
+      signed-out case (those three only in the mocked browser run and the component tests).
+- [x] 9.21 The list refresh after an audio load error never runs once the person left `/soundboard`. Cause: the page
+      throttles it with `useThrottleFn(…, 5000)`, whose **trailing** call (a second load error inside the 5 s window)
+      is a `setTimeout` that unmounting does not cancel, so it sent `GET /api/soundboard/sonidos` up to 5 s after leaving
+      the page, e.g. on `/login` after signing out (answered 401 with a real server). Not tied to the mobile menu: the
+      same request appeared at 1280 px when the sign-out fell inside the window. Fix: the throttled function does
+      nothing after `onBeforeUnmount`; while mounted the burst still refetches at its start and once at its end.
+      No delta spec.
+      Verify: `pages-soundboard.spec.ts`, «audio que no carga» (2 tests; «si la persona deja la página dentro de la
+      ventana…» fails without the fix: 3 list requests instead of 2).
+      Ran (2026-12-08): `bun run typecheck` passes; `test:coverage` (unit + nuxt in full) 193 files, 3196 tests,
+      96.88 / 92.68 / 94.94 / 97.85 %. Browser (headless Chromium on `bun run dev`, the whole API answered with
+      `page.route`, audio content 404): a CDP initiator trace showed the extra request coming from the trailing throttle
+      call (`onLoadError` → `index.vue` → `refresh`) ~4 s after sign-out at both 360 and 1280 px; with the fix none. The
+      9.20 browser script (72 checks, 360 and 1280 px, both themes) passes with the list counted right after sign-out
+      (its 1.5 s wait removed). Not done: real data, e2e.
 - [ ] 9.13 Gates. Done 2026-12-08: `bun run typecheck` passes; `test:unit` 85 files / 1690 tests; `test:coverage` 191
       files, 3158 tests, 96.85 / 92.63 / 94.91 / 97.83 %; production build passes (built to a separate directory because
       a dev server was running on `.nuxt`); `openspec validate soundboard --strict` valid.

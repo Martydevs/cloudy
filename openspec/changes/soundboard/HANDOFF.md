@@ -16,7 +16,7 @@ change are in `proposal.md`, `design.md`, `specs/` and `tasks.md`, and the proje
 | 6. E2E, budgets, docs | 6.1, 6.2, 6.3 done; **6.4** waits on one e2e test outside this change (see «Open items») |
 | 7. Batch uploads | In progress (uncommitted on `soundboard-batch-uploads`) |
 | 8. Long-audio player, mini-player, 2 h uploads | 8.1–8.6 done; 8.7 gates pass except a green full e2e run (infra flakiness, see `tasks.md`); 8.8 browser check on dev done (see `tasks.md`) |
-| 9. Corrections after the frontend review | 9.1–9.12 done (2026-12-08); **9.13** waits on the e2e suite and the browser check with real data (see `tasks.md`) |
+| 9. Corrections after the frontend review | 9.1–9.12 and 9.14–9.20 done (2026-12-08; 9.18 = stale 401/403 ignored, 9.19 = `test:db` guard stops on an unreadable env file, 9.20 = a pending favorite belongs to the session, same account signing back in included); **9.13** waits on the e2e suite and the browser check with real data (see `tasks.md`) |
 
 ## Last verified results (2026-12-04)
 

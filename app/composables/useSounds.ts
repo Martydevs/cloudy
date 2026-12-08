@@ -18,22 +18,23 @@ export type SoundChip = 'all' | 'favorites' | `cat:${string}`
  * sonido van de una en una (dos a la vez pueden llegar al servidor en otro orden y dejar guardado lo contrario de lo que
  * se ve); la que está en curso, al terminar, manda otra si lo pedido cambió mientras tanto.
  *
- * Cada escritura es de la cuenta que la pidió (la clave es `favoriteWriteKey(cuenta, sonido)`): el mapa vive en el módulo
- * y sobrevive a un cambio de cuenta en la misma pestaña, así que otra persona nunca se cuelga de la escritura de la
- * anterior ni hereda lo que esa tenía pedido.
+ * Cada escritura es de la sesión que la pidió (la clave es `favoriteWriteKey(sesión, sonido)`, con el contador de
+ * sesiones de `useMe()`): el mapa vive en el módulo y sobrevive a un cambio de sesión en la misma pestaña, así que la
+ * sesión siguiente (otra persona, o la misma que salió y volvió a entrar) nunca se cuelga de la escritura de la anterior
+ * ni hereda lo que esa tenía pedido.
  */
 const favoriteWrites = new Map<string, { desired: boolean }>()
 
-const favoriteWriteKey = (owner: string | null, soundId: string) => `${owner ?? ''}\n${soundId}`
+const favoriteWriteKey = (owner: number, soundId: string) => `${owner}\n${soundId}`
 
 /**
  * La estrella que se muestra de cada sonido mientras la lista aún puede traer un valor viejo (id → favorito), junto con
- * la cuenta que la pidió (`owner`, el id de usuario): solo se aplica mientras esa cuenta es la de la sesión. Vive en
- * `useState`, no en la `data` de la lista, para que una recarga no la borre.
+ * la sesión que la pidió (`owner`, el contador de sesiones de `useMe()` al tocar): solo se aplica mientras esa sesión
+ * sigue abierta. Vive en `useState`, no en la `data` de la lista, para que una recarga no la borre.
  */
 export const FAVORITE_OVERRIDES_KEY = 'soundboard-favorite-overrides'
 
-interface FavoriteOverrides { owner: string | null, shown: Record<string, boolean> }
+interface FavoriteOverrides { owner: number | null, shown: Record<string, boolean> }
 
 export function useSounds() {
   const api = useApi()
@@ -42,17 +43,21 @@ export function useSounds() {
   const m = messages.soundboard
   const { data, pending, error, refresh } = useApiFetch<SoundList>('/api/soundboard/sonidos', { key: SOUNDS_KEY })
 
-  const { me } = useMe()
-  /** La cuenta de la sesión ahora mismo (se lee en cada uso: cambia al salir y entrar con otra en la misma pestaña). */
-  const sessionOwner = () => me.value?.user.id ?? null
+  const nuxtApp = useNuxtApp()
+  const { me, sessionEpoch } = useMe()
+  /**
+   * La sesión de ahora mismo (se lee en cada uso). Es el contador de sesiones y no el id de usuario: la misma persona
+   * que sale y vuelve a entrar en la pestaña tiene otra sesión, con su propia lista recién cargada.
+   */
+  const sessionOwner = () => sessionEpoch.value
 
   const favoriteOverrides = useState<FavoriteOverrides>(FAVORITE_OVERRIDES_KEY, () => ({ owner: null, shown: {} }))
 
-  /** Las estrellas pendientes de una cuenta; las de otra cuenta no cuentan. */
-  const overridesOf = (owner: string | null): Record<string, boolean> =>
+  /** Las estrellas pendientes de una sesión; las de otra sesión no cuentan. */
+  const overridesOf = (owner: number): Record<string, boolean> =>
     favoriteOverrides.value.owner === owner ? favoriteOverrides.value.shown : {}
 
-  /** La lista con las estrellas pendientes (de la cuenta de la sesión) encima: lo que se ve. */
+  /** La lista con las estrellas pendientes (de la sesión abierta) encima: lo que se ve. */
   const sounds = computed<Sound[]>(() => {
     const items = data.value?.items ?? []
     const shown = overridesOf(sessionOwner())
@@ -71,13 +76,13 @@ export function useSounds() {
     data.value = { items: data.value.items.map(sound => (sound.id === id ? { ...sound, ...changes } : sound)) }
   }
 
-  /** Pone la estrella pendiente de una cuenta; lo que hubiera de otra cuenta se descarta. */
-  function showFavorite(owner: string | null, id: string, favorite: boolean) {
+  /** Pone la estrella pendiente de una sesión; lo que hubiera de otra sesión se descarta. */
+  function showFavorite(owner: number, id: string, favorite: boolean) {
     favoriteOverrides.value = { owner, shown: { ...overridesOf(owner), [id]: favorite } }
   }
 
-  /** Quita la estrella pendiente de una cuenta. Si lo guardado ya es de otra cuenta, no se toca. */
-  function settleFavorite(owner: string | null, id: string) {
+  /** Quita la estrella pendiente de una sesión. Si lo guardado ya es de otra sesión, no se toca. */
+  function settleFavorite(owner: number, id: string) {
     if (favoriteOverrides.value.owner !== owner || !(id in favoriteOverrides.value.shown)) return
     const { [id]: _settled, ...rest } = favoriteOverrides.value.shown
     favoriteOverrides.value = { owner, shown: rest }
@@ -93,9 +98,11 @@ export function useSounds() {
    * petición de la lista en vuelo, salió antes de que la escritura terminara y puede traer el valor viejo: se espera a
    * que llegue y lo guardado se escribe encima (sin pedir la lista otra vez).
    *
-   * La escritura es de la cuenta que tocó la estrella. Si al volver de una espera la sesión ya es de otra cuenta (o no
-   * hay sesión), se abandona ahí: no manda otra petición, no avisa, no escribe en la lista (que ya es la de la otra
-   * cuenta) y no toca las estrellas pendientes de esa cuenta.
+   * La escritura es de la sesión que tocó la estrella. Si al volver de una espera esa sesión ya terminó (salió, entró
+   * otra cuenta o la misma cuenta volvió a entrar), se abandona ahí: no manda otra petición, no avisa, no escribe en la
+   * lista (que ya es la de la sesión nueva) y no toca las estrellas pendientes de esa sesión. Solo queda un caso: la
+   * petición que ya iba en camino pudo guardarse después de que la sesión nueva cargara su lista (si es la misma
+   * persona, su lista quedó vieja), así que, si se guardó y hay sesión, la lista se pide una vez más, sin aviso.
    */
   async function toggleFavorite(sound: Pick<Sound, 'id' | 'isFavorite'>) {
     const owner = sessionOwner()
@@ -117,11 +124,19 @@ export function useSounds() {
     /** Lo que el servidor tiene guardado. */
     let stored = !next
     let gone = false
+    /** ¿El servidor aceptó alguna petición de esta escritura? */
+    let saved = false
+    /** La sesión terminó durante la escritura: lo pendiente se suelta y la sesión nueva ve lo que quedó guardado. */
+    const abandon = async () => {
+      settleFavorite(owner, sound.id)
+      if (saved && me.value) await nuxtApp.runWithContext(() => refreshNuxtData(SOUNDS_KEY))
+    }
     try {
       while (current() && stored !== write.desired) {
         const target = write.desired
         await api(`/api/soundboard/sonidos/${sound.id}/favorito`, { method: target ? 'PUT' : 'DELETE' })
         stored = target
+        saved = true
       }
     }
     catch (failure) {
@@ -134,15 +149,15 @@ export function useSounds() {
     finally {
       favoriteWrites.delete(key)
     }
-    // La sesión cambió durante la escritura: lo pendiente de esta cuenta se suelta y no se toca nada más.
-    if (!current()) return settleFavorite(owner, sound.id)
+    // La sesión terminó durante la escritura.
+    if (!current()) return abandon()
     // El sonido ya no está: la lista nueva lo dirá. Si no, una lista en vuelo es anterior a esta escritura.
     if (gone) await refresh()
     else if (pending.value) await until(pending).toBe(false)
     // Mientras tanto la persona volvió a tocar la estrella: esa escritura es ahora la dueña de lo que se ve.
     if (favoriteWrites.has(key)) return
-    // La espera de la lista también pudo cruzar un cambio de cuenta.
-    if (!current()) return settleFavorite(owner, sound.id)
+    // La espera de la lista también pudo cruzar un cambio de sesión.
+    if (!current()) return abandon()
     patch(sound.id, { isFavorite: stored })
     settleFavorite(owner, sound.id)
   }
