@@ -320,12 +320,15 @@ Never print or commit their values.
   Limit: 60 generations per hour per person (`peticiones-img:<userId>`).
   **Review before generating**: «Generar imágenes» on `PrayerSelectionBar` creates nothing: it opens `LazyPrayerReviewDialog` (behind `v-if`, so the route's JS
   budget is untouched) with the selected requests in image order. `usePrayerReview` (state in `useState('prayer-review')` by file id, one `AbortController` per
-  opening in a module variable) does **one** `GET /api/peticiones/transcripciones?ids=…` (1–40) and then reads the photos with no stored transcript **one at a time,
-  in image order** (`POST …/transcripciones/:fileId/lectura { force? }`); closing the dialog stops reading. Per card: `waiting` | `reading` | `draft` | `verified` |
+  opening in a module variable) does **one** `GET /api/peticiones/transcripciones?ids=…` (1–40) and then reads the photos with no stored transcript **up to
+  `PRAYER_TRANSCRIPT_CONCURRENCY` (4) at a time, started in image order** (`POST …/transcripciones/:fileId/lectura { force? }`; change
+  `peticiones-lectura-paralela`, browser only, no server change): a slot belongs to the HTTP request (a module `inFlight` set, replaced on each opening),
+  not to the card, so «Escribir a mano» on a card being read frees nothing until its call ends, and `reload()` never starts a second call for an id still
+  in flight; each read's `finally` frees its slot and pumps again; completion order is arbitrary. Closing the dialog aborts every read in flight. Per card: `waiting` | `reading` | `draft` | `verified` |
   `empty` (the model found no text) | `failed`. «Guardar y verificar» and the «Verificada» checkbox go through `PATCH …/transcripciones/:fileId { text, verified }`
   (ticking the box on a card with unsaved edits saves what is on screen); «Escribir a mano» only changes the card (the row is created on save); «Volver a leer»
-  confirms and reads with `force`. `quota_exceeded` / `not_configured` stop the reads for every remaining photo (banner «avisa a un administrador», hand-writing still
-  works); `unreadable_image` (a HEIC with no JPEG copy) offers hand-writing or «Quitar de la selección». The dialog's own **Generar imágenes** is disabled, with the
+  confirms and reads with `force`. `quota_exceeded` / `not_configured` stop the reads for every photo not yet started (reads already in flight finish and keep
+  their result, so up to 4 calls can be sent before the error is seen; banner «avisa a un administrador», hand-writing still works); `unreadable_image` (a HEIC with no JPEG copy) offers hand-writing or «Quitar de la selección». The dialog's own **Generar imágenes** is disabled, with the
   reason in a live region, until every card is verified and nothing is unsaved; only then the page creates the generation (below). Dirty text asks through `useConfirm`
   before switching card or closing. The text box takes most of the space: the active photo is hidden until «Ver imagen» (one choice for the whole dialog; `inert`
   while hidden). Transcripts live in **`prayer_transcripts`** (migration `0014`: one row per `files.id`, `ON DELETE CASCADE`, so purging the photo

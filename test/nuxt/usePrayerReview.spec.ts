@@ -1,11 +1,12 @@
-// Revisión del texto de las peticiones (revisión antes de generar): una sola carga de lo guardado, lectura una a la vez y
-// en el orden de las imágenes, reutilizar lo guardado, cerrar deja de leer, un fallo no detiene a las demás, sin crédito o
-// sin configurar se detiene todo, y guardar, verificar, reintentar, escribir a mano y volver a leer.
+// Revisión del texto de las peticiones (revisión antes de generar): una sola carga de lo guardado, lectura de hasta
+// `PRAYER_TRANSCRIPT_CONCURRENCY` fotos a la vez empezadas en el orden de las imágenes, reutilizar lo guardado, cerrar deja
+// de leer, un fallo no detiene a las demás, sin crédito o sin configurar no empieza ninguna más, y guardar, verificar,
+// reintentar, escribir a mano y volver a leer.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getQuery, setResponseStatus } from 'h3'
 import type { H3Event } from 'h3'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
-import { PRAYER_TRANSCRIPT_TIMEOUT_MS } from '#shared/constants/prayers'
+import { PRAYER_TRANSCRIPT_CONCURRENCY, PRAYER_TRANSCRIPT_TIMEOUT_MS } from '#shared/constants/prayers'
 import type { PrayerTranscript } from '#shared/types/api'
 import { calls, flush, mockApi, resetCalls } from './helpers/api'
 import { prayer } from './prayer-fixtures'
@@ -17,7 +18,9 @@ mockNuxtImport('useApi', original => () => (net.offline ? (() => Promise.reject(
 type Reply = (event: H3Event) => unknown
 
 const REQUESTS = [prayer(1), prayer(2), prayer(3)]
-const [A, B, C] = REQUESTS.map(request => request.id) as [string, string, string]
+/** Seis peticiones: dos más de las que se leen a la vez. */
+const SIX = [1, 2, 3, 4, 5, 6].map(n => prayer(n))
+const [A, B, C, D, E, F] = SIX.map(request => request.id) as [string, string, string, string, string, string]
 
 const transcript = (fileId: string, changes: Partial<PrayerTranscript> = {}): PrayerTranscript => ({
   fileId, text: `Texto de ${fileId.slice(-1)}`, status: 'draft', origin: 'model', verifiedAt: null, verifiedBy: null, updatedAt: '2026-11-17T10:00:00.000Z',
@@ -35,6 +38,9 @@ let listQueries: string[] = []
 const reads = new Map<string, Reply>()
 const saves = new Map<string, Reply>()
 const gates = new Map<string, () => void>()
+/** Lecturas que el servidor simulado está atendiendo ahora y el máximo que atendió a la vez. */
+let active = 0
+let peak = 0
 /** La lectura de `id` espera hasta `release(id)`. */
 function hold(id: string, reply: Reply = () => transcript(id)) {
   reads.set(id, async (event) => {
@@ -68,6 +74,8 @@ beforeEach(() => {
   reads.clear()
   saves.clear()
   gates.clear()
+  active = 0
+  peak = 0
   usePrayerReview().close()
   useState('prayer-review').value = {}
   useState('prayer-review-requests').value = []
@@ -76,8 +84,16 @@ beforeEach(() => {
     listQueries.push(String(getQuery(event).ids))
     return listReply ? listReply(event) : stored
   })
-  for (const id of [A, B, C]) {
-    mockApi('POST', `/api/peticiones/transcripciones/${id}/lectura`, (event: H3Event) => (reads.get(id) ?? (() => transcript(id)))(event))
+  for (const id of [A, B, C, D, E, F]) {
+    mockApi('POST', `/api/peticiones/transcripciones/${id}/lectura`, async (event: H3Event) => {
+      peak = Math.max(peak, ++active)
+      try {
+        return await (reads.get(id) ?? (() => transcript(id)))(event)
+      }
+      finally {
+        active--
+      }
+    })
     mockApi('PATCH', `/api/peticiones/transcripciones/${id}`, (event: H3Event) => (saves.get(id) ?? (() => transcript(id, { status: 'verified' })))(event))
   }
 })
@@ -88,28 +104,120 @@ afterEach(() => {
 })
 
 describe('usePrayerReview', () => {
-  it('una sola carga para todos los ids y después lee las que faltan, una a la vez y en el orden de las imágenes', async () => {
+  it('una sola carga para todos los ids y después lee a la vez las que faltan; cada tarjeta termina por su cuenta', async () => {
     hold(A)
     hold(C)
     stored = [transcript(B, { status: 'verified', text: 'Ya verificada' })]
     const review = await open()
     expect(listQueries).toEqual([[A, B, C].join(',')])
     expect(review.phase.value).toBe('ready')
-    // La primera se está leyendo, la segunda ya tenía texto y la tercera espera su turno.
-    expect(statuses()).toEqual(['reading', 'verified', 'waiting'])
-    expect(readCalls()).toEqual([A])
+    // Las dos sin texto se leen a la vez; la que ya tenía texto no se lee: no gasta crédito.
+    expect(statuses()).toEqual(['reading', 'verified', 'reading'])
+    expect(readCalls()).toEqual([A, C])
+
+    // La tercera termina primero: solo cambia su tarjeta.
+    await release(C)
+    expect(statuses()).toEqual(['reading', 'verified', 'draft'])
+    expect(review.announcement.value).toBe('Texto de la petición de Invitado 3 listo para revisar')
 
     await release(A)
     expect(card(A)).toMatchObject({ status: 'draft', text: 'Texto de 1' })
-    expect(statuses()).toEqual(['draft', 'verified', 'reading'])
-    expect(readCalls()).toEqual([A, C])
-
-    await release(C)
     expect(statuses()).toEqual(['draft', 'verified', 'draft'])
-    // La que ya tenía texto guardado no se lee: no gasta crédito.
     expect(readCalls()).toEqual([A, C])
     expect(calls.filter(c => c.url.endsWith('/lectura')).map(c => c.body)).toEqual([{ force: false }, { force: false }])
-    expect(review.announcement.value).toBe('Texto de la petición de Invitado 3 listo para revisar')
+    expect(review.announcement.value).toBe('Texto de la petición de Invitado 1 listo para revisar')
+  })
+
+  it(`lee hasta ${PRAYER_TRANSCRIPT_CONCURRENCY} a la vez, empezadas en el orden de las imágenes; al terminar una empieza la siguiente`, async () => {
+    for (const id of [A, B, C, D, E, F]) hold(id)
+    await open(SIX)
+    expect(readCalls()).toEqual([A, B, C, D])
+    expect(statuses()).toEqual(['reading', 'reading', 'reading', 'reading', 'waiting', 'waiting'])
+
+    // Termina la tercera (fuera de orden): solo cambia su tarjeta y la quinta empieza al instante.
+    await release(C)
+    expect(statuses()).toEqual(['reading', 'reading', 'draft', 'reading', 'reading', 'waiting'])
+    expect(readCalls()).toEqual([A, B, C, D, E])
+
+    await release(A)
+    expect(readCalls()).toEqual([A, B, C, D, E, F])
+    for (const id of [B, D, E, F]) await release(id)
+    expect(statuses()).toEqual(['draft', 'draft', 'draft', 'draft', 'draft', 'draft'])
+    expect(peak).toBe(PRAYER_TRANSCRIPT_CONCURRENCY)
+  })
+
+  it('las que ya tienen texto guardado no ocupan lugar: se leen a la vez las cuatro que faltan', async () => {
+    stored = [transcript(A), transcript(B, { status: 'verified' })]
+    for (const id of [C, D, E, F]) hold(id)
+    await open(SIX)
+    expect(readCalls()).toEqual([C, D, E, F])
+    expect(statuses()).toEqual(['draft', 'verified', 'reading', 'reading', 'reading', 'reading'])
+    for (const id of [C, D, E, F]) await release(id)
+    expect(readCalls()).toEqual([C, D, E, F])
+  })
+
+  it('una lectura que falla libera su lugar para la siguiente', async () => {
+    reads.set(A, fail(502, { code: 'provider' }))
+    for (const id of [B, C, D, E, F]) hold(id)
+    await open(SIX)
+    expect(card(A).status).toBe('failed')
+    expect(readCalls()).toEqual([A, B, C, D, E])
+    expect(card(F).status).toBe('waiting')
+    for (const id of [B, C, D, E, F]) await release(id)
+    expect(peak).toBeLessThanOrEqual(PRAYER_TRANSCRIPT_CONCURRENCY)
+  })
+
+  it('el plazo de las lecturas vence: cada una queda fallida por tiempo y su lugar pasa a la que esperaba', async () => {
+    for (const id of [A, B, C, D, E]) hold(id)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const tick = async () => {
+      for (let i = 0; i < 8; i++) await vi.advanceTimersByTimeAsync(0)
+    }
+    const review = usePrayerReview()
+    void review.open(SIX.slice(0, 5))
+    await tick()
+    expect(readCalls()).toEqual([A, B, C, D])
+    await vi.advanceTimersByTimeAsync(PRAYER_TRANSCRIPT_TIMEOUT_MS + 1)
+    await tick()
+    expect(statuses().slice(0, 4)).toEqual(['failed', 'failed', 'failed', 'failed'])
+    expect(card(A)).toMatchObject({ errorCode: 'timeout', retryable: true })
+    expect(card(E).status).toBe('reading')
+    expect(readCalls()).toEqual([A, B, C, D, E])
+    vi.useRealTimers()
+    for (const id of [A, B, C, D, E]) await release(id)
+    expect(card(E).status).toBe('draft')
+  })
+
+  it('escribir a mano una que se está leyendo no libera su lugar hasta que su llamada termina', async () => {
+    for (const id of [A, B, C, D, E]) hold(id)
+    const review = await open(SIX.slice(0, 5))
+    review.writeByHand(A)
+    await flush()
+    expect(card(A)).toMatchObject({ status: 'draft', text: '' })
+    // La llamada de la primera sigue abierta: la quinta todavía espera.
+    expect(readCalls()).toEqual([A, B, C, D])
+    expect(card(E).status).toBe('waiting')
+    await release(A)
+    expect(readCalls()).toEqual([A, B, C, D, E])
+    expect(card(A)).toMatchObject({ status: 'draft', text: '' })
+    for (const id of [B, C, D, E]) await release(id)
+    expect(peak).toBeLessThanOrEqual(PRAYER_TRANSCRIPT_CONCURRENCY)
+  })
+
+  it('refrescar mientras una se lee no la pide dos veces a la vez; al terminar se vuelve a pedir y el servidor da lo guardado', async () => {
+    hold(A)
+    const review = await open([prayer(1)])
+    expect(readCalls()).toEqual([A])
+    await review.reload()
+    await flush()
+    // Sin texto guardado todavía vuelve a la fila, pero su llamada sigue abierta: no hay una segunda.
+    expect(card(A).status).toBe('waiting')
+    expect(readCalls()).toEqual([A])
+    reads.delete(A)
+    await release(A)
+    expect(readCalls()).toEqual([A, A])
+    expect(card(A)).toMatchObject({ status: 'draft', text: 'Texto de 1' })
+    expect(peak).toBe(1)
   })
 
   it('con todo guardado no llama al modelo; cuenta verificadas y pendientes', async () => {
@@ -201,19 +309,26 @@ describe('usePrayerReview', () => {
   it.each([
     ['quota_exceeded', 'Se agotó el crédito del servicio de lectura. Escribe el texto a mano.'],
     ['not_configured', 'La lectura de fotos no está configurada. Escribe el texto a mano.'],
-  ] as const)('%s detiene la lectura de las que faltan; escribir a mano sigue funcionando', async (code, message) => {
-    reads.set(A, fail(503, { code }))
-    const review = await open()
+  ] as const)('%s: no empieza ninguna de las que faltan, las que ya se leían terminan y escribir a mano sigue funcionando', async (code, message) => {
+    hold(A, fail(503, { code }))
+    for (const id of [B, C, D]) hold(id)
+    const review = await open(SIX)
+    expect(readCalls()).toEqual([A, B, C, D])
+    await release(A)
     expect(review.halted.value).toBe(code)
-    // Ni la segunda ni la tercera se intentan.
-    expect(readCalls()).toEqual([A])
+    // La quinta y la sexta no se intentan; las que estaban en curso siguen.
     expect(review.cards.value.map(item => [item.status, item.retryable, item.error])).toEqual([
-      ['failed', false, message], ['failed', false, message], ['failed', false, message],
+      ['failed', false, message], ['reading', undefined, undefined], ['reading', undefined, undefined], ['reading', undefined, undefined],
+      ['failed', false, message], ['failed', false, message],
     ])
+    for (const id of [B, C, D]) await release(id)
+    expect(statuses()).toEqual(['failed', 'draft', 'draft', 'draft', 'failed', 'failed'])
+    expect(card(B).text).toBe('Texto de 2')
+    expect(readCalls()).toEqual([A, B, C, D])
 
-    review.writeByHand(B)
-    expect(card(B)).toMatchObject({ status: 'draft', text: '' })
-    expect(await review.save(B, 'Por mi familia')).toEqual({ ok: true })
+    review.writeByHand(E)
+    expect(card(E)).toMatchObject({ status: 'draft', text: '' })
+    expect(await review.save(E, 'Por mi familia')).toEqual({ ok: true })
     expect(saveCalls().map(c => c.body)).toEqual([{ text: 'Por mi familia', verified: true }])
   })
 
@@ -229,22 +344,24 @@ describe('usePrayerReview', () => {
     expect(readCalls()).toEqual([A, B, C])
   })
 
-  it('cerrar deja de leer: la lectura en curso se descarta y las siguientes no empiezan; reabrir vuelve a cargar', async () => {
-    hold(A)
-    const review = await open()
-    expect(readCalls()).toEqual([A])
+  it('cerrar deja de leer: las lecturas en curso se descartan y las siguientes no empiezan; reabrir vuelve a cargar', async () => {
+    for (const id of [A, B, C, D]) hold(id)
+    const review = await open(SIX.slice(0, 5))
+    expect(readCalls()).toEqual([A, B, C, D])
     review.close()
     expect(review.phase.value).toBe('idle')
-    await release(A)
-    expect(readCalls()).toEqual([A])
-    expect(card(A).status).toBe('reading')
+    for (const id of [A, B, C, D]) await release(id)
+    // Ninguna escribe en su tarjeta y la quinta no empieza.
+    expect(readCalls()).toEqual([A, B, C, D])
+    expect(statuses()).toEqual(['reading', 'reading', 'reading', 'reading', 'waiting'])
 
-    // Al reabrir, el servidor ya tiene el texto de la primera (su lectura terminó allá): no se lee de nuevo.
-    stored = [transcript(A)]
-    await open()
+    // Al reabrir, el servidor ya tiene el texto de las cuatro primeras (sus lecturas terminaron allá): solo se lee la quinta.
+    reads.clear()
+    stored = [A, B, C, D].map(id => transcript(id))
+    await open(SIX.slice(0, 5))
     expect(listQueries).toHaveLength(2)
-    expect(statuses()).toEqual(['draft', 'draft', 'draft'])
-    expect(readCalls()).toEqual([A, B, C])
+    expect(statuses()).toEqual(['draft', 'draft', 'draft', 'draft', 'draft'])
+    expect(readCalls()).toEqual([A, B, C, D, E])
   })
 
   it('reabrir con todo conocido muestra las tarjetas al instante mientras refresca', async () => {
@@ -386,14 +503,19 @@ describe('usePrayerReview', () => {
   it('sin crédito durante «Volver a leer»: la tarjeta vuelve a como estaba y las que esperaban quedan fallidas', async () => {
     stored = [transcript(A, { status: 'verified', text: 'Texto viejo' })]
     hold(B, fail(503, { code: 'quota_exceeded' }))
-    const review = await open([prayer(1), prayer(2), prayer(3)])
-    // La primera queda en fila para leerse de nuevo mientras la segunda sigue leyéndose.
+    for (const id of [C, D, E]) hold(id)
+    const review = await open(SIX)
+    // Los cuatro lugares están ocupados: «Volver a leer» de la primera y la sexta esperan su turno.
+    expect(readCalls()).toEqual([B, C, D, E])
     review.reread(A)
+    await flush()
+    expect(card(A).status).toBe('waiting')
     await release(B)
     expect(review.halted.value).toBe('quota_exceeded')
     expect(card(A)).toMatchObject({ status: 'verified', text: 'Texto viejo', force: false })
-    expect([card(B).status, card(C).status]).toEqual(['failed', 'failed'])
-    expect(readCalls()).toEqual([B])
+    expect([card(B).status, card(F).status]).toEqual(['failed', 'failed'])
+    for (const id of [C, D, E]) await release(id)
+    expect(readCalls()).toEqual([B, C, D, E])
   })
 
   it('reintentar la carga solo aplica con el diálogo abierto', async () => {

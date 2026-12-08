@@ -1,13 +1,15 @@
 // Revisión del texto de las peticiones antes de generar (`PrayerReviewDialog`). Al abrir pide, en una sola llamada, las
-// transcripciones guardadas de toda la selección y después lee con el modelo las fotos que no tienen ninguna, **una a la
-// vez y en el orden de las imágenes**. Cada tarjeta tiene su estado; guardar y verificar pasan por el servidor, que es la
+// transcripciones guardadas de toda la selección y después lee con el modelo las fotos que no tienen ninguna, **hasta
+// `PRAYER_TRANSCRIPT_CONCURRENCY` a la vez, empezadas en el orden de las imágenes** (cada una termina cuando termina). Cada
+// lugar de lectura pertenece a la petición HTTP, no a la tarjeta: escribir a mano una que se está leyendo no libera el suyo
+// hasta que la llamada acaba. Cada tarjeta tiene su estado; guardar y verificar pasan por el servidor, que es la
 // autoridad (el texto nunca viaja a la generación desde aquí). El estado vive en `useState('prayer-review')` por id de foto:
 // reabrir el diálogo muestra al instante lo ya conocido y lo refresca. Un solo `AbortController` por apertura: cerrar el
-// diálogo deja de leer. Si el servicio se queda sin crédito o sin configurar, la lectura se detiene para las que faltan y
-// queda escribir a mano.
+// diálogo deja de leer todas. Si el servicio se queda sin crédito o sin configurar, ya no empieza ninguna de las que faltan
+// (las que estaban en curso terminan solas) y queda escribir a mano.
 import type { PrayerRequest, PrayerTranscript } from '#shared/types/api'
 import type { PrayerErrorCode } from '#shared/constants/prayers'
-import { PRAYER_ERROR_MESSAGES, PRAYER_TRANSCRIPT_TIMEOUT_MS } from '#shared/constants/prayers'
+import { PRAYER_ERROR_MESSAGES, PRAYER_TRANSCRIPT_CONCURRENCY, PRAYER_TRANSCRIPT_TIMEOUT_MS } from '#shared/constants/prayers'
 import { FetchError } from 'ofetch'
 
 /**
@@ -46,8 +48,11 @@ class TimedOut extends Error {}
 
 /** La apertura en curso del diálogo; cerrarlo la aborta. Fuera del estado: un `AbortController` no se serializa. */
 let session: AbortController | null = null
-/** La apertura cuya fila de lecturas está corriendo (una sola a la vez). */
-let pumping: AbortController | null = null
+/**
+ * Ids cuya llamada de lectura no ha terminado, de la apertura en curso. Abrir o cerrar el diálogo lo reemplaza: una lectura
+ * tardía de una apertura cerrada nunca ocupa un lugar de la siguiente.
+ */
+let inFlight = new Set<string>()
 /** Ids retirados por un `409`: la página los quita de la selección. Tupla: con `string[]` VueUse leería cada id como un argumento. */
 const unavailable = createEventHook<[ids: string[]]>()
 
@@ -137,7 +142,7 @@ export function usePrayerReview() {
         body: { force: !!entry.force },
         signal: controller.signal,
       })
-      // Cerrar el diálogo o vencer el plazo libera la fila aunque el transporte no respete la señal.
+      // Cerrar el diálogo o vencer el plazo libera el lugar aunque el transporte no respete la señal.
       const aborted = new Promise<never>((_, reject) => {
         controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true })
       })
@@ -173,20 +178,24 @@ export function usePrayerReview() {
     }
   }
 
-  /** Lee las que esperan, una a la vez y en el orden de las imágenes, hasta que no queden, se cierre o se detenga. */
-  async function pump() {
+  /**
+   * Llena los lugares libres con las que esperan, en el orden de las imágenes, sin esperar a que terminen; cada lectura, al
+   * acabar (bien, mal, por plazo o al cerrar), libera su lugar y vuelve a llamar. Se puede llamar cuantas veces haga falta.
+   */
+  function pump() {
     const mine = session
-    if (!mine || pumping === mine) return
-    pumping = mine
-    try {
-      while (session === mine && !mine.signal.aborted && !halted.value) {
-        const next = requests.value.map(request => entries.value[request.id]).find(entry => entry?.status === 'waiting')
-        if (!next) break
-        await read(next, mine)
-      }
-    }
-    finally {
-      if (pumping === mine) pumping = null
+    const slots = inFlight
+    while (mine && session === mine && !mine.signal.aborted && !halted.value && slots.size < PRAYER_TRANSCRIPT_CONCURRENCY) {
+      const next = requests.value.map(request => entries.value[request.id])
+        .find(entry => entry?.status === 'waiting' && !slots.has(entry.fileId))
+      if (!next) break
+      const id = next.fileId
+      slots.add(id)
+      // `read` pasa la tarjeta a «reading» antes de su primer `await`: la siguiente vuelta ya no la elige.
+      void read(next, mine).finally(() => {
+        slots.delete(id)
+        pump()
+      })
     }
   }
 
@@ -202,7 +211,7 @@ export function usePrayerReview() {
         return [request.id, transcript ? fromTranscript(transcript) : { fileId: request.id, status: 'waiting', text: '' } satisfies PrayerReviewEntry]
       }))
       phase.value = 'ready'
-      void pump()
+      pump()
     }
     catch {
       if (session === mine) phase.value = 'error'
@@ -213,6 +222,7 @@ export function usePrayerReview() {
   function open(list: readonly PrayerRequest[]) {
     session?.abort(new Closed())
     const mine = session = new AbortController()
+    inFlight = new Set()
     requests.value = [...list]
     halted.value = null
     announcement.value = ''
@@ -237,6 +247,7 @@ export function usePrayerReview() {
   function close() {
     session?.abort(new Closed())
     session = null
+    inFlight = new Set()
     phase.value = 'idle'
   }
 
@@ -283,12 +294,13 @@ export function usePrayerReview() {
     const entry = entries.value[id]
     if (entry?.status !== 'failed' || !entry.retryable) return
     patch(id, { status: 'waiting', error: undefined, errorCode: null })
-    void pump()
+    pump()
   }
 
   /**
    * La persona escribe el texto en vez del modelo (lectura fallida, en espera o en curso). No cancela nada: la tarjeta deja
-   * la fila y lo que lea el modelo después ya no la pisa. La fila se crea al guardar.
+   * la fila y lo que lea el modelo después ya no la pisa; una lectura en curso conserva su lugar hasta que su llamada acaba.
+   * La fila se crea al guardar.
    */
   function writeByHand(id: string) {
     const entry = entries.value[id]
@@ -302,7 +314,7 @@ export function usePrayerReview() {
     if (!entry || !['draft', 'verified', 'empty'].includes(entry.status)) return
     halted.value = null
     patch(id, { status: 'waiting', force: true, resume: entry.status })
-    void pump()
+    pump()
   }
 
   const cards = computed<PrayerReviewCard[]>(() => requests.value.flatMap((request) => {

@@ -286,8 +286,10 @@ export type { PrayerCall, StubCalls, StubMode, TranscriptCall } from './openrout
 const stubCalls = () => stubRequest<StubCalls>('/__stub/calls')
 /** Generaciones de imágenes de peticiones (feature 007) que recibió el stub, en orden. */
 export const prayerCalls = async () => (await stubCalls()).prayer
-/** Lecturas de fotos de peticiones (revisión antes de generar) que recibió el stub, en orden. */
+/** Lecturas de fotos de peticiones (revisión antes de generar) que recibió el stub, en orden de respuesta. */
 export const transcriptCalls = async () => (await stubCalls()).transcript
+/** Máximo de lecturas que el stub atendió a la vez desde el último `resetStub()`. */
+export const transcriptPeak = async () => (await stubCalls()).transcriptPeak
 /**
  * Reemplaza el modo entero (lo omitido vuelve a su valor por defecto). Los escenarios de la lectura y de la generación
  * (`sin-texto`, `lectura-falla`, `sin-credito`, `lento`, …) se eligen aquí; con `match` solo afectan a las lecturas cuya foto

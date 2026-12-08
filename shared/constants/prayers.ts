@@ -25,6 +25,11 @@ export const PRAYER_TEXT_MAX_LENGTH = 1000
 export const PRAYER_LONG_TEXT_CHARS = 600
 /** Plazo de una lectura desde el navegador, por encima del tope del servidor (45 s). */
 export const PRAYER_TRANSCRIPT_TIMEOUT_MS = 60_000
+/**
+ * Fotos que la revisión lee a la vez, empezadas en el orden de las imágenes. Bájalo si OpenRouter responde 429 o importa
+ * no gastar crédito de golpe al cerrar el diálogo; súbelo si no.
+ */
+export const PRAYER_TRANSCRIPT_CONCURRENCY = 4
 /** Transcripciones que se piden de una vez: las de toda la selección. */
 export const PRAYER_TRANSCRIPT_MAX_IDS = PRAYER_MAX_SELECTION
 /** Imágenes de una generación (un clic en «Generar imágenes»): el tope de la selección repartido de 4 en 4. */

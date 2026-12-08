@@ -8,8 +8,8 @@ import { randomUUID } from 'node:crypto'
 import { createPage, setup } from '@nuxt/test-utils/e2e'
 import type { Cookie, Page } from 'playwright-core'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { PRAYER_ERROR_MESSAGES } from '../../shared/constants/prayers'
-import { E2E_URL, fixture, prayerCalls, profileUserId, resetStub, runId, seedPrayerRequest, seedPrayerTranscript, setStubMode, signedInAs, testSql, transcriptCalls, viewports, waitForHydration } from './setup/fixtures'
+import { PRAYER_ERROR_MESSAGES, PRAYER_TRANSCRIPT_CONCURRENCY } from '../../shared/constants/prayers'
+import { E2E_URL, fixture, prayerCalls, profileUserId, resetStub, runId, seedPrayerRequest, seedPrayerTranscript, setStubMode, signedInAs, testSql, transcriptCalls, transcriptPeak, viewports, waitForHydration } from './setup/fixtures'
 import type { Credentials, PrayerSeed } from './setup/fixtures'
 
 await setup({ host: E2E_URL, browser: true })
@@ -579,12 +579,13 @@ describe('US5 · revisar el texto de cada petición antes de generar', () => {
     await resetStub()
   })
 
-  it('invitado aprobado → elegir → revisión: lee las fotos en orden, se corrige y verifica cada texto, genera con el texto verificado (sin fotos) y lleva a la generación; lo guardado se comparte y no se vuelve a leer', async () => {
+  it('invitado aprobado → elegir → revisión: lee las fotos a la vez, se corrige y verifica cada texto, genera con el texto verificado (sin fotos) y lleva a la generación; lo guardado se comparte y no se vuelve a leer', async () => {
     // La primera sembrada es la aprobada más reciente: en las imágenes va la última.
     const seeded = await seedRequests('Revisar', 3, { note: `Nota privada ${runId()}` })
     const inImageOrder = [...seeded].reverse()
-    // Con un pequeño retraso se ve que las fotos se leen de una en una.
-    await setStubMode({ transcriptDelayMs: 400 })
+    // Con un retraso holgado se ve que las fotos se leen a la vez (con uno corto, lo que tarda el servidor en preparar cada
+    // llamada, en frío, puede separarlas en el stub).
+    await setStubMode({ transcriptDelayMs: 1500 })
     const page = await editorPage()
     await openPage(page)
     await openReview(page, seeded.map(s => s.name))
@@ -594,9 +595,14 @@ describe('US5 · revisar el texto de cada petición antes de generar', () => {
     for (const { name } of seeded) await expect.poll(() => reviewCard(page, name, 'sin verificar').isVisible(), { timeout: 30_000 }).toBe(true)
     await expect.poll(() => review(page).getByText('Falta verificar 3 peticiones para generar.').isVisible()).toBe(true)
 
-    // Una llamada por foto, en el orden de las imágenes, solo con la foto (URL firmada) y la instrucción.
+    // Una llamada por foto (terminan en cualquier orden), varias a la vez, solo con la foto (URL firmada) y la instrucción.
     const reads = await transcriptCalls()
-    expect(reads.map(call => inImageOrder.findIndex(s => call.photo?.includes(s.fileId)))).toEqual([0, 1, 2])
+    expect(reads.map(call => inImageOrder.findIndex(s => call.photo?.includes(s.fileId))).sort()).toEqual([0, 1, 2])
+    const peak = await transcriptPeak()
+    expect(peak).toBeGreaterThanOrEqual(2)
+    expect(peak).toBeLessThanOrEqual(PRAYER_TRANSCRIPT_CONCURRENCY)
+    /** Lo que «leyó» el stub para la foto de la petición `i` (en el orden de las imágenes). */
+    const readText = (i: number) => reads.find(call => call.photo?.includes(inImageOrder[i]!.fileId))!.text!
     for (const call of reads) {
       expect(call).toMatchObject({ model: '@preset/pray-requests-transcription', images: 1, structured: true, status: 200 })
       expect(call.photo).toMatch(/^https:\/\/.+X-Amz-Signature=/)
@@ -610,7 +616,7 @@ describe('US5 · revisar el texto de cada petición antes de generar', () => {
     expect(await prayerCalls()).toHaveLength(0)
 
     // La primera queda activa: se corrige y se guarda (queda verificada). Su foto está oculta hasta pedirla.
-    expect(await text(page).inputValue()).toBe('Texto leído 1')
+    expect(await text(page).inputValue()).toBe(readText(0))
     expect(await review(page).getByRole('button', { name: 'Ver imagen', exact: true }).getAttribute('aria-expanded')).toBe('false')
     expect(await review(page).getByRole('img', { name: `Foto de la petición de ${inImageOrder[0]!.name}` }).count()).toBe(0)
     expect(await review(page).getByRole('link', { name: 'Abrir foto' }).count()).toBe(0)
@@ -628,7 +634,7 @@ describe('US5 · revisar el texto de cada petición antes de generar', () => {
 
     // La tercera: se abre su tarjeta, se pide su foto con «Ver imagen» para comparar y se verifica.
     await reviewCard(page, inImageOrder[2]!.name, 'sin verificar').click()
-    await expect.poll(() => text(page).inputValue()).toBe('Texto leído 3')
+    await expect.poll(() => text(page).inputValue()).toBe(readText(2))
     await review(page).getByRole('button', { name: 'Ver imagen', exact: true }).click()
     await expect.poll(() => review(page).getByRole('img', { name: `Foto de la petición de ${inImageOrder[2]!.name}` }).isVisible()).toBe(true)
     expect(await review(page).getByRole('button', { name: 'Ocultar imagen', exact: true }).getAttribute('aria-expanded')).toBe('true')
@@ -637,7 +643,7 @@ describe('US5 · revisar el texto de cada petición antes de generar', () => {
     await reviewCard(page, inImageOrder[0]!.name, 'verificada').click()
     await expect.poll(() => review(page).getByRole('img', { name: `Foto de la petición de ${inImageOrder[0]!.name}` }).isVisible()).toBe(true)
     await reviewCard(page, inImageOrder[2]!.name, 'sin verificar').click()
-    await expect.poll(() => text(page).inputValue()).toBe('Texto leído 3')
+    await expect.poll(() => text(page).inputValue()).toBe(readText(2))
     await verifiedBox(page, inImageOrder[2]!.name).click()
     await expect.poll(() => generateButton(page).isEnabled()).toBe(true)
     await expect.poll(() => review(page).getByText('Todo verificado: saldrá 1 imagen.').isVisible()).toBe(true)
@@ -648,7 +654,7 @@ describe('US5 · revisar el texto de cada petición antes de generar', () => {
     await expect.poll(async () => (await prayerCalls()).length, { timeout: 30_000 }).toBe(1)
     const [call] = await prayerCalls()
     expect(call).toMatchObject({ model: '@preset/pray-requests-image-generation', template: true, photos: [], status: 200 })
-    expect(call!.texts).toEqual(['Por la salud de mi mamá\ny de mi abuela', 'Texto leído 2', 'Texto leído 3'])
+    expect(call!.texts).toEqual(['Por la salud de mi mamá\ny de mi abuela', readText(1), readText(2)])
     for (const { name, fileId } of seeded) {
       expect(call!.prompt).not.toContain(name)
       expect(call!.prompt).not.toContain(fileId)
@@ -666,6 +672,21 @@ describe('US5 · revisar el texto de cada petición antes de generar', () => {
     for (const { name } of seeded) await expect.poll(() => reviewCard(page, name, 'verificada').isVisible(), { timeout: 15_000 }).toBe(true)
     expect(await text(page).inputValue()).toBe('Por la salud de mi mamá\ny de mi abuela')
     expect(await transcriptCalls()).toHaveLength(3)
+    await page.close()
+  })
+
+  it(`con seis peticiones lee ${PRAYER_TRANSCRIPT_CONCURRENCY} a la vez y después las que faltan, hasta tenerlas todas listas para revisar`, async () => {
+    const seeded = await seedRequests('Paralelo', 6)
+    // Un retraso holgado: las primeras coinciden en el stub aunque el servidor tarde en preparar cada llamada.
+    await setStubMode({ transcriptDelayMs: 1500 })
+    const page = await editorPage()
+    await openPage(page)
+    await openReview(page, seeded.map(s => s.name))
+    for (const { name } of seeded) await expect.poll(() => reviewCard(page, name, 'sin verificar').isVisible(), { timeout: 60_000 }).toBe(true)
+    await expect.poll(() => review(page).getByText('Falta verificar 6 peticiones para generar.').isVisible()).toBe(true)
+    const reads = await transcriptCalls()
+    expect(reads.map(call => seeded.findIndex(s => call.photo?.includes(s.fileId))).sort()).toEqual([0, 1, 2, 3, 4, 5])
+    expect(await transcriptPeak()).toBe(PRAYER_TRANSCRIPT_CONCURRENCY)
     await page.close()
   })
 
@@ -720,7 +741,7 @@ describe('US5 · revisar el texto de cada petición antes de generar', () => {
   })
 
   it('una lectura que falla muestra el motivo con Reintentar y Escribir a mano, sin detener a las demás', async () => {
-    // La más antigua (la última sembrada) se lee primero y falla; la otra se lee bien.
+    // Las dos se leen a la vez: la más antigua (la última sembrada, primera en las imágenes) falla y la otra se lee bien.
     const [fine, broken] = await seedRequests('Lectura falla', 2)
     await setStubMode({ scenario: 'lectura-falla', match: broken!.fileId })
     const page = await editorPage()
@@ -749,8 +770,8 @@ describe('US5 · revisar el texto de cada petición antes de generar', () => {
     for (const { name } of seeded) await expect.poll(() => reviewCard(page, name, 'no se pudo leer').isVisible(), { timeout: 30_000 }).toBe(true)
     expect(await review(page).getByText('Se agotó el crédito del servicio de lectura. Avisa a un administrador; mientras tanto puedes escribir cada texto a mano.').isVisible()).toBe(true)
     expect(await review(page).getByRole('button', { name: 'Reintentar', exact: true }).count()).toBe(0)
-    // Solo se intentó la primera foto.
-    expect((await transcriptCalls()).map(call => call.status)).toEqual([402])
+    // Las dos empezaron a la vez (hay lugar para ambas); ninguna más se intenta.
+    expect((await transcriptCalls()).map(call => call.status)).toEqual([402, 402])
 
     await review(page).getByRole('button', { name: 'Escribir a mano', exact: true }).click()
     await text(page).fill('Por mi hermano')
