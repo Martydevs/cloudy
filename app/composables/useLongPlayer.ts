@@ -32,19 +32,37 @@ interface Engine {
   /** Segundos (de `useMediaControls`, al ritmo de `timeupdate`). */
   currentTime: Ref<number>
   duration: Ref<number>
-  /** `useMediaControls` lo pone en `false` mientras espera datos (`waiting`). */
-  playing: Ref<boolean>
+  /**
+   * El audio suena de verdad: `true` con el `playing` del elemento y `false` mientras carga o espera datos, en pausa o al
+   * terminar. No es el `playing` de `useMediaControls`, que ya vale `true` con el evento `play` (la intención), antes de
+   * que haya sonido: con él, una carga que termina fallando se vería «Sonando» un instante.
+   */
+  playing: ShallowRef<boolean>
   /** Lo que pidió la persona: que suene (aunque esté esperando datos) o que no. */
   wanted: ShallowRef<boolean>
   failed: ShallowRef<boolean>
   recoveries: number
-  /** Segundos a los que saltar cuando lleguen los metadatos de la carga en curso (0 = desde el principio). */
-  pendingSeek: number
+  /**
+   * Segundos a los que saltar cuando lleguen los metadatos de la carga en curso (0 = desde el principio). Se conserva
+   * mientras no se aplique: si la carga falla antes, la siguiente (recuperación o «Reintentar») retoma ahí y no en el
+   * reloj del elemento, que una carga nueva ya puso en cero.
+   */
+  pendingSeek: ShallowRef<number>
+  /** Llegaron los metadatos de la fuente en curso: hasta entonces `duration` es todavía la de la fuente anterior. */
+  metadata: ShallowRef<boolean>
+  /** Número del intento en curso: cada carga y cada `play()` lo suben, y el resultado de un `play()` anterior se ignora. */
+  attempt: number
 }
 
 const engine = shallowRef<Engine | null>(null)
 const track = shallowRef<LongTrack | null>(null)
 const announcement = shallowRef('')
+/**
+ * Id del sonido cuyo reproductor completo (`SoundLongPlayer`) está en pantalla. La bandeja se oculta solo entonces: la
+ * dirección de la página no basta, porque si su petición falla (404, 500) la página no muestra ningún control y lo que
+ * suena quedaría sin Pausa ni Cerrar.
+ */
+const fullPlayerId = shallowRef<string | null>(null)
 
 function storedVolume(): number {
   try {
@@ -63,7 +81,14 @@ function createEngine(): Engine {
   el.volume = storedVolume()
   const scope = effectScope(true)
   const parts = scope.run(() => {
-    const { currentTime, duration, playing } = useMediaControls(el)
+    const { currentTime, duration } = useMediaControls(el)
+    const playing = shallowRef(false)
+    useEventListener(el, 'playing', () => {
+      playing.value = true
+    })
+    useEventListener(el, ['waiting', 'loadstart', 'pause', 'ended', 'emptied', 'error'], () => {
+      playing.value = false
+    })
     const wanted = shallowRef(false)
     const failed = shallowRef(false)
     // `play` / `pause` también llegan de fuera (teclas multimedia, auriculares, otra pestaña de audio): se siguen aquí.
@@ -80,15 +105,17 @@ function createEngine(): Engine {
     })
     useEventListener(el, 'error', onError)
     // Un solo oyente para el salto pendiente: cada carga lo reemplaza, así una carga fallida no deja el suyo a la siguiente.
+    const pendingSeek = shallowRef(0)
+    const metadata = shallowRef(false)
     useEventListener(el, 'loadedmetadata', () => {
-      const current = engine.value
-      if (!current || current.pendingSeek <= 0) return
-      el.currentTime = current.pendingSeek
-      current.pendingSeek = 0
+      metadata.value = true
+      if (pendingSeek.value <= 0) return
+      el.currentTime = pendingSeek.value
+      pendingSeek.value = 0
     })
-    return { currentTime, duration, playing, wanted, failed }
+    return { currentTime, duration, playing, wanted, failed, pendingSeek, metadata }
   })!
-  return { el, scope, recoveries: 0, pendingSeek: 0, ...parts }
+  return { el, scope, recoveries: 0, attempt: 0, ...parts }
 }
 
 function ensureEngine(): Engine {
@@ -98,16 +125,27 @@ function ensureEngine(): Engine {
 
 /** Carga la fuente y, si se pide, salta a `at` (segundos) cuando ya se conocen los metadatos. */
 function load(current: Engine, fileId: string, at = 0) {
+  current.attempt++
   current.failed.value = false
-  current.pendingSeek = at
+  current.metadata.value = false
+  current.pendingSeek.value = at
   current.el.src = streamUrl(fileId)
 }
 
+/** Dónde retomar: el salto que una carga fallida dejó sin aplicar o, si no hay, el reloj del audio. */
+function resumePoint(current: Engine): number {
+  return current.pendingSeek.value > 0 ? current.pendingSeek.value : current.el.currentTime || current.currentTime.value
+}
+
 function start(current: Engine) {
+  const attempt = ++current.attempt
   current.wanted.value = true
   const promise = current.el.play()
-  // El navegador puede negarse (sin gesto, `NotAllowedError`); un `AbortError` es una carga nueva que ya sigue sola.
+  // El navegador puede negarse (sin gesto, `NotAllowedError`); un `AbortError` es una carga nueva que ya sigue sola. El
+  // rechazo de un intento anterior (p. ej. el `play()` de la carga que falló, que llega después de que la recuperación
+  // ya suena) no es de este: no toca lo que la persona pidió.
   promise?.catch?.((error: unknown) => {
+    if (current.attempt !== attempt) return
     if ((error as { name?: string })?.name !== 'AbortError') current.wanted.value = false
   })
 }
@@ -118,9 +156,8 @@ function onError() {
   if (!current || !loaded || !current.el.getAttribute('src')) return
   if (current.recoveries < LONG_PLAYER_RECOVERIES) {
     current.recoveries++
-    const at = current.el.currentTime || current.currentTime.value
     const resume = current.wanted.value
-    load(current, loaded.fileId, at)
+    load(current, loaded.fileId, resumePoint(current))
     if (resume) start(current)
     return
   }
@@ -129,8 +166,9 @@ function onError() {
   announcement.value = messages.soundboard.longPlayer.failed
 }
 
+/** La duración real del audio una vez que llegaron sus metadatos; hasta entonces, la guardada del sonido. */
 function durationMsOf(current: Engine | null, loaded: LongTrack | null): number {
-  const seconds = current?.duration.value ?? Number.NaN
+  const seconds = current?.metadata.value ? current.duration.value : Number.NaN
   if (Number.isFinite(seconds) && seconds > 0) return Math.round(seconds * 1000)
   return loaded?.durationMs ?? 0
 }
@@ -153,6 +191,12 @@ function seek(ms: number) {
   const current = engine.value
   if (!current || !track.value) return
   const clamped = Math.min(Math.max(0, ms), durationMsOf(current, track.value))
+  // Sin metadatos todavía el salto espera a que lleguen (el oyente de `loadedmetadata` lo aplica): el elemento aún no
+  // sabe cuánto dura y, si había un salto pendiente, este lo reemplaza.
+  if (!current.metadata.value) {
+    current.pendingSeek.value = clamped / 1000
+    return
+  }
   // Solo el elemento: `timeupdate` (que llega al saltar) mueve el avance; tocar el ref volvería a saltar.
   current.el.currentTime = clamped / 1000
 }
@@ -160,7 +204,7 @@ function seek(ms: number) {
 function skip(seconds: number) {
   const current = engine.value
   if (!current) return
-  seek(current.el.currentTime * 1000 + seconds * 1000)
+  seek((current.metadata.value ? current.el.currentTime : resumePoint(current)) * 1000 + seconds * 1000)
 }
 
 /** Vuelve a pedir el audio tras un error, en el mismo punto, y lo reproduce. */
@@ -169,7 +213,7 @@ function retry() {
   const loaded = track.value
   if (!current || !loaded) return
   current.recoveries = 0
-  load(current, loaded.fileId, current.el.currentTime || current.currentTime.value)
+  load(current, loaded.fileId, resumePoint(current))
   start(current)
 }
 
@@ -261,7 +305,13 @@ export function useLongPlayer() {
     if (current.wanted.value) return current.playing.value ? 'playing' : 'loading'
     return 'paused'
   })
-  const positionMs = computed(() => Math.round((engine.value?.currentTime.value ?? 0) * 1000))
+  // Con un salto pendiente (se retoma una carga que falló, o se movió la posición antes de los metadatos) se muestra ese
+  // punto y no el cero de la carga nueva.
+  const positionMs = computed(() => {
+    const current = engine.value
+    if (!current) return 0
+    return Math.round((current.pendingSeek.value > 0 ? current.pendingSeek.value : current.currentTime.value) * 1000)
+  })
   const durationMs = computed(() => durationMsOf(engine.value, track.value))
 
   function toggle() {
@@ -277,6 +327,14 @@ export function useLongPlayer() {
     announcement: readonly(announcement),
     volume,
     isCurrent: (id: string) => track.value?.id === id,
+    fullPlayerId: readonly(fullPlayerId),
+    /** El reproductor completo de ese sonido se montó (`null`: se desmontó). */
+    showFullPlayer: (id: string) => {
+      fullPlayerId.value = id
+    },
+    hideFullPlayer: (id: string) => {
+      if (fullPlayerId.value === id) fullPlayerId.value = null
+    },
     open,
     play,
     pause,

@@ -1,15 +1,17 @@
 // Bandeja del reproductor en segundo plano: sin pista no hay nada; con pista muestra nombre (enlace a su página), avance y
 // tiempo, reproducir / pausar, «Abrir» y «Cerrar» (lo detiene y la quita); es la bandeja de más arriba de la pila (sobre
 // la barra flotante y las bandejas de YouTube y Canciones) y publica `--audio-tray-h`. En el armazón se ve en cualquier
-// página salvo la del sonido, y el audio sigue aunque el armazón se desmonte (cambio de layout).
+// página salvo mientras el reproductor completo del sonido está en pantalla (si su página no carga, la bandeja sigue), y el audio sigue aunque el armazón se desmonte (cambio de layout).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { h } from 'vue'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
-import type { Me } from '#shared/types/api'
+import type { Me, SoundDetail } from '#shared/types/api'
+import SoundPage from '~/pages/soundboard/[id].vue'
 import SoundMiniPlayer from '~/components/soundboard/SoundMiniPlayer.vue'
 import DashboardLayout from '~/layouts/dashboard.vue'
 import CalendarLayout from '~/layouts/calendar.vue'
 import { closeLongPlayer, useLongPlayer } from '~/composables/useLongPlayer'
-import { flush, mockApi } from './helpers/api'
+import { failWith, flush, mockApi } from './helpers/api'
 
 const ID = '0b6c3c1e-9a43-4d55-8a3e-1f2d3c4b5a69'
 const track = { id: ID, name: 'Prédica del domingo', category: 'Cultos', fileId: 'file-9', durationMs: 5_400_000 }
@@ -139,12 +141,45 @@ describe('SoundMiniPlayer', () => {
     expect(useLongPlayer().status.value).toBe('playing')
     wrapper.unmount()
   })
+
+  it('el error va en su propia línea, completo (sin truncar), con un «Reintentar» de etiqueta visible', async () => {
+    useLongPlayer().open({ ...track, name: 'Prédica del domingo por la mañana, primera parte, versión larga sin cortes' }, { autoplay: true })
+    StubAudio.last!.dispatchEvent(new Event('error'))
+    StubAudio.last!.dispatchEvent(new Event('error'))
+    const wrapper = await mountSuspended(SoundMiniPlayer)
+    await flush()
+    const error = wrapper.get('[data-error]')
+    const message = error.get('p')
+    expect(message.text()).toBe('No pudimos reproducir el audio. Revisa tu conexión y usa «Reintentar».')
+    expect(message.classes()).not.toContain('truncate')
+    // La línea del tiempo (truncada) ya no carga con el mensaje.
+    expect(wrapper.findAll('.truncate').some(line => line.text().includes('No pudimos'))).toBe(false)
+    const retry = error.get('button')
+    expect(retry.text()).toBe('Reintentar')
+    expect(retry.classes().some(c => /^btn-(sm|xs)$/.test(c))).toBe(false)
+    await retry.trigger('click')
+    expect(useLongPlayer().status.value).toBe('playing')
+    expect(wrapper.find('[data-error]').exists()).toBe(false)
+    wrapper.unmount()
+  })
 })
 
 describe('el armazón y la bandeja', () => {
   const tray = '[aria-label="Avance de Prédica del domingo"]'
 
-  it('sin pista no se monta; con pista se ve en otras páginas, no en la del sonido', async () => {
+  const detail: SoundDetail = {
+    ...track,
+    extension: 'mp3',
+    author: { userId: 'u1', name: 'Ana', active: true },
+    isFavorite: false,
+    createdAt: '2026-12-01T10:00:00.000Z',
+    sizeBytes: 1000,
+    mimeType: 'audio/mpeg',
+    fileName: 'predica.mp3',
+  }
+  const soundPage = () => mountSuspended(DashboardLayout, { route: `/soundboard/${ID}`, slots: { default: () => h(SoundPage) }, attachTo: document.body })
+
+  it('sin pista no se monta; con pista se ve en otras páginas y se oculta mientras el reproductor completo está en pantalla', async () => {
     let wrapper = await mountSuspended(DashboardLayout, { route: '/archivos', slots: { default: () => 'página' } })
     await flush()
     expect(wrapper.find(tray).exists()).toBe(false)
@@ -155,9 +190,40 @@ describe('el armazón y la bandeja', () => {
     await vi.waitUntil(() => wrapper.find(tray).exists(), { timeout: 5000 })
     wrapper.unmount()
 
-    wrapper = await mountSuspended(DashboardLayout, { route: `/soundboard/${ID}`, slots: { default: () => 'página' } })
+    clearNuxtData()
+    mockApi('GET', `/api/soundboard/sonidos/${ID}`, detail)
+    wrapper = await soundPage()
+    await vi.waitUntil(() => wrapper.find('button[aria-label="Pausar Prédica del domingo"]').exists(), { timeout: 5000 })
     await flush(10)
     expect(wrapper.find(tray).exists()).toBe(false)
+    wrapper.unmount()
+
+    // Al salir de la página del sonido la bandeja vuelve.
+    wrapper = await mountSuspended(DashboardLayout, { route: '/archivos', slots: { default: () => 'página' } })
+    await vi.waitUntil(() => wrapper.find(tray).exists(), { timeout: 5000 })
+    wrapper.unmount()
+  })
+
+  it.each([404, 500])('si la página del sonido que suena responde %i, la bandeja sigue a la vista y Pausa y Cerrar funcionan', async (status) => {
+    clearNuxtData()
+    mockApi('GET', `/api/soundboard/sonidos/${ID}`, failWith(status))
+    useLongPlayer().open(track, { autoplay: true })
+    const wrapper = await soundPage()
+    // La página no muestra ningún control de reproducción: la bandeja es lo único que gobierna lo que suena.
+    await vi.waitUntil(() => wrapper.find(tray).exists(), { timeout: 5000 })
+    await flush(10)
+    expect(wrapper.find('input[aria-label="Posición"]').exists()).toBe(false)
+    expect(wrapper.find(tray).exists()).toBe(true)
+
+    const pause = wrapper.get('section[data-status] button[aria-label="Pausar Prédica del domingo"]')
+    ;(pause.element as HTMLElement).focus()
+    expect(document.activeElement).toBe(pause.element)
+    await pause.trigger('click')
+    expect(StubAudio.last!.paused).toBe(true)
+    expect(useLongPlayer().status.value).toBe('paused')
+
+    await wrapper.get('button[aria-label="Cerrar el reproductor de Prédica del domingo"]').trigger('click')
+    expect(useLongPlayer().track.value).toBeNull()
     wrapper.unmount()
   })
 

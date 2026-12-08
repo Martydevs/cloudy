@@ -13,6 +13,14 @@ const m = messages.soundboard.longPlayer
 const player = useLongPlayer()
 const uid = useId()
 
+// Mientras este reproductor está en pantalla, la bandeja de su sonido sobra (`AppShell` la oculta).
+onMounted(() => player.showFullPlayer(props.sound.id))
+watch(() => props.sound.id, (id, previous) => {
+  player.hideFullPlayer(previous)
+  player.showFullPlayer(id)
+})
+onUnmounted(() => player.hideFullPlayer(props.sound.id))
+
 const current = computed(() => player.isCurrent(props.sound.id))
 const status = computed(() => (current.value ? player.status.value : 'idle'))
 const durationMs = computed(() => (current.value ? player.durationMs.value : props.sound.durationMs))

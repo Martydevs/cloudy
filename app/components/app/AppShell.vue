@@ -28,11 +28,12 @@ const upload = useUploadDialog()
 const youtubeDownloads = useYoutubeDownloads()
 const youtubeDrive = useYoutubeDriveImport()
 const presentations = useSongPresentations()
-// Reproductor de sonidos largos en segundo plano: su bandeja se ve con una pista cargada, salvo en la página de esa pista
-// (que ya muestra el reproductor completo). El audio no depende de este componente: sigue al cambiar de layout.
-const route = useRoute()
+// Reproductor de sonidos largos en segundo plano: su bandeja se ve con una pista cargada, salvo mientras el reproductor
+// completo de esa pista está en pantalla (lo avisa `SoundLongPlayer`). No se decide por la dirección: si la página de la
+// pista no carga (404, error), no hay controles en ella y la bandeja es lo único que pausa o cierra lo que suena. El audio
+// no depende de este componente: sigue al cambiar de layout.
 const longPlayer = useLongPlayer()
-const miniPlayerVisible = computed(() => !!longPlayer.track.value && route.path !== `/soundboard/${longPlayer.track.value.id}`)
+const miniPlayerVisible = computed(() => !!longPlayer.track.value && longPlayer.fullPlayerId.value !== longPlayer.track.value.id)
 // Relleno inferior del alto real de las bandejas abiertas para que no tapen el último contenido (la de Canciones se apoya
 // encima de la de YouTube y la del reproductor encima de las dos: su relleno suma las tres; `--audio-tray-h` vale 0 sin ella).
 // Bajo `lg` siempre se suma la barra flotante (`--mobile-nav-h`, que vale 0 desde `lg`): cada alto se cuenta una sola vez.

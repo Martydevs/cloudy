@@ -21,7 +21,9 @@ class FakeAudio extends EventTarget {
   buffered = { length: 0 }
   private time = 0
   private attrs = new Map<string, string>()
-  playResult: 'ok' | 'notAllowed' = 'ok'
+  /** `deferred`: el `play()` queda pendiente (el audio aún carga) y la prueba decide cuándo y cómo termina. */
+  playResult: 'ok' | 'notAllowed' | 'deferred' = 'ok'
+  pendingPlays: { resolve: () => void, reject: (name: string) => void }[] = []
   loads = 0
 
   constructor() {
@@ -44,8 +46,10 @@ class FakeAudio extends EventTarget {
 
   set src(value: string) {
     this.attrs.set('src', value)
-    // Como el elemento real: una carga nueva empieza desde el principio.
+    // Como el elemento real: una carga nueva empieza desde el principio (y lo avisa si el reloj iba más adelante).
+    const moved = this.time !== 0
     this.time = 0
+    if (moved) this.dispatchEvent(new Event('timeupdate'))
     this.paused = true
     this.ended = false
     this.loads++
@@ -69,6 +73,19 @@ class FakeAudio extends EventTarget {
     if (this.playResult === 'notAllowed') {
       const error = Object.assign(new Error('no'), { name: 'NotAllowedError' })
       return Promise.reject(error)
+    }
+    if (this.playResult === 'deferred') {
+      this.paused = false
+      this.dispatchEvent(new Event('play'))
+      return new Promise<void>((resolve, reject) => {
+        this.pendingPlays.push({
+          resolve: () => {
+            this.dispatchEvent(new Event('playing'))
+            resolve()
+          },
+          reject: name => reject(Object.assign(new Error(name), { name })),
+        })
+      })
     }
     this.paused = false
     this.dispatchEvent(new Event('play'))
@@ -107,6 +124,9 @@ class FakeAudio extends EventTarget {
 
 const sermon: LongTrack = { id: 's1', name: 'Prédica', category: 'Cultos', fileId: 'f1', durationMs: 5_400_000 }
 const rehearsal: LongTrack = { id: 's2', name: 'Ensayo', category: 'Coro', fileId: 'f2', durationMs: 600_000 }
+const jingle: LongTrack = { id: 's3', name: 'Cortina', category: 'Coro', fileId: 'f3', durationMs: 40_000 }
+/** Deja correr las promesas pendientes (los `catch` de `play()`). */
+const tick = () => new Promise(resolve => setTimeout(resolve))
 
 const handlers = new Map<string, ((details: Record<string, unknown>) => void) | null>()
 const session = {
@@ -275,6 +295,89 @@ describe('useLongPlayer', () => {
     player.open(rehearsal, { autoplay: true })
     el().metadata(600)
     expect(el().currentTime).toBe(0)
+  })
+
+  it('el rechazo tardío del intento que falló no desarma la recuperación: sigue «sonando» y Pausa funciona', async () => {
+    const { player } = await setup()
+    player.open(sermon)
+    el().metadata(5_400)
+    player.seek(1_200_000)
+    // El `play()` queda pendiente (cargando) cuando la fuente falla.
+    el().playResult = 'deferred'
+    player.play()
+    // El evento `play` (la intención) todavía no es sonido.
+    expect(player.status.value).toBe('loading')
+    el().playResult = 'ok'
+    el().fail()
+    expect(el().loads).toBe(2)
+    expect(player.status.value).toBe('playing')
+
+    // El navegador rechaza después la promesa del intento anterior (`NotSupportedError`: su fuente falló).
+    el().pendingPlays[0]!.reject('NotSupportedError')
+    await tick()
+    expect(player.status.value).toBe('playing')
+
+    player.toggle()
+    expect(el().paused).toBe(true)
+    expect(player.status.value).toBe('paused')
+  })
+
+  it('el rechazo del intento en curso sí cuenta (el navegador no dejó reproducir)', async () => {
+    const { player } = await setup()
+    player.open(sermon)
+    el().playResult = 'deferred'
+    player.play()
+    el().pendingPlays[0]!.reject('NotAllowedError')
+    await tick()
+    expect(player.status.value).toBe('paused')
+  })
+
+  it('si la recuperación falla antes de los metadatos, «Reintentar» retoma en 20:00 aunque el reloj del audio ya esté en cero', async () => {
+    const { player } = await setup()
+    player.open(sermon, { autoplay: true })
+    el().metadata(5_400)
+    player.seek(1_200_000)
+    el().fail()
+    // La carga de la recuperación puso el reloj en cero y falla sin llegar a los metadatos.
+    expect(el().currentTime).toBe(0)
+    el().fail()
+    expect(player.status.value).toBe('error')
+    expect(player.positionMs.value).toBe(1_200_000)
+
+    player.retry()
+    expect(el().loads).toBe(3)
+    expect(player.positionMs.value).toBe(1_200_000)
+    el().metadata(5_400)
+    expect(el().currentTime).toBe(1200)
+    expect(player.status.value).toBe('playing')
+
+    // Y otra vez, ahora fallando dos cargas seguidas tras el reintento.
+    el().fail()
+    el().fail()
+    player.retry()
+    el().metadata(5_400)
+    expect(el().currentTime).toBe(1200)
+  })
+
+  it('al cambiar de pista, la duración y el tope para saltar son los de la nueva aunque sus metadatos tarden', async () => {
+    const { player } = await setup()
+    player.open(jingle, { autoplay: true })
+    el().metadata(40)
+    expect(player.durationMs.value).toBe(40_000)
+
+    player.open(sermon, { autoplay: true })
+    // Sin metadatos de la pista nueva: vale su duración guardada, no los 40 s de la anterior.
+    expect(player.durationMs.value).toBe(5_400_000)
+    expect(player.positionMs.value).toBe(0)
+    player.seek(1_200_000)
+    expect(player.positionMs.value).toBe(1_200_000)
+    player.skip(15)
+    expect(player.positionMs.value).toBe(1_215_000)
+
+    el().metadata(5_401)
+    expect(el().currentTime).toBe(1215)
+    expect(player.durationMs.value).toBe(5_401_000)
+    expect(player.positionMs.value).toBe(1_215_000)
   })
 
   it('con error, reproducir es reintentar', async () => {

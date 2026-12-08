@@ -46,7 +46,8 @@ const stateLabel = computed(() => ({
   loading: m.longPlayer.loadingLabel,
   playing: m.longPlayer.playingLabel,
   paused: m.longPlayer.pausedLabel,
-  error: m.longPlayer.failed,
+  // El error va en su propia línea (abajo): junto al tiempo, en una sola línea truncada, no se alcanzaba a leer.
+  error: '',
 })[status.value])
 </script>
 
@@ -83,6 +84,15 @@ const stateLabel = computed(() => ({
       </NuxtLink>
       <button type="button" class="btn btn-ghost btn-square shrink-0" :aria-label="m.miniPlayer.closeLabel(track.name)" @click="player.close()">
         <Icon name="lucide:x" class="size-5" aria-hidden="true" />
+      </button>
+    </div>
+    <!-- Error tras agotar los reintentos: el texto completo (sin truncar; a 360 px ocupa dos o tres líneas) y un
+         «Reintentar» con etiqueta visible, porque el botón redondo solo lleva un icono. -->
+    <div v-if="status === 'error'" data-error class="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 pb-3">
+      <p class="min-w-0 flex-1 basis-48 text-sm text-error">{{ m.longPlayer.failed }}</p>
+      <button type="button" class="btn btn-error btn-soft" @click="player.retry()">
+        <Icon name="lucide:rotate-ccw" class="size-4" aria-hidden="true" />
+        {{ m.longPlayer.retryLabel }}
       </button>
     </div>
     <progress class="progress progress-primary block h-1 w-full rounded-none rounded-b-box" :value="progress" max="100" :aria-label="m.miniPlayer.progress(track.name)" />

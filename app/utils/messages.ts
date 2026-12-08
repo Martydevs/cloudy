@@ -835,6 +835,7 @@ export const messages = {
       retryLabel: 'Reintentar',
       other: (name: string) => `Ahora suena «${name}». Reproduce este sonido para mover la posición o saltar.`,
       background: 'Reproduciendo en segundo plano',
+      backgroundFailed: 'El audio no empezó a sonar. Revisa tu conexión y vuelve a intentarlo.',
     },
     /** Página de un sonido (`/soundboard/<id>`). */
     detail: {
