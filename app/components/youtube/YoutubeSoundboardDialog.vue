@@ -95,7 +95,7 @@ function close() {
       <p class="break-words text-sm text-base-content/70">Video: <span class="font-medium text-base-content">{{ videoTitle }}</span></p>
 
       <!-- Con un traslado para este video: su avance o su resultado, sin campos que reenviar. -->
-      <section v-if="current" :id="id('progress')" tabindex="-1" class="flex flex-col gap-3 outline-none" :aria-label="m.trayTitle" data-view="progress">
+      <section v-if="current" :id="id('progress')" tabindex="-1" class="flex flex-col gap-3 outline-none" :aria-label="m.progress(current.name)" data-view="progress">
         <p class="break-words">
           <span class="font-medium">{{ current.name }}</span>
           <span class="text-base-content/70"> · {{ current.category }}</span>

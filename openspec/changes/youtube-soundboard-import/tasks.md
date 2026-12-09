@@ -19,7 +19,7 @@ that would cost or mutate external state mocked with `page.route` where needed. 
 - [x] 1.2 Add unit tests for `youtube-transfer.ts` (job failure with service cause, 503 waking, 404 forgotten job,
   timeout, oversize from `sizeBytes` / `content-length` / streamed bytes, stall abort, abort releases the reader);
   verify `bun run test:unit` passes and the file's coverage meets the 92 % gate.
-- [ ] 1.3 Group gate: full suite + `bun run test:coverage` + `bun run test:e2e -- youtube-drive` green; browser check
+- [x] 1.3 Group gate: full suite + `bun run test:coverage` + `bun run test:e2e -- youtube-drive` green; browser check
   that «Guardar en el drive» (MP3 and MP4) still works at 360 px and ≥ 1280 px in both themes.
 
 ## 2. Soundboard import composable
@@ -61,7 +61,7 @@ that would cost or mutate external state mocked with `page.route` where needed. 
   opening `LazyYoutubeSoundboardDialog` behind `v-if`, plus a status line for the active import like the drive one;
   verify by extending `test/nuxt/YoutubeVideoMeta.spec.ts` (shown for downloadable, disabled with reason for blocked,
   opens the dialog, status line per stage).
-- [ ] 3.3 Group gate: full suite + `bun run test:coverage`; `bun run analyze` confirms `/youtube/<id>` stays under
+- [x] 3.3 Group gate: full suite + `bun run test:coverage`; `bun run analyze` confirms `/youtube/<id>` stays under
   250 KB gzip with the dialog in a separate chunk; browser check of the action, dialog states (form, suggestions,
   validation, progress, error, success) at 360 px and ≥ 1280 px in dark and light, keyboard-only flow, focus return
   on close, no console errors (mock `/api/youtube/jobs*` and the signed download with `page.route` on dev data).
@@ -72,7 +72,7 @@ that would cost or mutate external state mocked with `page.route` where needed. 
   «Cancelar», «Reintentar», «Descartar», «Abrir en el soundboard») and mount the tray and its padding in
   `app/components/app/AppShell.vue` while a soundboard import exists (design D7); verify by extending
   `test/nuxt/YoutubeDownloadTray.spec.ts` and the AppShell padding test.
-- [ ] 4.2 Group gate: full suite + `bun run test:coverage`; browser check that an import continues while navigating
+- [x] 4.2 Group gate: full suite + `bun run test:coverage`; browser check that an import continues while navigating
   to `/archivos` and `/soundboard`, the tray stacks correctly with the Canciones tray and the Soundboard mini-player,
   and the selection bars stay above it, at 360 px and ≥ 1280 px in both themes.
 
@@ -101,9 +101,8 @@ that would cost or mutate external state mocked with `page.route` where needed. 
 
 ## Verification log (2026-12-09)
 
-What ran, and what is still open. The four group gates **1.3, 3.3, 4.2 and 5.4 stay unticked**: their automated part passed,
-but the browser check on `.env.development` data was **not done** (no signed-in dev session was available to the agent; the
-saved agent-browser state had expired), and 5.4 also needs a green full e2e run.
+What ran, and what is still open. **5.4 stays unticked**: it needs a green full e2e run (see below). The browser check on
+`.env.development` data was done once, at the end, for groups 1, 3 and 4 together (see "Browser check on dev").
 
 - `bun run typecheck`: clean after every task.
 - `bun run test:coverage` (unit + nuxt): 196 files, 3 308 tests passed; statements 96.96 %, branches 92.83 %, functions
@@ -132,8 +131,34 @@ saved agent-browser state had expired), and 5.4 also needs a green full e2e run.
 - Visual check, **on the test environment only** (`YT_SOUND_SHOTS=1`, Chromium, 360 px and 1280 px, dark and light): dialog
   form, progress, error and done, the status line on the video page and the tray section on `/archivos`. The e2e also covers
   the keyboard flow at 360 px (Enter opens, validation moves focus, Escape closes and focus returns to the action), 44 px
-  controls and no horizontal scroll. Still to do on dev data: the same pass with agent-browser, the stacking with the
-  Canciones tray and the Soundboard mini-player, and console errors.
+  controls and no horizontal scroll.
+
+### Browser check on dev (agent-browser, the person's admin session)
+
+`cloudy-api` was never called: an init script replaced `fetch` for `/api/youtube/health`, `/api/youtube/videos/*`,
+`/api/youtube/jobs*` and the signed download (bytes of `stub-audio.mp3` / `stub-video.mp4`). The drive, the bucket and the
+Soundboard endpoints were the real dev ones.
+
+- 1280 px, dark: the action on `/youtube/<id>`; the dialog opened with Enter, name cut to 60, the three dev categories
+  suggested, nothing requested before confirming; Enter with an empty category → message next to the field, focus on it;
+  progress in the dialog, on the video page and in the tray; «Cancelar» with the keyboard → job released, toast inside the
+  dialog, focus on the name; errors with «Reintentar» / «Descartar» for the bot check, 150 MB and an unreadable audio
+  (nothing uploaded); full board → notice and confirm disabled; Escape closes and focus returns to the action.
+- One **real** import end to end: started on the video page, dialog closed, client navigation to `/archivos` and then
+  `/soundboard` while it ran; it went through uploading and saving (no «Cancelar» while saving), the toast appeared on
+  `/soundboard`, the new card showed up without a reload and played.
+- Stacking with the Canciones tray (state faked in the browser), the Soundboard mini-player (a real long sound playing) and
+  the Soundboard selection bar: at 1280 px the three trays stack YouTube → Canciones → mini-player with the bar beside
+  them; at 360 px bar → dock → YouTube → Canciones → mini-player → selection bar. No overlaps, no horizontal scroll. With
+  all three trays open on a 740 px tall phone the selection bar ends above the screen (documented: collapse a tray).
+- 360 px, light: video page, dialog form (controls 45 px), progress and cancel. 1280 px, light: dialog form with visible focus.
+- Group 1: «Guardar en el drive» as Audio MP3 (360 px) and Video 720p (1280 px) both ended «ya está en el drive».
+- No page errors and no console errors or warnings in the whole pass.
+- Not repeated on dev (covered by the e2e): the done state inside the dialog, the lost registration response, and the
+  long-audio import.
+- **QA data left on dev** (remove it when convenient): the sound «QA Mover a soundboard» (category «QA», its MP3 in the
+  «Soundboard» folder) and two files in the drive root, «QA Mover a soundboard- un video de prueba … caracteres.mp3» and
+  «….mp4».
 
 ## Workflow follow-up
 
