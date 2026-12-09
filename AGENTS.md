@@ -12,7 +12,7 @@ configuration must point here instead of copying these rules.
 users and roles (admin / editor), YouTube downloads and playlists, Canciones (Letras.com lyrics turned into `.pptx` slides) and
 Peticiones (approved guest prayer-request photos whose text a model reads, an editor corrects and verifies, and an OpenRouter preset
 then draws onto a template; editors can also add a request themselves from the page, approved on upload) and Calendario (the team's work days:
-admins schedule them with time ranges, members and attached material; each time range is a shift with its own status, which only the people assigned to the day change, and finishing a shift needs a photo that is kept in a drive folder; every dashboard page shows the day that is in progress) and Soundboard (`/soundboard`: sound effects that play instantly during activities, grouped by category, with personal favorites, global play / pause / stop and volume, and team sound packs that admins attach to a work day; the audio is a normal drive file; sounds longer than 30 s, up to 2 h, are streamed in their own page `/soundboard/<id>` and keep playing in a background mini-player on every dashboard page). How each area behaves in detail, and the decisions that shaped it, are recorded in "Known gotchas" below.
+admins schedule them with time ranges, members and attached material; each time range is a shift with its own status, which only the people assigned to the day change, and finishing a shift needs a photo that is kept in a drive folder; every dashboard page shows the day that is in progress) and Soundboard (`/soundboard`: sound effects that play instantly during activities, grouped by category, with personal favorites, global play / pause / stop and volume, and team sound packs that admins attach to a work day; the audio is a normal drive file; sounds longer than 30 s, up to 2 h, are streamed in their own page `/soundboard/<id>`). Media keeps playing across dashboard navigation (YouTube, drive audio/video, long sounds and short effects) and a playback tray (`MediaTray`) shows its controls on the other pages; see "Continuous playback" in Known gotchas. How each area behaves in detail, and the decisions that shaped it, are recorded in "Known gotchas" below.
 The old background image-text extraction (`files.text_*`) was removed (migration `0011`); Peticiones reads photos on demand into its own table.
 
 ## Stack
@@ -230,7 +230,7 @@ Never print or commit their values.
   creates them, polls every 2.5 s and chains batches of `YOUTUBE_MAX_BATCH` one at a time (`useYoutubeDownloads`). The tray
   survives navigation but not a reload. The service (`cloudy-api`, on Railway) can be asleep, restarting or redeploying: `/api/youtube/health` wakes it and the banner retries
   every 5 s. The player is YouTube's official embed (`youtube-nocookie.com/embed/<id>`, `YoutubePlayer`): a thumbnail until Play,
-  then the iframe (no 720p copy, no cloudy-api job; `preconnect` on hover/focus). The external player window is a Cloudy page
+  then the app-wide iframe of `useYoutubePlayback` (no 720p copy, no cloudy-api job; `preconnect` on hover/focus; see "Continuous playback"). The external player window is a Cloudy page
   (`/youtube/<id>/ventana`) that autoplays the same embed. Cloudy sets no CSP, so no `frame-src` is needed. E2E run against `test/e2e/setup/cloudy-api-stub.ts` (scenario video IDs
   such as `okShortVid1`, `privateVid1`, `tooLongVid1`, `lowResVid01`; `setCloudyStubState('asleep')`) and serve `i.ytimg.com`
   thumbnails from a fixture with `routeYoutubeThumbnails(page)` and the embed iframe from a local page with `routeYoutubeEmbed(page)`.
@@ -283,7 +283,7 @@ Never print or commit their values.
   (rows use `bg-primary/10`; a pending account keeps its warning border or row tint), never with a border colour alone (hover/focus already use `border-primary`). The fixed bar is `ui/SelectionBar.vue` (count in
   `role="status"`, "Limpiar"); `FilesSelectionBar` and `UsersSelectionBar` only add their actions. Every selection
   bar (this one, `YoutubeSelectionBar`, `SongSelectionBar`, `PrayerSelectionBar`) sits above the floating navigation bar and **the three** trays, which can be open on any dashboard page:
-  `bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+var(--audio-tray-h,0px)+0.5rem)]` below `lg` (the Canciones tray stacks on the YouTube one and the Soundboard mini-player on both, `z-40`
+  `bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+var(--audio-tray-h,0px)+0.5rem)]` below `lg` (the Canciones tray stacks on the YouTube one and the playback tray `MediaTray` on both, `z-40`
   over the bar's `z-30`), then `lg:bottom-4 lg:right-[26rem]` beside them (see "Mobile navigation" below for the whole stack); write the full class literal (Tailwind only sees whole names).
   While something is selected the page gets bottom padding at least as tall as its bar: `pb-40 sm:pb-24` in Archivos, `pb-56 sm:pb-24`
   in Usuarios (three stacked actions, ~208 px at 360 px); the layout adds the trays' height on top. Bulk endpoints never fail the whole request for one
@@ -558,8 +558,8 @@ Never print or commit their values.
   endpoints under `server/api/soundboard/` never touch drizzle (`architecture.spec.ts`). **Playback**: `app/utils/sound-engine.ts` is the **only** importer of
   `howler` (dynamic `import()`, `architecture.spec.ts`); one `Howl` per sound (`html5: false`, Web Audio, `src` = `/api/files/<fileId>/content`, the 302
   that the XHR follows to the bucket, `format` from the extension) and one instance per sound (the card toggles play / pause; sounds overlap).
-  `useSoundPlayer` keeps UI state in `useState('soundboard-player')` and the handles in a module map; the page owns it (`{ owner: true }`: leaving the page
-  stops and unloads everything). Preload after `onNuxtReady`: favorites, then the open pack, then what is visible, up to `SOUND_PRELOAD_BUDGET_MS`
+  `useSoundPlayer` keeps UI state and the handles in the module (browser-only writes); it belongs to the app, not the page: leaving the board keeps
+  what plays or is paused (the tray shows it) and only unloads idle preloads (`releaseIdle`); `stopSoundEffects()` ends everything on sign-out. Preload after `onNuxtReady`: favorites, then the open pack, then what is visible, up to `SOUND_PRELOAD_BUDGET_MS`
   (180 s of audio, about 10 MB decoded per 30 s); the rest loads on the first tap (card shows «Cargando», a second tap cancels). **howler does not start a download on `play()`** when `preload` is false
   (it only queues it), so the engine keeps the pending play itself: `play()` on an unloaded `Howl` calls `load()` once (howler's `load()` would repeat a
   download in progress) and plays on `onload`; a `stop()` before that just drops the pending play (howler's queue would play for an instant first). The
@@ -587,19 +587,42 @@ Never print or commit their values.
   → `GET /api/soundboard/sonidos/:id` (`getSound`, `SoundDetail` = `Sound` + `sizeBytes`, `mimeType`, `fileName`; 404 when gone; a non-UUID id is
   never requested and shows the same «ya no está» state), `SoundLongPlayer` (play / pause, ±15 s, position `range` with `aria-valuetext` «m:ss de
   h:mm:ss», own volume `useLocalStorage('soundboard-player-volume', 1)`), details and «Acciones» (Volver, Descargar = `content?download=1`, Agregar a
-  un pack = `LazySoundPackDialog`, Reproducir en segundo plano = play + toast + `/soundboard`). `formatSoundTime` reads `h:mm:ss` from one hour, and `formatSoundProgress` puts the elapsed time in the same format as the total («0:30:18 de 1:00:00»).
+  un pack = `LazySoundPackDialog`; there is no «Reproducir en segundo plano»: the tray appears by itself when the page is left). `formatSoundTime` reads `h:mm:ss` from one hour, and `formatSoundProgress` puts the elapsed time in the same format as the total («0:30:18 de 1:00:00»).
   **Long-player engine** (`useLongPlayer`): a module singleton created in the browser on first play: one detached `new Audio()` plus a **detached
   `effectScope(true)`** running `useMediaControls`, so playback survives page and layout changes (`AppShell` remounts between dashboard and calendar).
-  The track lives there too (never written on the server); Media Session (name, «Cloudy», play / pause / ±15 s / seek) and `closeLongPlayer()` on
+  The track lives there too (never written on the server); Media Session (name, «Cloudy», play / pause / ±15 s / seek) and `stopAllMedia()` on
   sign-out (`useAuthClient().signOut`) and on a lost session (`plugins/api-errors.ts`: 401, or 403 by account status; login and `/pendiente` have no tray) need no Nuxt context. That 401/403 handling only runs for the session that sent the request: `useMe()` keeps a session counter (`sessionEpoch`, `useState('me-epoch')`; it goes up on `clearMe()` and when `refreshMe()` returns another user id or none, never for the same user) and `$api` compares it with the value read before sending, so a late answer from a previous session still rejects for its caller but closes no player, clears no profile and redirects nobody (`test/nuxt/api-errors.spec.ts`). Actions call the element directly (`play()` inside the click, for iOS). Source =
   `/api/files/<fileId>/content?stream=1`: presigned for 3 h and `Cache-Control: no-store` (the browser keeps the URL for `Range` requests; a reload
-  must get a new one). One automatic recovery per opening (reload, same position, resume), then the error with «Reintentar»; the position to resume is the engine's `pendingSeek`, applied by one `loadedmetadata` listener (never a `once` listener per load: a failed load would leave it for the next track). `pendingSeek` **survives a failed load**: recovery and «Reintentar» resume from it (`resumePoint`), not from the element's clock, which the new load already reset to 0. Until `loadedmetadata` of the current source the duration is the sound's stored one and a seek only moves `pendingSeek` (the previous track must not cap the new one). Every `load()` / `start()` takes a new `attempt` and a `play()` rejection of an older attempt is ignored. `playing` is the engine's own flag (the element's `playing` event), not `useMediaControls`' one, which is already true on `play`; «Reproducir en segundo plano» waits for it before its toast and navigation, and stays on the page with an error toast when the audio does not start. That wait is dropped when the person leaves the page (a `router.beforeEach` to another path, or unmount): no late toast or redirect on another page, and the audio keeps playing (the watcher is created in the click, outside `setup`, so nothing else would stop it). Effects' global pause /
-  stop / volume never touch it. **Mini-player** `SoundMiniPlayer` (`LazySoundMiniPlayer v-if` in `AppShell`: a track is loaded and its full player is not on screen; `SoundLongPlayer` registers its id in
+  must get a new one). One automatic recovery per opening (reload, same position, resume), then the error with «Reintentar»; the position to resume is the engine's `pendingSeek`, applied by one `loadedmetadata` listener (never a `once` listener per load: a failed load would leave it for the next track). `pendingSeek` **survives a failed load**: recovery and «Reintentar» resume from it (`resumePoint`), not from the element's clock, which the new load already reset to 0. Until `loadedmetadata` of the current source the duration is the sound's stored one and a seek only moves `pendingSeek` (the previous track must not cap the new one). Every `load()` / `start()` takes a new `attempt` and a `play()` rejection of an older attempt is ignored. `playing` is the engine's own flag (the element's `playing` event), not `useMediaControls`' one, which is already true on `play`, so nothing says «Sonando» before audio is heard. Effects' global pause /
+  stop / volume never touch it. **Tray row** in `MediaTray` (`LazyMediaTray v-if` in `AppShell`: a track is loaded and its full player is not on screen; `SoundLongPlayer` registers its id in
   `useLongPlayer().fullPlayerId` while mounted, because a detail page that answers 404 or 500 shows no controls and the tray must stay; after the retries ran
   out it shows the whole message on its own line and a visible «Reintentar»): the **top** tray of the bottom stack (above the YouTube and Canciones trays; `lg:bottom-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+1rem)]`),
   publishes `--audio-tray-h`, which the four selection bars and `<main>`'s padding add. Component tests stub `Audio` with `vi.stubGlobal` and call
-  `closeLongPlayer()` in `afterEach`; e2e (`test/e2e/soundboard-player.spec.ts`, fixture `audio-largo.mp3`, 40 s) navigate client-side (a `goto`
+  `stopAllMedia()` in `afterEach`; e2e (`test/e2e/soundboard-player.spec.ts`, fixture `audio-largo.mp3`, 40 s) navigate client-side (a `goto`
   reloads and cuts the audio).
+- Continuous playback (change `reproduccion-continua-bandejas`): media keeps playing across client-side navigation in the dashboard and
+  calendar layouts, and `MediaTray` (`app/components/media/`, rows from `useMediaTray`) shows controls for whatever plays or is paused
+  **outside its full controls**: the YouTube video (not on its page), the long track (not while its `SoundLongPlayer` / `DriveVideoPlayer`
+  is mounted) and each active short effect (not while the board is mounted: `useSoundPlayer().boardShown`). Presentation follows what is
+  **mounted**, never route events, so a cancelled navigation, a query-only change or a focus change switches nothing; there is no
+  action to "send" media to the tray. **Visible players never move in the DOM** (moving an `<iframe>` reloads it, removing a `<video>`
+  pauses it): `createMediaOverlay` (`app/utils/media-overlay.ts`) appends one fixed container to `<body>` (`z-10`, under the top bar,
+  trays, selection bars and dialogs), positions it over the page's placeholder every frame while anchored, and parks it offscreen at
+  480 × 270, `inert` and `aria-hidden`, otherwise. The anchored player's own controls are therefore last in the tab order (accepted).
+  **YouTube** (`useYoutubePlayback`): one iframe created by Play on `/youtube/<id>` (`enablejsapi=1&origin=`), controlled with the
+  embed's `postMessage` protocol in `app/utils/youtube-embed.ts` (no external script; only messages from that iframe's window and the
+  `youtube-nocookie.com` origin count). Status stays `loading` until the embed reports one; no answer in `YOUTUBE_READY_TIMEOUT_MS`
+  (15 s), or no state within `YOUTUBE_COMMAND_TIMEOUT_MS` (10 s) of a Play command or of the embed saying it is ready, → `unresponsive`
+  (tray says so, offers «Abrir» and close, no fake play/pause; a later state recovers it); `onError` → `error`. Starting another video
+  replaces it. The external window (`/youtube/<id>/ventana`, `autoplay`) keeps its own inline iframe. **Policy**: YouTube's developer
+  policies forbid background players (not displayed) and players under 200 × 200; the team chose the controls-only tray anyway
+  (recorded in the change's design). **Drive media**: `FilePreview` audio uses `SoundLongPlayer` and video uses `DriveVideoPlayer`, both
+  on `useLongPlayer` with `fileTrack(file)` (`kind`, `href` back to `/archivos/ver/<id>`); a video track gets a `<video>` in the overlay
+  (`attach(id, el)` anchors it and turns on native controls). `content?stream=1` now covers video too (3 h, `no-store`). Session end:
+  `stopAllMedia()` (`app/utils/stop-all-media.ts`) from `signOut` and `plugins/api-errors.ts`; each player ignores late events of what it
+  closed (`alive(entry)` in `useSoundPlayer`, the iframe identity in `useYoutubePlayback`). Tests: `test/nuxt/media-continuity.spec.ts`,
+  `MediaTray.spec.ts`; happy-dom gives iframes no `contentWindow`, so define one to spy on commands. E2E: `test/e2e/media-continuity.spec.ts`
+  (the stub embed page from `routeYoutubeEmbed` speaks the protocol).
 - `/pendiente` watches the account (change `cuenta-aprobada-en-vivo`): `useAccountWatch` (used only by that page) polls `GET /api/me`
   through `useApi()` every `POLL_INTERVAL_MS` (5 s) with the tab visible and every `ACCOUNT_WATCH_HIDDEN_MS` (30 s) hidden (the tab title is
   the signal for someone in another app), never offline, at once when the tab or the network returns, and not on mount. It polls only
@@ -616,9 +639,9 @@ Never print or commit their values.
   also sets `--keyboard-inset` on itself from `window.visualViewport`, so the bar rises above a virtual keyboard (not while unfocused: pinch-zoom shrinks the visual
   viewport too); that inset is **not** part of `--mobile-nav-h`. **Bottom stack below `lg`** (gap `0.5rem`; from `lg` nothing changed: trays `bottom-4 right-4 w-96`,
   selection bars a card beside them): bar `bottom: max(0.75rem, safe-area)` → YouTube tray `bottom-[calc(var(--mobile-nav-h,0px)+0.5rem)]` → Canciones tray
-  `+var(--youtube-tray-h,0px)` → Soundboard mini-player `+var(--song-tray-h,0px)` → selection bars `+var(--audio-tray-h,0px)`. The tray variables hold **only their own height plus their gap** (8 px below `lg`, 16 px
+  `+var(--youtube-tray-h,0px)` → playback tray `MediaTray` `+var(--song-tray-h,0px)` → selection bars `+var(--audio-tray-h,0px)`. The tray variables hold **only their own height plus their gap** (8 px below `lg`, 16 px
   from `lg`; the breakpoint inside both trays is `lg`, not `sm`), so every consumer adds `--mobile-nav-h` exactly once; `AppShell` pads `<main>` with
-  `pb-[calc(var(--mobile-nav-h,0px)+var(--audio-tray-h,0px)+1rem)]` and adds the tray heights when they are open. Tray lists cap at `max-h-[20dvh]` below `lg`; selection bars have no
+  `pb-[calc(var(--mobile-nav-h,0px)+var(--audio-tray-h,0px)+1rem)]` and adds the tray heights when they are open. Tray lists cap at `max-h-[20dvh]` below `lg` (`MediaTray`: `max-h-[30dvh]`, and only with more than one row); selection bars have no
   `max-h`/`overflow` (their pickers open upward, outside the bar, and would be clipped): on a short screen the trays collapse. Toasts are `sticky top-4 lg:top-20`.
   **Menu**: `AppShell` keeps only `mobileOpen`; «Abrir menú» (`aria-expanded`, `aria-controls="app-mobile-menu"`) opens `ui/BottomDrawer.vue`, a native `<dialog>`
   (`modal modal-bottom`) that owns the focus trap, Escape, scroll lock (daisyUI `:root:has(.modal[open])`) and top layer: no `inert`, `useScrollLock` or key handler in the
