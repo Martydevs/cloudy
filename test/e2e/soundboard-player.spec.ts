@@ -1,7 +1,7 @@
 // Reproductor de sonidos largos (`/soundboard/<id>`): un editor sube un audio de 40 s (es «largo»: su tarjeta no lo
 // reproduce, abre su página), lo escucha transmitido desde el bucket (el avance corre, se mueve la posición y salta 15 s),
-// lo agrega a un pack nuevo, lo descarga y lo deja en segundo plano: la bandeja lo muestra en el panel y en Archivos sin
-// cortar el audio, «Abrir» vuelve a su página y «Cerrar» lo detiene. A 360 px la bandeja queda entre la barra global del
+// lo agrega a un pack nuevo y lo descarga. Al salir de su página sigue sonando sin ninguna acción extra: la bandeja lo
+// muestra en el panel y en Archivos sin cortar el audio, «Abrir» vuelve a su página y «Cerrar» lo detiene. A 360 px la bandeja queda entre la barra global del
 // panel y la barra de selección, sin taparse. Todo lleva el `runId` y vive en la rama de pruebas.
 import { mkdirSync } from 'node:fs'
 import { createPage, setup } from '@nuxt/test-utils/e2e'
@@ -46,7 +46,9 @@ async function open(page: Page, path = '/soundboard') {
 
 const card = (page: Page, text: string) => page.locator('article').filter({ has: page.getByRole('heading', { name: text, exact: true }) })
 const toast = (page: Page, text: string) => page.locator('[data-toast-region] .alert').filter({ hasText: text })
-const tray = (page: Page) => page.getByRole('region', { name: 'Reproductor en segundo plano' })
+const tray = (page: Page) => page.getByRole('region', { name: 'Reproducción en curso' })
+/** «m:ss» transcurrido de la fila de la bandeja («Audio · 0:05 / 0:40 · Sonando»). */
+const trayElapsed = async (page: Page) => seconds(/(\d+(?::\d+)+) \//.exec((await tray(page).locator('li').first().textContent())!)![1]!)
 const position = (page: Page) => page.getByLabel('Posición', { exact: true })
 /** Segundos de un «m:ss» o «h:mm:ss». */
 const seconds = (text: string) => text.split(':').map(Number).reduce((total, part) => total * 60 + part, 0)
@@ -132,14 +134,19 @@ describe('soundboard · reproductor de sonidos largos', () => {
     }
   })
 
-  it('en segundo plano sigue sonando entre páginas; «Abrir» vuelve a su página y «Cerrar» lo detiene', async () => {
+  it('al salir de su página sigue sonando sin otra acción; «Abrir» vuelve a su página y «Cerrar» lo detiene', async () => {
     const page = await pageAs()
     try {
       await open(page, `/soundboard/${soundId}`)
-      await page.getByRole('button', { name: 'Reproducir en segundo plano' }).click()
+      // Ya no hay «Reproducir en segundo plano»: basta reproducir y salir.
+      expect(await page.getByRole('button', { name: 'Reproducir en segundo plano' }).count()).toBe(0)
+      await page.getByRole('button', { name: `Reproducir ${name}` }).click()
+      await expect.poll(() => page.getByRole('button', { name: `Pausar ${name}` }).isVisible()).toBe(true)
+      expect(await tray(page).count()).toBe(0)
+      await page.getByRole('link', { name: 'Volver', exact: true }).click()
       await page.waitForURL(url => url.pathname === '/soundboard')
-      await expect.poll(() => toast(page, 'Reproduciendo en segundo plano').count()).toBe(1)
       await expect.poll(() => tray(page).isVisible()).toBe(true)
+      expect(await toast(page, 'segundo plano').count()).toBe(0)
       expect(await tray(page).getByRole('link', { name: name, exact: true }).getAttribute('href')).toBe(`/soundboard/${soundId}`)
 
       // Navegación del lado del cliente (un `goto` recargaría la página y cortaría el audio).
@@ -147,9 +154,8 @@ describe('soundboard · reproductor de sonidos largos', () => {
       await page.waitForURL(url => url.pathname === '/archivos')
       await expect.poll(() => tray(page).isVisible()).toBe(true)
       await shot(page, 'tray-archivos-desktop')
-      const timeText = () => tray(page).locator('span.tabular-nums').textContent()
-      const first = seconds((await timeText())!.split(' / ')[0]!.trim())
-      await expect.poll(async () => seconds((await timeText())!.split(' / ')[0]!.trim()), { timeout: 15_000 }).toBeGreaterThan(first)
+      const first = await trayElapsed(page)
+      await expect.poll(() => trayElapsed(page), { timeout: 15_000 }).toBeGreaterThan(first)
       expect(await tray(page).textContent()).toContain('Sonando')
 
       await tray(page).getByRole('link', { name: `Abrir ${name}` }).click()
@@ -178,7 +184,9 @@ describe('soundboard · reproductor de sonidos largos', () => {
         expect(box!.height, label).toBeGreaterThanOrEqual(44)
       }
       await shot(page, 'page-phone')
-      await page.getByRole('button', { name: 'Reproducir en segundo plano' }).click()
+      await page.getByRole('button', { name: `Reproducir ${name}` }).click()
+      await expect.poll(() => page.getByRole('button', { name: `Pausar ${name}` }).isVisible()).toBe(true)
+      await page.getByRole('link', { name: 'Volver', exact: true }).click()
       await page.waitForURL(url => url.pathname === '/soundboard')
       await expect.poll(() => tray(page).isVisible()).toBe(true)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
