@@ -6,7 +6,7 @@ import type { YoutubeVideoDetail } from '#shared/types/api'
 import VideoPage from '~/pages/youtube/[id]/index.vue'
 import WindowPage from '~/pages/youtube/[id]/ventana.vue'
 import type { Queryable } from './helpers/api'
-import { buttonsWithText, failWith, flush, mockApi, resetCalls } from './helpers/api'
+import { buttonsWithText, calls, failWith, flush, mockApi, resetCalls } from './helpers/api'
 
 const button = (wrapper: Queryable, text: string) => buttonsWithText(wrapper, text)[0]
 
@@ -141,6 +141,23 @@ describe('/youtube/:id', () => {
     expect(wrapper.text()).toContain('El servicio de descargas no está disponible ahora')
     await button(wrapper, 'Crear lista')!.trigger('click')
     await vi.waitFor(() => expect(wrapper.find('dialog').exists()).toBe(true), { timeout: 5000 })
+  })
+
+  it('«Mover a soundboard» abre su diálogo sin pedir nada al servicio; al cerrarlo se desmonta', async () => {
+    mockApi('GET', '/api/soundboard/sonidos', { items: [] })
+    useState('youtube-soundboard-imports').value = {}
+    const wrapper = await mountSuspended(VideoPage, { route: '/youtube/okShortVid1' })
+    await flush(10)
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    await button(wrapper, 'Mover a soundboard')!.trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('dialog').exists()).toBe(true), { timeout: 5000 })
+    expect(wrapper.get('dialog').text()).toContain('El video sigue en YouTube')
+    expect(wrapper.get<HTMLInputElement>('dialog input').element.value).toBe('Alabanza')
+    expect(calls.some(c => c.method !== 'GET')).toBe(false)
+    await wrapper.get('dialog button[aria-label="Cerrar"]').trigger('click')
+    await flush()
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('muestra el reproductor con su miniatura y «Abrir en ventana nueva» abre la ventana externa', async () => {
