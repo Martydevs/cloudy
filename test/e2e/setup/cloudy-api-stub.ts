@@ -16,6 +16,9 @@ const SIGNING = 'stub-signing-secret'
 
 const VIDEO = readFileSync(new URL('../../fixtures/files/stub-video.mp4', import.meta.url))
 const AUDIO = readFileSync(new URL('../../fixtures/files/stub-audio.mp3', import.meta.url))
+/** Un MP3 de 40 s (un sonido «largo» del panel) y unos bytes que ningún navegador lee como audio. */
+const LONG_AUDIO = readFileSync(new URL('../../fixtures/files/audio-largo.mp3', import.meta.url))
+const UNREADABLE_AUDIO = Buffer.from('Esto no es un audio. '.repeat(200), 'utf8')
 
 /** Letra de una canción real (la del enlace de ejemplo), tal como la devuelve `POST /api/lyrics/extract`. */
 const REAL_SONG = JSON.parse(readFileSync(new URL('./letras-song.json', import.meta.url), 'utf8')) as { title: string, artist: string, stanzas: string[][] }
@@ -78,6 +81,10 @@ interface Scenario {
   slow?: boolean
   /** El servicio responde 502 con este código al sondear el video o al crear un trabajo que lo incluya. */
   serviceError?: string
+  /** El MP3 de un trabajo de un solo video: `long` dura 40 s; `unreadable` llega como `audio/mpeg` pero no es un audio. */
+  audio?: 'long' | 'unreadable'
+  /** El trabajo de un solo video anuncia este tamaño (`size_bytes`) en lugar del real. */
+  sizeBytes?: number
 }
 
 const HEIGHTS = [144, 240, 360, 480, 720, 1080]
@@ -95,6 +102,10 @@ export const SCENARIOS: Record<string, Partial<Scenario>> = {
   // El bloqueo anti-robots de YouTube al sondear o crear (502 del servicio), o ya dentro del trabajo.
   botCheckVd1: { title: 'Bloqueado por YouTube', serviceError: 'bot_check' },
   itemBotChk1: { title: 'Bloqueado dentro del trabajo', jobError: 'bot_check', failAt: 0 },
+  // «Mover a soundboard»: un audio largo (40 s), uno que el navegador no puede leer y uno que anuncia 150 MB.
+  longAudVid1: { title: 'Audio largo', audio: 'long' },
+  badAudVid01: { title: 'Audio ilegible', audio: 'unreadable' },
+  bigAudVid01: { title: 'Audio enorme', sizeBytes: 150 * 1024 * 1024 },
 }
 
 function scenario(videoId: string): Scenario {
@@ -229,7 +240,9 @@ function fileOf(job: Job, successes: ItemView[]): { name: string, data: Buffer, 
   const bytes = job.format === 'mp3' ? AUDIO : VIDEO
   if (job.videoIds.length === 1) {
     const item = successes[0]!
-    return { name: `${sanitize(item.title)} [${item.video_id}].${ext}`, data: bytes, type: ext === 'mp3' ? 'audio/mpeg' : 'video/mp4' }
+    const kind = job.format === 'mp3' ? scenario(item.video_id).audio : undefined
+    const data = kind === 'long' ? LONG_AUDIO : kind === 'unreadable' ? UNREADABLE_AUDIO : bytes
+    return { name: `${sanitize(item.title)} [${item.video_id}].${ext}`, data, type: ext === 'mp3' ? 'audio/mpeg' : 'video/mp4' }
   }
   const data = buildZip(successes.map(i => ({ name: `${sanitize(i.title)} [${i.video_id}].${ext}`, data: bytes })))
   return { name: `cloudy-batch-${job.id.slice(0, 8)}.zip`, data, type: 'application/zip' }
@@ -508,7 +521,7 @@ export async function startCloudyApiStub(): Promise<{ url: string, close: () => 
           const file = fileOf(job, v.successes)
           out.download_url = `${base}/api/jobs/${job.id}/file?exp=${exp}&sig=${sign(job.id, exp)}`
           out.filename = file.name
-          out.size_bytes = file.data.length
+          out.size_bytes = (job.videoIds.length === 1 ? scenario(job.videoIds[0]!).sizeBytes : undefined) ?? file.data.length
           out.expires_at = v.finishedAt / 1000 + 1800
         }
         return json(200, out)
