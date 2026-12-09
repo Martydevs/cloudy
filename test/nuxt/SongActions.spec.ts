@@ -1,7 +1,9 @@
 // T043 — Acciones de la ficha (feature 006): Generar presentación (primario, con la nota de la letra en blanco), deshabilitado
 // mientras se genera o con letra de más de 300 líneas mostrando el motivo; sin selector de color; Volver a obtener la letra.
-import { describe, expect, it } from 'vitest'
+// Copiar letra (change `canciones-copiar-letra`): texto exacto, prop actual, éxito solo tras escribir y error sin portapapeles.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
+import { flushPromises } from '@vue/test-utils'
 import type { SongDetail } from '#shared/types/api'
 import SongActions from '~/components/songs/SongActions.vue'
 import { buttonsWithText } from './helpers/api'
@@ -49,5 +51,65 @@ describe('SongActions', () => {
     expect(wrapper.emitted('refresh')).toHaveLength(1)
     await wrapper.setProps({ refreshing: true })
     expect(buttonsWithText(wrapper, 'Volver a obtener la letra')[0]!.attributes('disabled')).toBeDefined()
+  })
+
+  describe('Copiar letra', () => {
+    const manualCopy = 'No pudimos copiar la letra. Selecciona la letra en la página y cópiala manualmente.'
+
+    beforeEach(() => { useToast().toasts.value = [] })
+    afterEach(() => { vi.restoreAllMocks() })
+
+    it('copia solo la letra exacta y confirma después de que se escribe', async () => {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      const write = vi.spyOn(navigator.clipboard, 'writeText').mockReturnValueOnce(promise)
+      const wrapper = await mountSuspended(SongActions, {
+        props: { song: song({ artist: 'Un artista', lyrics: [['Verso uno', 'Verso dos'], ['Coro']], lineCount: 3 }) },
+      })
+      await buttonsWithText(wrapper, 'Copiar letra')[0]!.trigger('click')
+      expect(write).toHaveBeenCalledExactlyOnceWith('Verso uno\nVerso dos\n\nCoro')
+      expect(useToast().toasts.value).toEqual([])
+
+      resolve()
+      await flushPromises()
+      expect(useToast().toasts.value).toEqual([expect.objectContaining({ type: 'success', message: 'Letra copiada' })])
+      wrapper.unmount()
+    })
+
+    it('lee la letra del prop actualizado', async () => {
+      const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+      const wrapper = await mountSuspended(SongActions, { props: { song: song() } })
+      await wrapper.setProps({ song: song({ lyrics: [['Primera línea'], ['Coro nuevo']], lineCount: 2 }) })
+      await buttonsWithText(wrapper, 'Copiar letra')[0]!.trigger('click')
+      expect(write).toHaveBeenCalledExactlyOnceWith('Primera línea\n\nCoro nuevo')
+      wrapper.unmount()
+    })
+
+    it.each(['sin acceso', 'con permiso denegado'] as const)('%s indica cómo copiar a mano sin confirmar', async (scenario) => {
+      if (scenario === 'sin acceso')
+        vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue(undefined!)
+      else
+        vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new DOMException('Permiso denegado', 'NotAllowedError'))
+
+      const wrapper = await mountSuspended(SongActions, { props: { song: song() } })
+      await buttonsWithText(wrapper, 'Copiar letra')[0]!.trigger('click')
+      await flushPromises()
+      expect(useToast().toasts.value).toEqual([expect.objectContaining({ type: 'error', message: manualCopy })])
+      wrapper.unmount()
+    })
+
+    it.each([
+      { lineCount: 301, generating: false },
+      { lineCount: 2, generating: true },
+    ])('copia todas las líneas con $lineCount líneas y generando=$generating', async ({ lineCount, generating }) => {
+      const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+      const lines = Array.from({ length: lineCount - 1 }, (_, i) => `Verso ${i + 1}`)
+      const wrapper = await mountSuspended(SongActions, {
+        props: { song: song({ lyrics: [lines, ['Coro']], lineCount }), generating },
+      })
+      expect(buttonsWithText(wrapper, 'Generar presentación')[0]!.attributes('disabled')).toBeDefined()
+      await buttonsWithText(wrapper, 'Copiar letra')[0]!.trigger('click')
+      expect(write).toHaveBeenCalledExactlyOnceWith(`${lines.join('\n')}\n\nCoro`)
+      wrapper.unmount()
+    })
   })
 })

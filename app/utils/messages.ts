@@ -266,6 +266,15 @@ export const messages = {
       tooLong: SONG_ERROR_MESSAGES.lyrics_too_long,
       timeout: `La búsqueda tardó demasiado. ${RETRY}`,
     },
+    copy: {
+      action: 'Copiar letra',
+      done: 'Letra copiada',
+      failed: 'No pudimos copiar la letra. Selecciona la letra en la página y cópiala manualmente.',
+    },
+    lyricsPanel: {
+      expand: 'Ampliar letra',
+      compact: 'Compactar letra',
+    },
     refresh: {
       action: 'Volver a obtener la letra',
       confirm: '¿Volver a obtener la letra? Reemplaza la guardada si se obtiene la nueva.',
