@@ -40,9 +40,11 @@ const STATUS_TEXT: Record<DownloadRow['status'], string> = {
 const ITEM_TEXT = { queued: 'En cola', running: 'Descargando', done: 'Listo', failed: 'Falló' } as const
 
 const drive = useYoutubeDriveImport()
+const soundboard = useYoutubeSoundboardImport()
 const busyCount = computed(() =>
   downloads.rows.value.filter(row => isActiveDownload(row.status)).length
-  + drive.list.value.filter(item => drive.isActive(item.stage)).length)
+  + drive.list.value.filter(item => drive.isActive(item.stage)).length
+  + soundboard.list.value.filter(item => soundboard.isActive(item.stage)).length)
 
 /** Videos con su estado y la calidad entregada cuando 1080p no estaba disponible (FR-007). */
 function itemsOf(row: DownloadRow) {
@@ -76,6 +78,17 @@ watch(() => drive.list.value.map(item => ({ videoId: item.videoId, title: item.t
     driveStages.set(videoId, stage)
     const text = stage === 'done' ? 'Guardado en el drive' : stage === 'error' ? 'No se pudo guardar' : stage === 'queued' ? m.drive.queued : null
     if (text) announcement.value = `${title}: ${text}`
+  }
+}, { immediate: true })
+
+// Traslados al soundboard: igual, solo el cambio a en cola, listo o falló.
+const boardStages = new Map<string, string>()
+watch(() => soundboard.list.value.map(item => ({ videoId: item.videoId, name: item.name, stage: item.stage })), (current) => {
+  for (const { videoId, name, stage } of current) {
+    if (boardStages.get(videoId) === stage) continue
+    boardStages.set(videoId, stage)
+    const text = stage === 'done' ? m.soundboard.trayDone : stage === 'error' ? m.soundboard.trayFailed : stage === 'queued' ? m.soundboard.queued : null
+    if (text) announcement.value = `${name}: ${text}`
   }
 }, { immediate: true })
 </script>
@@ -184,6 +197,19 @@ watch(() => drive.list.value.map(item => ({ videoId: item.videoId, title: item.t
             @retry="drive.retry"
             @dismiss="drive.dismiss"
             @cancel="drive.cancel"
+          />
+        </ul>
+      </li>
+      <li v-if="soundboard.hasImports.value" class="flex flex-col gap-3">
+        <h3 class="text-sm font-semibold text-base-content/70">{{ m.soundboard.trayTitle }}</h3>
+        <ul class="flex flex-col gap-3" :aria-label="m.soundboard.trayTitle">
+          <YoutubeSoundboardImportRow
+            v-for="item in soundboard.list.value"
+            :key="item.videoId"
+            :item="item"
+            @retry="soundboard.retry"
+            @dismiss="soundboard.dismiss"
+            @cancel="soundboard.cancel"
           />
         </ul>
       </li>

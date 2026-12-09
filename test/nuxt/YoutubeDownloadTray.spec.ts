@@ -231,6 +231,100 @@ describe('YoutubeDownloadTray', () => {
     })
   })
 
+  describe('Mover a soundboard', () => {
+    const STATE = 'youtube-soundboard-imports'
+    const entry = (videoId: string, changes: Record<string, unknown> = {}) => ({
+      videoId, title: `Video ${videoId}`, name: `Sonido ${videoId}`, category: 'Juegos', stage: 'queued', progress: 0, message: null, soundId: null, retry: null, ...changes,
+    })
+    const setImports = (...entries: ReturnType<typeof entry>[]) => {
+      useState(STATE).value = Object.fromEntries(entries.map(e => [e.videoId, e]))
+    }
+    const stageOf = (videoId: string) => useState<Record<string, { stage: string } | undefined>>(STATE).value[videoId]?.stage
+    afterEach(() => {
+      useState(STATE).value = {}
+    })
+
+    it('sección propia con una fila por sonido: etapa, avance solo donde lo hay, y suma «en curso»', async () => {
+      setRows([])
+      setImports(
+        entry('aaaaaaaaaaa', { stage: 'uploading', progress: 40 }),
+        entry('bbbbbbbbbbb'),
+        entry('ccccccccccc', { stage: 'measuring' }),
+      )
+      const wrapper = await mountSuspended(YoutubeDownloadTray)
+      await flush()
+      expect(wrapper.findAll('h3').map(h => h.text())).toEqual(['Mover a soundboard'])
+      const list = wrapper.get('ul[aria-label="Mover a soundboard"]')
+      expect(list.findAll('li')).toHaveLength(3)
+      expect(list.text()).toContain('Sonido aaaaaaaaaaa')
+      expect(list.text()).toContain('Juegos · Subiendo al soundboard…')
+      expect(list.text()).toContain('Juegos · En cola')
+      expect(list.text()).toContain('Juegos · Revisando el audio…')
+      // En cola no hay barra; revisando el audio la barra es indeterminada.
+      const bars = list.findAll('progress')
+      expect(bars.map(bar => bar.attributes('value'))).toEqual(['40', undefined])
+      expect(bars[0]!.attributes('aria-label')).toBe('Avance de Sonido aaaaaaaaaaa')
+      expect(wrapper.text()).toContain('3 en curso')
+      expect(wrapper.get('[aria-live="polite"]').text()).toBe('Sonido bbbbbbbbbbb: En cola')
+    })
+
+    it('«Cancelar» sale mientras se puede (no al guardar) y saca de la cola al que esperaba', async () => {
+      setRows([])
+      setImports(entry('aaaaaaaaaaa', { stage: 'saving', progress: 100 }), entry('bbbbbbbbbbb'))
+      const wrapper = await mountSuspended(YoutubeDownloadTray)
+      await flush()
+      expect(wrapper.find('[aria-label="Cancelar Sonido aaaaaaaaaaa"]').exists()).toBe(false)
+      await wrapper.get('[aria-label="Cancelar Sonido bbbbbbbbbbb"]').trigger('click')
+      await flush()
+      expect(stageOf('bbbbbbbbbbb')).toBeUndefined()
+      expect(stageOf('aaaaaaaaaaa')).toBe('saving')
+      expect(useToast().toasts.value.at(-1)).toMatchObject({ type: 'info', message: 'Se canceló el traslado al soundboard' })
+    })
+
+    it('terminado: enlace al sonido y cerrar; fallido: motivo con «Reintentar» y «Descartar»', async () => {
+      setRows([])
+      setImports(
+        entry('aaaaaaaaaaa', { stage: 'done', progress: 100, soundId: 's1' }),
+        entry('bbbbbbbbbbb', { stage: 'error', message: 'YouTube bloqueó la descarga.', retry: 'all' }),
+        entry('ccccccccccc', { stage: 'error', message: 'Tu sesión cambió.', retry: null }),
+      )
+      mockApi('POST', '/api/youtube/jobs', () => new Promise(() => {}))
+      const wrapper = await mountSuspended(YoutubeDownloadTray)
+      await flush()
+      expect(wrapper.text()).toContain('“Sonido aaaaaaaaaaa” ya está en el soundboard')
+      expect(wrapper.get('a[href="/soundboard/s1"]').text()).toContain('Abrir en el soundboard')
+      expect(wrapper.findAll('[role="alert"]').map(a => a.text())).toEqual(['YouTube bloqueó la descarga.', 'Tu sesión cambió.'])
+      expect(wrapper.get('[aria-live="polite"]').text()).toContain('No se pudo mover al soundboard')
+      // Sin sesión no hay nada que reintentar: solo descartar.
+      expect(wrapper.find('[aria-label="Reintentar Sonido ccccccccccc"]').exists()).toBe(false)
+
+      await wrapper.get('[aria-label="Reintentar Sonido bbbbbbbbbbb"]').trigger('click')
+      await flush()
+      expect(calls.filter(c => c.method === 'POST' && c.url === '/api/youtube/jobs').map(c => c.body)).toEqual([{ videoIds: ['bbbbbbbbbbb'], format: 'mp3' }])
+      expect(stageOf('bbbbbbbbbbb')).toBe('preparing')
+
+      await wrapper.get('[aria-label="Descartar Sonido ccccccccccc"]').trigger('click')
+      await wrapper.get('[aria-label="Cerrar Sonido aaaaaaaaaaa"]').trigger('click')
+      await flush()
+      expect([stageOf('ccccccccccc'), stageOf('aaaaaaaaaaa')]).toEqual([undefined, undefined])
+      expect(wrapper.text()).not.toContain('Sonido aaaaaaaaaaa')
+      // El que sigue «Preparando» se cancela para no dejarlo colgado.
+      await wrapper.get('[aria-label="Cancelar Sonido bbbbbbbbbbb"]').trigger('click')
+      await flush(10)
+      expect(stageOf('bbbbbbbbbbb')).toBeUndefined()
+    })
+
+    it('anuncia cuando un sonido queda listo', async () => {
+      setRows([])
+      setImports(entry('aaaaaaaaaaa', { stage: 'saving', progress: 100 }))
+      const wrapper = await mountSuspended(YoutubeDownloadTray)
+      await flush()
+      setImports(entry('aaaaaaaaaaa', { stage: 'done', progress: 100, soundId: 's1' }))
+      await flush()
+      expect(wrapper.get('[aria-live="polite"]').text()).toBe('Sonido aaaaaaaaaaa: Ya está en el soundboard')
+    })
+  })
+
   it('anuncia el avance cada 25 % y no en cada sondeo', async () => {
     const current = row({ job: job({ progress: 10 }) })
     setRows([current])
