@@ -7,6 +7,7 @@ import type { Cookie, Page } from 'playwright-core'
 import { describe, expect, it } from 'vitest'
 import { LYRICS_SCENARIOS, letrasUrl } from './setup/constants'
 import { cloudyStubCalls, E2E_URL, runId, signedInAs, testSql, viewports, waitForHydration } from './setup/fixtures'
+import realSong from './setup/letras-song.json'
 
 await setup({ host: E2E_URL, browser: true })
 
@@ -131,14 +132,72 @@ describe('US1 · enlace → letra', () => {
     await page.close()
   })
 
-  it('a 360 px la ficha no tiene desplazamiento horizontal', async () => {
+  it('a 360 px la letra se desplaza con teclado bajo su título fijo y el historial queda cerca', async () => {
     const page = await editorPage(viewports.phone)
     await openIndex(page)
     await paste(page, LYRICS_SCENARIOS.real)
     await page.waitForURL(url => /^\/canciones\/[0-9a-f-]{36}$/.test(url.pathname))
-    await expect.poll(() => page.getByRole('heading', { level: 1 }).isVisible()).toBe(true)
+    const lyrics = page.getByRole('region', { name: 'Letra', exact: true })
+    const heading = lyrics.getByRole('heading', { name: 'Letra', exact: true })
+    const history = page.getByRole('heading', { name: 'Historial reciente', exact: true })
+    await lyrics.focus()
+    const panel = (await lyrics.boundingBox())!
+    const headingBefore = (await heading.boundingBox())!.y - panel.y
+    expect((await history.boundingBox())!.y - (panel.y + panel.height)).toBeLessThanOrEqual(32)
+    expect(await lyrics.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0)
+
+    await page.keyboard.press('End')
+    await expect.poll(() => lyrics.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1)
+    const headingAfter = (await heading.boundingBox())!.y - (await lyrics.boundingBox())!.y
+    expect(headingAfter).toBeCloseTo(headingBefore, 0)
+
+    const expand = lyrics.getByRole('button', { name: 'Ampliar letra', exact: true })
+    await expand.press('Enter')
+    const compact = lyrics.getByRole('button', { name: 'Compactar letra', exact: true })
+    await compact.waitFor()
+    expect(await compact.getAttribute('aria-expanded')).toBe('true')
+    expect((await lyrics.boundingBox())!.height).toBeGreaterThan(panel.height)
+    await compact.press('Space')
+    await expand.waitFor()
+    expect(await expand.getAttribute('aria-expanded')).toBe('false')
+    expect((await lyrics.boundingBox())!.height).toBeCloseTo(panel.height, 0)
+
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     expect(overflow).toBeLessThanOrEqual(0)
     await page.close()
+  })
+
+  it('copia la letra completa al portapapeles sin pedir ni descargar una presentación', async () => {
+    const page = await editorPage()
+    try {
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: E2E_URL })
+      await openIndex(page)
+      await paste(page, LYRICS_SCENARIOS.real)
+      await page.waitForURL(url => /^\/canciones\/[0-9a-f-]{36}$/.test(url.pathname))
+      const copy = page.getByRole('button', { name: 'Copiar letra', exact: true })
+      await copy.waitFor()
+      await page.getByRole('region', { name: 'Historial reciente' }).locator('[aria-busy="true"]').waitFor({ state: 'hidden' })
+
+      const songRequests: string[] = []
+      const downloads: string[] = []
+      page.on('request', request => {
+        const path = new URL(request.url()).pathname
+        if (/^\/api\/songs(?:\/|$)/.test(path)) songRequests.push(path)
+      })
+      page.on('download', download => downloads.push(download.suggestedFilename()))
+
+      await copy.click()
+      await page.locator('[data-toast-region]').getByText('Letra copiada', { exact: true }).waitFor()
+      const expected = realSong.stanzas.map(stanza => stanza.join('\n')).join('\n\n')
+      // Windows exposes native clipboard line endings as CRLF even when writeText was called with LF.
+      const clipboard = await page.evaluate(() => navigator.clipboard.readText())
+      expect(clipboard.replaceAll('\r\n', '\n')).toBe(expected)
+      expect(songRequests).toEqual([])
+      expect(downloads).toEqual([])
+    }
+    finally {
+      await page.context().clearPermissions()
+      await page.close()
+    }
   })
 })
