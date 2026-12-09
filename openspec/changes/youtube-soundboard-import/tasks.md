@@ -12,11 +12,11 @@ that would cost or mutate external state mocked with `page.route` where needed. 
 
 ## 1. Shared YouTube transfer utility (no behavior change)
 
-- [ ] 1.1 Extract `withSignal`, `watchdog`, job create + poll, signed download with the 100 MB cap and stall, and job
+- [x] 1.1 Extract `withSignal`, `watchdog`, job create + poll, signed download with the 100 MB cap and stall, and job
   release from `app/composables/useYoutubeDriveImport.ts` into `app/utils/youtube-transfer.ts` (design D1); verify
   `test/nuxt/useYoutubeDriveImport.spec.ts`, `test/nuxt/youtube-drive-flows.spec.ts` and
   `test/nuxt/YoutubeDownloadTray.spec.ts` pass **unchanged**.
-- [ ] 1.2 Add unit tests for `youtube-transfer.ts` (job failure with service cause, 503 waking, 404 forgotten job,
+- [x] 1.2 Add unit tests for `youtube-transfer.ts` (job failure with service cause, 503 waking, 404 forgotten job,
   timeout, oversize from `sizeBytes` / `content-length` / streamed bytes, stall abort, abort releases the reader);
   verify `bun run test:unit` passes and the file's coverage meets the 92 % gate.
 - [ ] 1.3 Group gate: full suite + `bun run test:coverage` + `bun run test:e2e -- youtube-drive` green; browser check
@@ -24,9 +24,9 @@ that would cost or mutate external state mocked with `page.route` where needed. 
 
 ## 2. Soundboard import composable
 
-- [ ] 2.1 Add `messages.youtube.soundboard` copy in `app/utils/messages.ts` (design D8, Spanish, friendly and
+- [x] 2.1 Add `messages.youtube.soundboard` copy in `app/utils/messages.ts` (design D8, Spanish, friendly and
   actionable); verify typecheck and that no new text is hard-coded in components.
-- [ ] 2.2 Implement `app/composables/useYoutubeSoundboardImport.ts` (design D2–D5): state in
+- [x] 2.2 Implement `app/composables/useYoutubeSoundboardImport.ts` (design D2–D5): state in
   `useState('youtube-soundboard-imports')`, one active import per video, one-at-a-time `pump`, stages
   `queued → preparing → downloading → measuring → uploading → saving → done | error`, `mp3` job via the shared
   utility, `measureAudioDuration` + `soundFileProblem`, folder via `POST /api/soundboard/carpeta`, upload with
@@ -41,13 +41,13 @@ that would cost or mutate external state mocked with `page.route` where needed. 
   response + retry yields one sound; lost response + «Descartar» with `registered: true` keeps it and toasts
   `keptAfterAll`; plain «Descartar» posts to `/api/soundboard/sonidos/descartar` and never to `DELETE /api/files/:id`;
   401/403 ends with `messages.common.sessionChanged`.
-- [ ] 2.3 Register a `beforeunload` guard only while a soundboard import is active (design D7); verify in the
+- [x] 2.3 Register a `beforeunload` guard only while a soundboard import is active (design D7); verify in the
   composable test that it is added and removed with the active stages.
-- [ ] 2.4 Group gate: full suite + `bun run test:coverage`. There is no UI in this group, so browser verification is skipped and the report says so.
+- [x] 2.4 Group gate: full suite + `bun run test:coverage`. There is no UI in this group, so browser verification is skipped and the report says so.
 
 ## 3. Dialog and video page action
 
-- [ ] 3.1 Implement `app/components/youtube/YoutubeSoundboardDialog.vue` (design D6): native `<dialog>` via the
+- [x] 3.1 Implement `app/components/youtube/YoutubeSoundboardDialog.vue` (design D6): native `<dialog>` via the
   project's modal pattern, name prefilled from the title cut to 60, category with `<datalist>` from one `useApi()` fetch
   of `/api/soundboard/sonidos` per opening, `useFormSchema(soundUploadSchema)`, focus to the first invalid field,
   full-board notice that disables confirmation, the «El video sigue en YouTube…» note, and — when the video already has
@@ -56,7 +56,7 @@ that would cost or mutate external state mocked with `page.route` where needed. 
   `test/nuxt/YoutubeSoundboardDialog.spec.ts` (prefill and truncation, suggestions, fetch failure still allows
   confirm, validation messages and focus, double submit starts one import, reopen shows progress, full board,
   success link, error actions, labeled controls).
-- [ ] 3.2 Add «Mover a soundboard» to `app/components/youtube/YoutubeVideoMeta.vue` (lucide icon, default `btn`
+- [x] 3.2 Add «Mover a soundboard» to `app/components/youtube/YoutubeVideoMeta.vue` (lucide icon, default `btn`
   size, `btn-block sm:w-auto`), disabled with the existing block reason via `aria-describedby` when not downloadable,
   opening `LazyYoutubeSoundboardDialog` behind `v-if`, plus a status line for the active import like the drive one;
   verify by extending `test/nuxt/YoutubeVideoMeta.spec.ts` (shown for downloadable, disabled with reason for blocked,
@@ -68,7 +68,7 @@ that would cost or mutate external state mocked with `page.route` where needed. 
 
 ## 4. Tray and navigation
 
-- [ ] 4.1 Add a «Mover a soundboard» section to `app/components/youtube/YoutubeDownloadTray.vue` (stage, progress,
+- [x] 4.1 Add a «Mover a soundboard» section to `app/components/youtube/YoutubeDownloadTray.vue` (stage, progress,
   «Cancelar», «Reintentar», «Descartar», «Abrir en el soundboard») and mount the tray and its padding in
   `app/components/app/AppShell.vue` while a soundboard import exists (design D7); verify by extending
   `test/nuxt/YoutubeDownloadTray.spec.ts` and the AppShell padding test.
@@ -78,11 +78,11 @@ that would cost or mutate external state mocked with `page.route` where needed. 
 
 ## 5. End-to-end against the stub
 
-- [ ] 5.1 Verify the `cloudy-api` stub's `mp3` file (`test/fixtures/files/stub-audio.mp3`) decodes in Chromium
+- [x] 5.1 Verify the `cloudy-api` stub's `mp3` file (`test/fixtures/files/stub-audio.mp3`) decodes in Chromium
   (duration readable); if not, serve a decodable fixture. Add stub scenario video ids for a long audio
   (> 30 s, e.g. `audio-largo.mp3`), an unreadable audio and an oversize `sizeBytes`, documented in
   `test/e2e/setup/constants.ts`; verify `bun run test:e2e -- youtube-drive` still passes.
-- [ ] 5.2 Add `test/e2e/youtube-soundboard.spec.ts`: an editor imports a downloadable video with a new category →
+- [x] 5.2 Add `test/e2e/youtube-soundboard.spec.ts`: an editor imports a downloadable video with a new category →
   the MP3 job was created (`cloudyStubCalls().jobsCreated`), the sound appears on `/soundboard` under its category, its
   file lives in the «Soundboard» folder, and it plays (card for the short fixture; `/soundboard/<id>` player for the
   long one, navigating client-side); success link opens the sound page; existing category typed in other case is
@@ -93,11 +93,47 @@ that would cost or mutate external state mocked with `page.route` where needed. 
   by «Reintentar» → one sound, and by «Descartar» → sound kept with the «sí se había guardado» message; no session and
   wrong role on `/youtube/<id>` are denied. Verify `bun run test:e2e -- youtube-soundboard` passes (identities and keys
   unique per run).
-- [ ] 5.3 Add a «YouTube → soundboard» entry to AGENTS.md "Known gotchas" (Soundboard folder, YouTube source tag,
+- [x] 5.3 Add a «YouTube → soundboard» entry to AGENTS.md "Known gotchas" (Soundboard folder, YouTube source tag,
   100 MB cap kept, registration-only retry, discard semantics, separate one-at-a-time queue, tray section); verify it
   matches the implemented behavior and the spec.
 - [ ] 5.4 Group gate: full suite + `bun run test:coverage` + full `bun run test:e2e`; final browser pass of the whole
   flow at 360 px and ≥ 1280 px, dark and light, keyboard and screen-reader labels, no console errors.
+
+## Verification log (2026-12-09)
+
+What ran, and what is still open. The four group gates **1.3, 3.3, 4.2 and 5.4 stay unticked**: their automated part passed,
+but the browser check on `.env.development` data was **not done** (no signed-in dev session was available to the agent; the
+saved agent-browser state had expired), and 5.4 also needs a green full e2e run.
+
+- `bun run typecheck`: clean after every task.
+- `bun run test:coverage` (unit + nuxt): 196 files, 3 308 tests passed; statements 96.96 %, branches 92.83 %, functions
+  95.01 %, lines 97.89 % (gate 92). `youtube-transfer.ts` 100 / 94.6 / 95 / 100; `useYoutubeSoundboardImport.ts`
+  99.4 / 97.4 / 97.4 / 100. The run after group 2 overlapped the first edits of group 3; the run after groups 3–4 and the
+  final one were clean.
+- 1.1: `useYoutubeDriveImport.spec.ts`, `youtube-drive-flows.spec.ts` and `YoutubeDownloadTray.spec.ts` passed unchanged
+  (54 tests). 1.2: the tests live in `test/nuxt/youtube-transfer.spec.ts` (23 tests), not in `test/unit`: the utility uses
+  Nuxt auto-imports and `useApi()`.
+- 1.3 / 5.1: `bun run test:e2e youtube-drive` passed (5 tests) before and after the stub change.
+- 2.3: the `beforeunload` guard is module-level in the composable (synced on every state write), not in the tray.
+- 3.3: `bun run analyze` built; `YoutubeSoundboardDialog` is a dynamic entry in its own chunk (2.8 KB gzip), the composable
+  chunk is 2.1 KB gzip, and the static JS of `/youtube/<id>` (entry + page) is ≈ 174 KB gzip. `performance.spec.ts` passed
+  for `/youtube/okShortVid1` (LCP 1 316–1 640 ms, CLS 0.0019).
+- 5.1: `stub-audio.mp3` decodes in Chromium (3 s); no replacement was needed. New stub ids: `longAudVid1`, `badAudVid01`,
+  `bigAudVid01` (`SOUNDBOARD_IMPORT_VIDEOS` in `test/e2e/setup/constants.ts`).
+- 5.2: `bun run test:e2e youtube-soundboard` passed (15 tests). Two deviations from the task text: the full board is a
+  `page.route` 409 `soundboard_full` on the registration (300 sounds are not seeded into the shared test branch; the dialog's
+  pre-check with 300 is a component test), and the service cause uses `itemBotChk1` (`botCheckVd1` already fails on the probe,
+  so the page never shows the action). The e2e caught one bug the component test had mirrored: the dialog read the sound
+  list as an array instead of `{ items }`.
+- 5.4: full `bun run test:e2e`: 28 of 29 files and 310 of 315 tests passed. The 5 failures are all in
+  `performance.spec.ts`, on pages this change does not touch (LCP of `/solicitudes`, `/calendario`, `/peticiones`,
+  `/soundboard`, and the 2 s file-search budget), with TTFB between 3 and 5 s against the remote test branch; a second run
+  of that file alone failed 5 again with a different set (`/archivos/<id>` instead of `/calendario`). Not fixed here.
+- Visual check, **on the test environment only** (`YT_SOUND_SHOTS=1`, Chromium, 360 px and 1280 px, dark and light): dialog
+  form, progress, error and done, the status line on the video page and the tray section on `/archivos`. The e2e also covers
+  the keyboard flow at 360 px (Enter opens, validation moves focus, Escape closes and focus returns to the action), 44 px
+  controls and no horizontal scroll. Still to do on dev data: the same pass with agent-browser, the stacking with the
+  Canciones tray and the Soundboard mini-player, and console errors.
 
 ## Workflow follow-up
 

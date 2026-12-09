@@ -251,6 +251,29 @@ Never print or commit their values.
   several (selection or playlist) open `YoutubeDriveDialog` (checkboxes, all ticked) first. `startMany` queues them and they run **one at a time** (each file is
   buffered whole in the browser): the queue is driven by the `youtube-drive-imports` state itself (`pump`), not by module variables, so it can't leak between
   tests or stay stuck behind a hung import. Each import also has an `AbortController` (a module map, not state): API calls time out (`YOUTUBE_IMPORT_REQUEST_MS`), a download or upload with no progress for `YOUTUBE_IMPORT_STALL_MS` is aborted ("La conexión se quedó sin respuesta"), and the tray's **Cancelar** aborts a running import (or drops a queued one) so the queue keeps moving; the service job is always released. Progress lives in a "Guardar en el drive" section of `YoutubeDownloadTray` (the layout mounts the tray for downloads **or** imports).
+- YouTube → soundboard (change `youtube-soundboard-import`, browser only: no server, schema or env change): «Mover a soundboard» on `/youtube/<id>`
+  (`YoutubeVideoMeta`, disabled with the block reason when the video is not downloadable) opens `LazyYoutubeSoundboardDialog` (behind `v-if`, owned by the
+  page): name prefilled with the title cut to `SOUND_NAME_MAX`, category with a `<datalist>` from **one** `useApi()` GET of `/api/soundboard/sonidos` per
+  opening (`{ items }`; never the `soundboard-sounds` key), `soundUploadSchema`, and a full-board notice that disables confirming (a failed fetch skips
+  both). Nothing is requested until the person confirms. `useYoutubeSoundboardImport` then runs `queued → preparing → downloading → measuring → uploading →
+  saving → done | error`: an `mp3` job and the signed download through `app/utils/youtube-transfer.ts` (shared with «Guardar en el drive»: `prepareYoutubeJob`,
+  `downloadYoutubeFile`, `releaseYoutubeJob`, `withSignal`, `watchdog`, `TransferError` / `TransferCancelled`; each caller passes its own texts, and a failed
+  job creation carries the HTTP `status` so a 401/403 reads as the session, not the video), so the **100 MB** `MAX_FILE_SIZE` cap of browser transfers stays (not the
+  250 MB of audio uploads); then `measureAudioDuration` + `soundFileProblem` **before any upload** (unreadable or empty, over 2 h, or ≤ 30 s over 10 MB → nothing is
+  uploaded); then `POST /api/soundboard/carpeta`, `/api/uploads` with `withThumbnail: false`, the PUT, and `complete` with `source: { videoId, format: 'mp3' }` (the
+  `file.upload` activity says YouTube, not `'soundboard'`; `registerSound` does not look at the source); then `POST /api/soundboard/sonidos`. The stage is `saving` as
+  soon as the PUT ends, and from there «Cancelar» is not offered. State lives in `useState('youtube-soundboard-imports')` by video id (one import per video; a second
+  `start` returns `false`), `AbortController`s and the uploaded-but-unregistered `{ fileId, durationMs }` in module maps, and its own one-at-a-time `pump`,
+  independent of the drive queue. **Registration follows the Soundboard rules**: a coded 409 (`sound_invalid`, `soundboard_full`) discards the audio at once and
+  «Reintentar» repeats the whole import (`retry: 'all'`); a code-less failure (network, timeout, 5xx) keeps the file and «Reintentar» **only registers again**
+  (`retry: 'register'`, no new job or PUT; the server is idempotent); «Descartar» always goes through `POST /api/soundboard/sonidos/descartar` and, on
+  `registered: true`, keeps the sound and toasts `keptAfterAll`; never `DELETE /api/files/:id`. A 401/403 ends with `messages.common.sessionChanged` and no retry.
+  A `beforeunload` listener (module-level, synced on every state write) is on only while an import is active. Progress shows in the dialog, in a status line of
+  `YoutubeVideoMeta` and in a «Mover a soundboard» section of `YoutubeDownloadTray` (`YoutubeSoundboardImportRow`; `AppShell` mounts the tray for downloads, drive
+  imports **or** soundboard imports). Reopening the dialog on a finished import dismisses it and shows the form again. The success toast is also painted inside the
+  open dialog, so e2e scope the result to `[data-view="progress"]`. E2E stub ids (`SOUNDBOARD_IMPORT_VIDEOS` in `test/e2e/setup/constants.ts`): `longAudVid1` (40 s MP3),
+  `badAudVid01` (not an audio), `bigAudVid01` (announces 150 MB); `botCheckVd1` fails on the probe, so the page never shows the action: use `itemBotChk1`.
+  `YT_SOUND_SHOTS=1` saves screenshots.
 - Multi-select (Archivos, Usuarios): selection is a `string[]` of ids (`v-model:selected` on `FileGrid`/`FileList`; a local ref in
   `usuarios.vue`) that is pruned to what is on screen and cleared when the folder, search, type filter or page changes. Checkboxes
   are always visible inside a `size-11` label with an `aria-label` naming the item. Their look is the theme default, taken from the
