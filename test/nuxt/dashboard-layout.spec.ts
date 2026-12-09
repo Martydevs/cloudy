@@ -246,4 +246,26 @@ describe('layout dashboard', () => {
     expect(padding).toContain('lg:pb-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+var(--audio-tray-h,0px)+1.5rem)]')
     useState('songs-presentations').value = []
   })
+
+  it('la bandeja de YouTube también se monta con un traslado al soundboard, y el contenido deja su alto libre', async () => {
+    useState('songs-presentations').value = []
+    useState('youtube-soundboard-imports').value = {}
+    const wrapper = await mount()
+    await flush()
+    expect(wrapper.find('ul[aria-label="Mover a soundboard"]').exists()).toBe(false)
+    expect(wrapper.get('main').classes().join(' ')).not.toContain('--youtube-tray-h')
+
+    useState('youtube-soundboard-imports').value = {
+      okShortVid1: { videoId: 'okShortVid1', title: 'Alabanza', name: 'Aplausos', category: 'Juegos', stage: 'done', progress: 100, message: null, soundId: 's1', retry: null },
+    }
+    await vi.waitUntil(() => wrapper.find('ul[aria-label="Mover a soundboard"]').exists(), { timeout: 5000 })
+    const padding = wrapper.get('main').classes().join(' ')
+    expect(padding).toContain('pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,18rem)+var(--audio-tray-h,0px)+1.5rem)]')
+    expect(padding).toContain('lg:pb-[calc(var(--youtube-tray-h,18rem)+var(--audio-tray-h,0px)+1.5rem)]')
+
+    useState('youtube-soundboard-imports').value = {}
+    await flush()
+    expect(wrapper.find('ul[aria-label="Mover a soundboard"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
 })

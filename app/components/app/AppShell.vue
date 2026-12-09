@@ -27,6 +27,9 @@ const upload = useUploadDialog()
 // Bandeja de descargas de YouTube (feature 005): se monta, diferida, solo cuando hay trabajos.
 const youtubeDownloads = useYoutubeDownloads()
 const youtubeDrive = useYoutubeDriveImport()
+const youtubeSoundboard = useYoutubeSoundboardImport()
+/** La bandeja de YouTube: descargas, «Guardar en el drive» o «Mover a soundboard». */
+const youtubeTray = computed(() => youtubeDownloads.active.value || youtubeDrive.hasImports.value || youtubeSoundboard.hasImports.value)
 const presentations = useSongPresentations()
 // Reproductor de sonidos largos en segundo plano: su bandeja se ve con una pista cargada, salvo mientras el reproductor
 // completo de esa pista está en pantalla (lo avisa `SoundLongPlayer`). No se decide por la dirección: si la página de la
@@ -39,7 +42,7 @@ const miniPlayerVisible = computed(() => !!longPlayer.track.value && longPlayer.
 // Bajo `lg` siempre se suma la barra flotante (`--mobile-nav-h`, que vale 0 desde `lg`): cada alto se cuenta una sola vez.
 const trayPadding = computed(() => {
   if (presentations.hasItems.value) return 'pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+var(--audio-tray-h,0px)+1.5rem)] lg:pb-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+var(--audio-tray-h,0px)+1.5rem)]'
-  if (youtubeDownloads.active.value || youtubeDrive.hasImports.value) return 'pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,18rem)+var(--audio-tray-h,0px)+1.5rem)] lg:pb-[calc(var(--youtube-tray-h,18rem)+var(--audio-tray-h,0px)+1.5rem)]'
+  if (youtubeTray.value) return 'pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,18rem)+var(--audio-tray-h,0px)+1.5rem)] lg:pb-[calc(var(--youtube-tray-h,18rem)+var(--audio-tray-h,0px)+1.5rem)]'
   return 'pb-[calc(var(--mobile-nav-h,0px)+var(--audio-tray-h,0px)+1rem)] lg:pb-[calc(var(--audio-tray-h,0px)+1rem)]'
 })
 
@@ -110,7 +113,7 @@ const drawer = useTemplateRef<{ focusContent: () => void }>('drawer')
       <LazyAppMobileMenu v-if="menuOpened" :badges="badges" @navigate="mobileOpen = false" @ready="drawer?.focusContent()" />
     </BottomDrawer>
     <LazyUploadDialog v-if="upload.isOpen.value" :folder-id="upload.folderId.value" @close="upload.close()" @uploaded="upload.notifyUploaded()" />
-    <LazyYoutubeDownloadTray v-if="youtubeDownloads.active.value || youtubeDrive.hasImports.value" />
+    <LazyYoutubeDownloadTray v-if="youtubeTray" />
     <LazySongPresentationTray v-if="presentations.hasItems.value" />
     <LazySoundMiniPlayer v-if="miniPlayerVisible" />
   </div>

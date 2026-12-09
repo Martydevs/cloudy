@@ -5,17 +5,21 @@
 // navegación, no a la recarga) y lo muestran `YoutubeVideoMeta` y la bandeja.
 // Una importación nunca se queda colgada: cada petición tiene su tope, la descarga y la subida se abortan si pasan
 // `YOUTUBE_IMPORT_STALL_MS` sin avanzar, y la persona puede cancelarla (en cola o en curso) para liberar la cola.
-import { FetchError } from 'ofetch'
-import type { FileItem, UploadTicket, YoutubeJob } from '#shared/types/api'
-import { MAX_FILE_SIZE } from '#shared/constants/files'
-import {
-  YOUTUBE_FORMATS,
-  YOUTUBE_IMPORT_REQUEST_MS,
-  YOUTUBE_IMPORT_STALL_MS,
-  YOUTUBE_JOB_POLL_MS,
-} from '#shared/constants/youtube'
+import type { FileItem, UploadTicket } from '#shared/types/api'
+import { YOUTUBE_FORMATS, YOUTUBE_IMPORT_REQUEST_MS } from '#shared/constants/youtube'
 import type { YoutubeDriveFormat } from '#shared/constants/youtube'
 import { sanitizeFileName } from '#shared/validation/files'
+import {
+  downloadYoutubeFile,
+  prepareYoutubeJob,
+  releaseYoutubeJob,
+  TransferCancelled as ImportCancelled,
+  TransferError as ImportError,
+  transferRequester,
+  watchdog,
+  withSignal,
+} from '~/utils/youtube-transfer'
+import type { JobTrack } from '~/utils/youtube-transfer'
 
 export type DriveImportStage = 'queued' | 'preparing' | 'downloading' | 'uploading' | 'done' | 'error'
 
@@ -30,19 +34,8 @@ export interface DriveImport {
   message: string | null
 }
 
-/** Un error con el texto que se le muestra a la persona. */
-class ImportError extends Error {}
-/** La persona canceló: no es un fallo, no se avisa como tal. */
-class ImportCancelled extends ImportError {}
-
-/** El trabajo del servicio que la importación tiene abierto, para liberarlo. */
-interface JobTrack { job: Pick<YoutubeJob, 'jobId'> | null }
-
-/** Espera máxima por la conversión del servicio (el archivo vive 30 min allí). */
-const MAX_WAIT_MS = 10 * 60_000
 const MIME = { mp4: 'video/mp4', mp3: 'audio/mpeg' } as const
 
-const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 const isActive = (stage: DriveImportStage) => stage !== 'done' && stage !== 'error'
 
 /** Quien espera a que termine la importación de un video (`start` devuelve esa espera). */
@@ -50,26 +43,6 @@ const waiters = new Map<string, () => void>()
 /** Cómo abortar la importación en curso de cada video (no se puede guardar en `useState`: no es serializable). */
 const aborters = new Map<string, AbortController>()
 const RUNNING: readonly DriveImportStage[] = ['preparing', 'downloading', 'uploading']
-
-/** Se rechaza con el motivo de `signal` en cuanto se aborta, aunque lo esperado (un `fetch`, una petición) no lo haga. */
-function withSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason)
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason)
-    signal.addEventListener('abort', onAbort, { once: true })
-    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
-  })
-}
-
-/** Aborta `controller` si pasan `YOUTUBE_IMPORT_STALL_MS` sin que se llame a `kick` (señal de avance). */
-function watchdog(controller: AbortController, message: string) {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const kick = () => {
-    clearTimeout(timer)
-    timer = setTimeout(() => controller.abort(new ImportError(message)), YOUTUBE_IMPORT_STALL_MS)
-  }
-  return { kick, stop: () => clearTimeout(timer) }
-}
 
 export function useYoutubeDriveImport() {
   const imports = useState<Record<string, DriveImport>>('youtube-drive-imports', () => ({}))
@@ -87,101 +60,11 @@ export function useYoutubeDriveImport() {
     imports.value = rest
   }
 
-  /** Petición a la API con tope de tiempo que se corta al cancelar o al abortarse la importación. */
-  const requester = (signal: AbortSignal) => <T>(url: string, options: { method?: 'POST', body?: Record<string, unknown>, query?: Record<string, string> } = {}) =>
-    withSignal(api<T>(url, { ...options, signal, timeout: YOUTUBE_IMPORT_REQUEST_MS }), signal)
-
-  /**
-   * Crea el trabajo y espera a que el servicio termine el archivo; deja el trabajo en curso en `track` para liberarlo si
-   * algo falla.
-   */
-  async function prepare(videoId: string, format: YoutubeDriveFormat, signal: AbortSignal, track: JobTrack): Promise<YoutubeJob> {
-    const request = requester(signal)
-    let job: YoutubeJob
-    try {
-      job = await request<YoutubeJob>('/api/youtube/jobs', { method: 'POST', body: { videoIds: [videoId], format } })
-      track.job = job
-    }
-    catch (error) {
-      if (signal.aborted) throw signal.reason
-      const status = error instanceof FetchError ? error.response?.status : 0
-      // El servicio no pudo con el video (502): se dice la causa. `serverMessage` solo toma el texto del servidor en un 4xx.
-      const fallback = serviceFailureMessage(error) ?? m.jobFailed
-      throw new ImportError(status === 503 ? messages.youtube.service.waking : serverMessage(error, fallback, { 429: messages.youtube.service.busy }))
-    }
-
-    const deadline = Date.now() + MAX_WAIT_MS
-    while (job.status !== 'done') {
-      // Fallo definitivo: la causa del video si el servicio la dio (privado, bloqueo anti-robots…).
-      if (job.status === 'failed' || job.status === 'expired') throw new ImportError(job.items.find(item => item.error)?.error?.message ?? m.jobFailed)
-      if (Date.now() > deadline) throw new ImportError(m.timeout)
-      patch(videoId, { progress: job.progress })
-      await withSignal(sleep(YOUTUBE_JOB_POLL_MS), signal)
-      try {
-        job = await request<YoutubeJob>(`/api/youtube/jobs/${job.jobId}`)
-      }
-      catch (error) {
-        if (signal.aborted) throw signal.reason
-        // El servicio olvidó el trabajo: no hay nada que esperar. Otro fallo (red, 502, tope de tiempo) se reintenta en el siguiente sondeo.
-        if (error instanceof FetchError && error.response?.status === 404) throw new ImportError(m.jobFailed)
-      }
-    }
-    return job
-  }
-
-  const tooLarge = (bytes: number) => new ImportError(m.tooLarge(formatBytes(bytes)))
-
-  /** Baja el archivo del enlace firmado (el servicio admite el origen de Cloudy) con su avance. */
-  async function download(videoId: string, job: YoutubeJob, controller: AbortController): Promise<Blob> {
-    if (!job.downloadUrl) throw new ImportError(m.jobFailed)
-    if (job.sizeBytes && job.sizeBytes > MAX_FILE_SIZE) throw tooLarge(job.sizeBytes)
-    const { signal } = controller
-    patch(videoId, { stage: 'downloading', progress: 0 })
-    const stall = watchdog(controller, m.stalled)
-    stall.kick()
-    try {
-      const response = await withSignal(fetch(job.downloadUrl, { signal }), signal).catch(() => {
-        if (signal.aborted) throw signal.reason
-        return null
-      })
-      if (!response?.ok) throw new ImportError(m.downloadFailed)
-      const total = Number(response.headers.get('content-length')) || job.sizeBytes || 0
-      if (total > MAX_FILE_SIZE) throw tooLarge(total)
-      const reader = response.body?.getReader()
-      if (!reader) return await withSignal(response.blob(), signal)
-      const chunks: Uint8Array<ArrayBuffer>[] = []
-      let received = 0
-      try {
-        for (;;) {
-          const { done, value } = await withSignal(reader.read(), signal)
-          if (done) break
-          stall.kick()
-          chunks.push(value as Uint8Array<ArrayBuffer>)
-          received += value.byteLength
-          if (received > MAX_FILE_SIZE) throw tooLarge(received)
-          if (total) patch(videoId, { progress: Math.min(99, Math.round((received / total) * 100)) })
-        }
-      }
-      catch (error) {
-        reader.cancel().catch(() => {})
-        throw error
-      }
-      return new Blob(chunks)
-    }
-    catch (error) {
-      if (signal.aborted) throw signal.reason
-      throw error instanceof ImportError ? error : new ImportError(m.downloadFailed)
-    }
-    finally {
-      stall.stop()
-    }
-  }
-
   /** Sube el archivo a la raíz del drive y lo publica; sin registros a medias si algo falla. */
   async function upload(videoId: string, format: YoutubeDriveFormat, file: File, controller: AbortController): Promise<FileItem> {
     const { signal } = controller
     patch(videoId, { stage: 'uploading', progress: 0 })
-    const ticket = await requester(signal)<UploadTicket>('/api/uploads', {
+    const ticket = await transferRequester(api, signal)<UploadTicket>('/api/uploads', {
       method: 'POST',
       body: { folderId: null, name: file.name, size: file.size, mimeType: file.type },
     })
@@ -227,15 +110,19 @@ export function useYoutubeDriveImport() {
     const controller = new AbortController()
     aborters.set(videoId, controller)
     const track: JobTrack = { job: null }
-    /** El archivo ya está en el navegador (o la importación terminó): el del servicio no hace falta ni debe ocupar su instancia. */
-    const releaseJob = () => {
-      if (!track.job) return
-      api(`/api/youtube/jobs/${track.job.jobId}`, { method: 'DELETE' }).catch(() => {})
-      track.job = null
-    }
+    const releaseJob = () => releaseYoutubeJob(api, track)
     try {
-      const job = await prepare(videoId, format, controller.signal, track)
-      const blob = await download(videoId, job, controller)
+      const job = await prepareYoutubeJob(api, { videoId, format }, {
+        signal: controller.signal,
+        track,
+        onProgress: progress => patch(videoId, { progress }),
+        texts: m,
+      })
+      const blob = await downloadYoutubeFile(job, controller, {
+        onStart: () => patch(videoId, { stage: 'downloading', progress: 0 }),
+        onProgress: progress => patch(videoId, { progress }),
+        texts: m,
+      })
       releaseJob()
       const extension = YOUTUBE_FORMATS.find(f => f.value === format)!.extension
       const file = new File([blob], sanitizeFileName(`${title}.${extension}`), { type: MIME[extension] })
