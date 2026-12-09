@@ -1,6 +1,9 @@
-// Reproductor de sonidos largos (`/soundboard/<id>` y la bandeja `SoundMiniPlayer`). Un solo `<audio>` para toda la app,
-// fuera del DOM, que transmite el audio (`/api/files/<id>/content?stream=1`, pedidos `Range`) sin bajarlo entero: nada de
-// howler, que decodificaría horas de audio en memoria.
+// Reproductor de pistas largas: los sonidos largos del panel (`/soundboard/<id>`) y el audio o video de la vista previa de
+// un archivo del drive (`/archivos/ver/<id>`), con su fila en la bandeja `MediaTray`. Un solo elemento para toda la app
+// que transmite el archivo (`/api/files/<id>/content?stream=1`, pedidos `Range`) sin bajarlo entero: nada de howler, que
+// decodificaría horas de audio en memoria. El audio es un `<audio>` fuera del DOM; un video necesita verse, así que es un
+// `<video>` en una capa colgada de `<body>` (`createMediaOverlay`) que su página coloca sobre su hueco (`attach`) y que,
+// fuera de ella, queda fuera de la pantalla y sigue sonando.
 //
 // El motor es un singleton del módulo que se crea en el navegador con la primera reproducción: el elemento y un
 // `effectScope` desprendido donde corre `useMediaControls` de VueUse. Como ese alcance no es de ningún componente, el
@@ -15,8 +18,18 @@
 import type { EffectScope, Ref, ShallowRef } from 'vue'
 import { SOUND_PLAYER_DEFAULT_VOLUME, SOUND_PLAYER_SKIP_S } from '#shared/constants/soundboard'
 import type { Sound } from '#shared/types/api'
+import type { MediaOverlay } from '~/utils/media-overlay'
+import { createMediaOverlay } from '~/utils/media-overlay'
 
-export type LongTrack = Pick<Sound, 'id' | 'name' | 'category' | 'fileId' | 'durationMs'>
+export type LongTrack = Pick<Sound, 'id' | 'name' | 'category' | 'fileId' | 'durationMs'> & {
+  /** `video` se reproduce en un `<video>` visible; sin valor, audio. */
+  kind?: 'audio' | 'video'
+  /** La página de la pista (la bandeja lleva a ella); sin valor, la del sonido en el panel. */
+  href?: string
+}
+
+/** La página de una pista: la suya o la del sonido. */
+export const trackHref = (track: LongTrack) => track.href ?? `/soundboard/${track.id}`
 export type LongPlayerStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error'
 
 export const LONG_PLAYER_VOLUME_KEY = 'soundboard-player-volume'
@@ -27,7 +40,10 @@ export const LONG_PLAYER_RECOVERIES = 1
 export const streamUrl = (fileId: string) => `/api/files/${fileId}/content?stream=1`
 
 interface Engine {
-  el: HTMLAudioElement
+  el: HTMLMediaElement
+  kind: 'audio' | 'video'
+  /** Solo con video: la capa donde se ve. */
+  overlay: MediaOverlay | null
   scope: EffectScope
   /** Segundos (de `useMediaControls`, al ritmo de `timeupdate`). */
   currentTime: Ref<number>
@@ -63,6 +79,8 @@ const announcement = shallowRef('')
  * suena quedaría sin Pausa ni Cerrar.
  */
 const fullPlayerId = shallowRef<string | null>(null)
+/** Hueco del video en su página (`attach`): la capa del `<video>` se coloca encima. */
+const anchorTarget = shallowRef<{ id: string, el: HTMLElement } | null>(null)
 
 function storedVolume(): number {
   try {
@@ -75,8 +93,18 @@ function storedVolume(): number {
   }
 }
 
-function createEngine(): Engine {
-  const el = new Audio()
+function createVideo(): { el: HTMLVideoElement, overlay: MediaOverlay } {
+  const overlay = createMediaOverlay('video')
+  const el = document.createElement('video')
+  el.playsInline = true
+  el.className = 'size-full bg-neutral object-contain'
+  overlay.el.appendChild(el)
+  return { el, overlay }
+}
+
+function createEngine(kind: 'audio' | 'video'): Engine {
+  const video = kind === 'video' ? createVideo() : null
+  const el: HTMLMediaElement = video?.el ?? new Audio()
   el.preload = 'metadata'
   el.volume = storedVolume()
   const scope = effectScope(true)
@@ -115,12 +143,22 @@ function createEngine(): Engine {
     })
     return { currentTime, duration, playing, wanted, failed, pendingSeek, metadata }
   })!
-  return { el, scope, recoveries: 0, attempt: 0, ...parts }
+  return { el, kind, overlay: video?.overlay ?? null, scope, recoveries: 0, attempt: 0, ...parts }
 }
 
-function ensureEngine(): Engine {
-  engine.value ??= createEngine()
+function ensureEngine(kind: 'audio' | 'video'): Engine {
+  if (engine.value && engine.value.kind !== kind) close()
+  engine.value ??= createEngine(kind)
   return engine.value
+}
+
+/** El video se ve sobre su hueco (con los controles del navegador) mientras su página lo muestra; si no, fuera de la pantalla. */
+function placeVideo() {
+  const current = engine.value
+  if (!current?.overlay) return
+  const target = anchorTarget.value && anchorTarget.value.id === track.value?.id ? anchorTarget.value.el : null
+  current.overlay.anchor(target)
+  current.el.controls = !!target
 }
 
 /** Carga la fuente y, si se pide, salta a `at` (segundos) cuando ya se conocen los metadatos. */
@@ -163,7 +201,7 @@ function onError() {
   }
   current.failed.value = true
   current.wanted.value = false
-  announcement.value = messages.soundboard.longPlayer.failed
+  announcement.value = loaded.kind === 'video' ? messages.soundboard.longPlayer.failedVideo : messages.soundboard.longPlayer.failed
 }
 
 /** La duración real del audio una vez que llegaron sus metadatos; hasta entonces, la guardada del sonido. */
@@ -257,7 +295,7 @@ function setMediaSession(loaded: LongTrack) {
  * al que sonaba. Llamarlo desde el clic: el `play()` necesita el gesto.
  */
 function open(next: LongTrack, { autoplay = false }: { autoplay?: boolean } = {}) {
-  const current = ensureEngine()
+  const current = ensureEngine(next.kind ?? 'audio')
   if (track.value?.id !== next.id || !current.el.getAttribute('src')) {
     current.el.pause()
     current.recoveries = 0
@@ -270,6 +308,7 @@ function open(next: LongTrack, { autoplay = false }: { autoplay?: boolean } = {}
   else {
     track.value = next
   }
+  placeVideo()
   if (autoplay) play()
 }
 
@@ -284,6 +323,7 @@ function close() {
     current.el.removeAttribute('src')
     current.el.load()
     current.scope.stop()
+    current.overlay?.destroy()
   }
   clearMediaSession()
 }
@@ -334,6 +374,12 @@ export function useLongPlayer() {
     },
     hideFullPlayer: (id: string) => {
       if (fullPlayerId.value === id) fullPlayerId.value = null
+    },
+    /** El hueco del video `id` en su página (`null`: ya no está): si es la pista cargada, el video se ve ahí. */
+    attach: (id: string, el: HTMLElement | null) => {
+      if (el) anchorTarget.value = { id, el }
+      else if (anchorTarget.value?.id === id) anchorTarget.value = null
+      placeVideo()
     },
     open,
     play,

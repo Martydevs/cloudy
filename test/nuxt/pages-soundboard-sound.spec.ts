@@ -1,18 +1,16 @@
 // Página de un sonido (`/soundboard/<id>`): cuatro estados (cargando, error con reintento, «ya no está» —también con un id
 // que no es UUID, sin llamar a la API— y el contenido), datos del archivo, el reproductor (abre la pista al tocar
 // «Reproducir», espera mientras suena otro, mueve la posición y salta 15 s) y las acciones: volver, descargar, agregar a
-// un pack y reproducir en segundo plano (suena, avisa y vuelve al panel).
+// un pack (ya no hay «Reproducir en segundo plano»: la bandeja aparece sola al salir de la página).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
+import { mountSuspended } from '@nuxt/test-utils/runtime'
 import type { VueWrapper } from '@vue/test-utils'
 import type { SoundDetail } from '#shared/types/api'
 import SoundPage from '~/pages/soundboard/[id].vue'
 import { closeLongPlayer, useLongPlayer } from '~/composables/useLongPlayer'
 import { calls, failWith, flush, mockApi, resetCalls } from './helpers/api'
-import { pack, setMe, sound, toasts } from './soundboard-fixtures'
+import { pack, setMe, sound } from './soundboard-fixtures'
 
-const { navigateToMock } = vi.hoisted(() => ({ navigateToMock: vi.fn() }))
-mockNuxtImport('navigateTo', () => navigateToMock)
 
 const ID = '0b6c3c1e-9a43-4d55-8a3e-1f2d3c4b5a69'
 const OTHER = '1c7d4d2f-0b54-4e66-9b4f-2a3e4d5c6b70'
@@ -82,7 +80,6 @@ let mounted: VueWrapper | null = null
 beforeEach(() => {
   clearNuxtData()
   resetCalls()
-  navigateToMock.mockReset()
   useToast().toasts.value = []
   setMe('editor')
   vi.stubGlobal('Audio', StubAudio)
@@ -234,113 +231,11 @@ describe('/soundboard/<id> — acciones', () => {
     expect(calls.find(call => call.method === 'POST')).toMatchObject({ url: '/api/soundboard/packs/k1/sonidos', body: { soundIds: [ID] } })
   })
 
-  it('«Reproducir en segundo plano» hace sonar el audio, avisa y vuelve al panel', async () => {
+  // Ya no hay una acción para mandar el audio a la bandeja: aparece sola al salir de la página.
+  it('no ofrece «Reproducir en segundo plano»; las acciones son volver, descargar y agregar a un pack', async () => {
     const wrapper = await mount()
-    await wrapper.findAll('button').find(b => b.text() === 'Reproducir en segundo plano')!.trigger('click')
-    await flush()
-    expect(useLongPlayer().track.value?.id).toBe(ID)
-    expect(StubAudio.last!.paused).toBe(false)
-    expect(toasts()).toContain('Reproduciendo en segundo plano')
-    expect(navigateToMock).toHaveBeenCalledWith('/soundboard')
-
-    // Si ya sonaba, no la recarga.
-    const audio = StubAudio.last!
-    audio.pause()
-    await wrapper.findAll('button').find(b => b.text() === 'Reproducir en segundo plano')!.trigger('click')
-    expect(StubAudio.last).toBe(audio)
-    expect(audio.paused).toBe(false)
-  })
-
-  const background = (wrapper: VueWrapper) => wrapper.findAll('button').find(b => b.text() === 'Reproducir en segundo plano')!
-  const SUCCESS = 'Reproduciendo en segundo plano'
-
-  it('con un arranque lento confirma una sola vez, y solo cuando el audio ya suena', async () => {
-    StubAudio.mode = 'delayed'
-    const wrapper = await mount()
-    await background(wrapper).trigger('click')
-    await flush()
-    // El `play()` salió dentro del clic, pero todavía no hay sonido: ni aviso ni vuelta al panel.
-    expect(StubAudio.last!.paused).toBe(false)
-    expect(toasts()).not.toContain(SUCCESS)
-    expect(navigateToMock).not.toHaveBeenCalled()
-    expect(background(wrapper).attributes('aria-busy')).toBe('true')
-    // Otro clic mientras espera no duplica nada.
-    await background(wrapper).trigger('click')
-
-    StubAudio.last!.dispatchEvent(new Event('playing'))
-    await flush()
-    expect(toasts().filter(text => text === SUCCESS)).toHaveLength(1)
-    expect(navigateToMock).toHaveBeenCalledTimes(1)
-    expect(navigateToMock).toHaveBeenCalledWith('/soundboard')
-  })
-
-  it('si la persona sale de la página antes de que el audio suene, la confirmación tardía no avisa ni la lleva al panel, y el audio sigue', async () => {
-    StubAudio.mode = 'delayed'
-    const wrapper = await mount()
-    await background(wrapper).trigger('click')
-    await flush()
-    const audio = StubAudio.last!
-    expect(background(wrapper).attributes('aria-busy')).toBe('true')
-
-    // La página se desmonta (la persona abrió otra) con la confirmación todavía pendiente.
-    wrapper.unmount()
-    mounted = null
-    navigateToMock.mockClear()
-    audio.dispatchEvent(new Event('playing'))
-    await flush()
-    expect(toasts()).toEqual([])
-    expect(navigateToMock).not.toHaveBeenCalled()
-    // El audio es del reproductor de toda la app: nadie lo detuvo y ya suena.
-    expect(useLongPlayer().track.value?.id).toBe(ID)
-    expect(useLongPlayer().status.value).toBe('playing')
-    expect(audio.paused).toBe(false)
-  })
-
-  it('empezar a navegar a otra página también cancela la confirmación pendiente (un cambio solo de la consulta no)', async () => {
-    StubAudio.mode = 'delayed'
-    const wrapper = await mount()
-    const router = useRouter()
-    await background(wrapper).trigger('click')
-    await flush()
-    const audio = StubAudio.last!
-
-    // El buscador escribe `?buscar=` en la misma página: la confirmación sigue pendiente.
-    await router.push({ path: `/soundboard/${ID}`, query: { buscar: 'x' } })
-    expect(background(wrapper).attributes('aria-busy')).toBe('true')
-
-    // Otra página: la navegación empieza con esta todavía montada.
-    await router.push('/calendario')
-    await flush()
-    navigateToMock.mockClear()
-    audio.dispatchEvent(new Event('playing'))
-    await flush()
-    expect(toasts()).toEqual([])
-    expect(navigateToMock).not.toHaveBeenCalled()
-    expect(useLongPlayer().status.value).toBe('playing')
-    expect(audio.paused).toBe(false)
-  })
-
-  it('si el audio no llega a sonar no anuncia éxito: se queda en la página, con el error y «Reintentar»', async () => {
-    StubAudio.mode = 'delayed'
-    const wrapper = await mount()
-    await background(wrapper).trigger('click')
-    // Falla la carga y también la recuperación automática.
-    StubAudio.last!.dispatchEvent(new Event('error'))
-    StubAudio.last!.dispatchEvent(new Event('error'))
-    await flush()
-    expect(toasts()).not.toContain(SUCCESS)
-    expect(toasts()).toContain('El audio no empezó a sonar. Revisa tu conexión y vuelve a intentarlo.')
-    expect(navigateToMock).not.toHaveBeenCalled()
-    expect(wrapper.get('[role="alert"]').text()).toContain('Reintentar')
-    expect(background(wrapper).attributes('aria-busy')).toBe('false')
-  })
-
-  it('si el navegador rechaza el `play()`, tampoco anuncia éxito', async () => {
-    StubAudio.mode = 'rejected'
-    const wrapper = await mount()
-    await background(wrapper).trigger('click')
-    await flush()
-    expect(toasts()).not.toContain(SUCCESS)
-    expect(navigateToMock).not.toHaveBeenCalled()
+    const actions = wrapper.get('section[aria-labelledby="sound-actions"]')
+    expect(actions.findAll('a, button').map(item => item.text())).toEqual(['Volver', 'Descargar', 'Agregar a un pack'])
+    expect(wrapper.text()).not.toContain('segundo plano')
   })
 })

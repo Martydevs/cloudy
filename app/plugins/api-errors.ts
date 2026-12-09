@@ -1,7 +1,7 @@
 // Cliente para `/api/**` que reacciona a sesiones caducadas y permisos (US6):
 // 401 → login conservando la ruta · 403 por estado de cuenta → /pendiente · otro 403 → /acceso-denegado.
 import { FetchError } from 'ofetch'
-import { closeLongPlayer } from '~/composables/useLongPlayer'
+import { stopAllMedia } from '~/utils/stop-all-media'
 
 const ACCOUNT_REASONS = new Set(['pending', 'disabled', 'removed'])
 
@@ -18,14 +18,14 @@ export default defineNuxtPlugin((nuxtApp) => {
     await nuxtApp.runWithContext(async () => {
       const route = useRoute()
       const { clearMe, refreshMe } = useMe()
-      // Login y /pendiente no tienen la bandeja del reproductor: sin esto el audio seguiría sonando sin controles.
+      // Login y /pendiente no tienen la bandeja de reproducción: sin esto lo que suena seguiría sin controles.
       if (status === 401) {
-        closeLongPlayer()
+        stopAllMedia()
         clearMe()
         await navigateTo(`/login?redirect=${encodeURIComponent(route.fullPath)}`)
       }
       else if (status === 403 && reason && ACCOUNT_REASONS.has(reason)) {
-        closeLongPlayer()
+        stopAllMedia()
         await refreshMe()
         await navigateTo('/pendiente')
       }

@@ -7,6 +7,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { createError } from 'h3'
 import type { SoundPack } from '#shared/types/api'
 import SoundboardPage from '~/pages/soundboard/index.vue'
+import { stopSoundEffects } from '~/composables/useSoundPlayer'
 import { buttonsWithText, calls, failFromServer, failWith, flush, mockApi, resetCalls } from './helpers/api'
 import { library, pack, setMe, sound, toasts } from './soundboard-fixtures'
 
@@ -51,7 +52,7 @@ beforeEach(() => {
   clearNuxtData()
   resetCalls()
   useToast().toasts.value = []
-  useState('soundboard-player').value = undefined
+  stopSoundEffects()
   useState('soundboard-favorite-overrides').value = { owner: null, shown: {} }
   setMe('editor')
   mockApi('GET', '/api/me', () => useMe().me.value)
@@ -779,6 +780,22 @@ describe('/soundboard — reproducción', () => {
     await wrapper.get('button[aria-label="Detener todos los sonidos"]').trigger('click')
     await flush(10)
     expect(card(wrapper, 'Aplausos').attributes('data-status')).toBe('idle')
+  })
+
+  it('al salir del panel lo que suena sigue (la bandeja lo muestra) y al volver la tarjeta lo refleja', async () => {
+    let wrapper = await mount()
+    expect(useSoundPlayer().boardShown.value).toBe(true)
+    await card(wrapper, 'Aplausos').get('button[aria-label="Reproducir Aplausos"]').trigger('click')
+    await flush(10)
+    wrapper.unmount()
+    mounted = null
+    expect(useSoundPlayer().boardShown.value).toBe(false)
+    const playing = Object.entries(useSoundPlayer().state.value.status).filter(([, status]) => status === 'playing')
+    expect(playing).toHaveLength(1)
+    expect(useSoundPlayer().state.value.sounds[playing[0]![0]]?.name).toBe('Aplausos')
+
+    wrapper = await mount()
+    expect(card(wrapper, 'Aplausos').attributes('data-status')).toBe('playing')
   })
 })
 

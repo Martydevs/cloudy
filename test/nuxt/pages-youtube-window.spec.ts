@@ -5,6 +5,7 @@ import { mountSuspended } from '@nuxt/test-utils/runtime'
 import type { YoutubeVideoDetail } from '#shared/types/api'
 import VideoPage from '~/pages/youtube/[id]/index.vue'
 import WindowPage from '~/pages/youtube/[id]/ventana.vue'
+import { closeYoutubePlayback } from '~/composables/useYoutubePlayback'
 import type { Queryable } from './helpers/api'
 import { buttonsWithText, calls, failWith, flush, mockApi, resetCalls } from './helpers/api'
 
@@ -37,6 +38,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  closeYoutubePlayback()
   open.mockRestore()
   close.mockRestore()
 })
@@ -49,8 +51,11 @@ describe('/youtube/:id', () => {
     expect(wrapper.find('[aria-busy="true"]').exists()).toBe(true)
     expect(wrapper.find('button[aria-label="Reproducir"]').exists()).toBe(true)
     await wrapper.get('button[aria-label="Reproducir"]').trigger('click')
-    expect(wrapper.get('iframe').attributes('src')).toContain('/embed/okShortVid1?')
+    // El iframe es el de toda la app (sigue al cambiar de página): va en una capa de <body>, sobre el hueco de la ficha.
+    expect(wrapper.find('[data-youtube-slot]').exists()).toBe(true)
+    expect(document.querySelector('[data-media-overlay="youtube"] iframe')?.getAttribute('src')).toContain('/embed/okShortVid1?')
     expect(wrapper.find('h1').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('muestra la ficha y su historial reciente vacío', async () => {
