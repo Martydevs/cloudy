@@ -2,8 +2,8 @@
 // Panel de sonidos (`/soundboard`): efectos que suenan al instante para dinámicas y actividades. La lista completa llega con
 // el SSR y se filtra en el navegador por chip (todos, favoritos o categoría), por el texto de la barra de búsqueda
 // (`?buscar=`) y por el pack abierto (`?pack=`). El reproductor (howler, cargado aparte) precarga primero los favoritos, luego
-// el pack abierto y luego lo que se ve; al salir de la página todo se detiene. Subir, agregar a un pack y renombrarlo son
-// diálogos diferidos.
+// el pack abierto y luego lo que se ve. Es de toda la app: al salir de la página lo que suena sigue (la bandeja lo muestra) y
+// solo se suelta la precarga en reposo. Subir, agregar a un pack y renombrarlo son diálogos diferidos.
 import type { Sound, SoundPack } from '#shared/types/api'
 import type { ActionMenuItem } from '~/components/ui/ActionMenu.vue'
 import type { SoundChip } from '~/composables/useSounds'
@@ -15,7 +15,7 @@ const m = messages.soundboard
 const route = useRoute()
 const library = useSounds()
 const packs = useSoundPacks()
-const player = useSoundPlayer({ owner: true })
+const player = useSoundPlayer()
 const pageSearch = usePageSearch()
 const replaceQuery = useQueryReplace()
 
@@ -94,9 +94,16 @@ let left = false
 const refreshAfterLoadError = useThrottleFn(() => {
   if (!left) return library.refresh()
 }, 5000)
-onMounted(() => player.onLoadError(refreshAfterLoadError))
+onMounted(() => {
+  player.onLoadError(refreshAfterLoadError)
+  // Mientras el panel está en pantalla sus tarjetas muestran los efectos: la bandeja no los repite.
+  player.setBoardShown(true)
+})
 onBeforeUnmount(() => {
   left = true
+  player.onLoadError(null)
+  player.setBoardShown(false)
+  player.releaseIdle()
 })
 
 // ---- diálogos

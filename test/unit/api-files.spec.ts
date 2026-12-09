@@ -360,11 +360,14 @@ describe('contenido y miniatura', () => {
 
   it.each([
     ['audio', '?stream=1', 10_800, 'no-store'],
+    ['video', '?stream=1', 10_800, 'no-store'],
     ['image', '?stream=1', undefined, 'private, max-age=600'],
     ['audio', '', undefined, 'private, max-age=600'],
     ['audio', '?stream=1&download=1', undefined, 'private, max-age=600'],
   ] as const)('content: %s %s firma con la vigencia y la caché de su modo', async (category, query, ttl, cache) => {
-    const row = category === 'audio' ? fileRow({ category, name: 'audio.mp3', extension: 'mp3', mimeType: 'audio/mpeg' }) : fileRow()
+    const row = category === 'audio'
+      ? fileRow({ category, name: 'audio.mp3', extension: 'mp3', mimeType: 'audio/mpeg' })
+      : category === 'video' ? fileRow({ category, name: 'video.mp4', extension: 'mp4', mimeType: 'video/mp4' }) : fileRow()
     installNitro([[row]])
     const handler = await loadHandler('api/files/[id]/content.get.ts')
     const event = makeEvent({ params: { id: UUID }, url: `/api/x${query}` })

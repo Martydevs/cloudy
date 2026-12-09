@@ -6,6 +6,7 @@ import { defineComponent, h, nextTick } from 'vue'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import { SOUND_PRELOAD_BUDGET_MS } from '#shared/constants/soundboard'
 import type { PlayableSound } from '~/composables/useSoundPlayer'
+import { stopSoundEffects } from '~/composables/useSoundPlayer'
 
 const fake = vi.hoisted(() => {
   type Options = Record<string, ((...args: unknown[]) => void) | unknown>
@@ -100,6 +101,11 @@ const fake = vi.hoisted(() => {
 
     unload() {
       this.unloaded = true
+    }
+
+    /** Un evento que llega tarde (de una carga o reproducción que empezó antes de liberar el sonido). */
+    emitLate(name: string, ...args: unknown[]) {
+      this.emit(name, ...args)
     }
   }
   return { howls, FakeHowl, Howler: { volume: vi.fn() } }
@@ -348,17 +354,90 @@ describe('precarga', () => {
   })
 })
 
-describe('al salir de la página', () => {
-  it('la página dueña detiene y libera todo al desmontarse', async () => {
-    const Page = defineComponent({ setup: () => ({ player: useSoundPlayer({ owner: true }) }), render: () => h('div') })
-    const wrapper = await mountSuspended(Page)
-    const owned = (wrapper.vm as unknown as { player: typeof player }).player
-    await owned.toggle(sound('a'))
+describe('fuera del panel', () => {
+  it('lo que suena o está en pausa sigue al salir; solo se suelta la precarga en reposo', async () => {
+    player.setBoardShown(true)
+    player.preload([sound('pre', 2000)])
+    await player.toggle(sound('a'))
     howlOf('a').finishLoad()
-    expect(owned.statusOf('a')).toBe('playing')
-    wrapper.unmount()
+    await player.toggle(sound('b'))
+    howlOf('b').finishLoad()
+    await player.toggle(sound('b'))
+    expect([player.statusOf('a'), player.statusOf('b')]).toEqual(['playing', 'paused'])
+    // Lo que hace la página al desmontarse.
+    player.setBoardShown(false)
+    player.releaseIdle()
+    await settle()
+    expect(howlOf('pre').unloaded).toBe(true)
+    expect([howlOf('a').unloaded, howlOf('b').unloaded]).toEqual([false, false])
+    expect([player.statusOf('a'), player.statusOf('b')]).toEqual(['playing', 'paused'])
+    expect(player.boardShown.value).toBe(false)
+    // La bandeja tiene el nombre de cada uno sin la lista del panel.
+    expect(Object.values(player.state.value.sounds).map(item => item.name).sort()).toEqual(['Sonido a', 'Sonido b'])
+  })
+
+  it('«Detener» de un efecto lo silencia sin tocar a los demás y lo quita de la lista', async () => {
+    await player.toggle(sound('a'))
+    howlOf('a').finishLoad()
+    await player.toggle(sound('b'))
+    howlOf('b').finishLoad()
+    await player.stop('a')
+    expect([player.statusOf('a'), player.statusOf('b')]).toEqual(['idle', 'playing'])
+    expect(Object.keys(player.state.value.sounds)).toEqual(['b'])
+  })
+
+  it('un efecto que termina deja la lista sin interrumpir a los demás', async () => {
+    await player.toggle(sound('a'))
+    howlOf('a').finishLoad()
+    await player.toggle(sound('b'))
+    howlOf('b').finishLoad()
+    howlOf('a').end(1)
+    expect([player.statusOf('a'), player.statusOf('b')]).toEqual(['idle', 'playing'])
+    expect(Object.keys(player.state.value.sounds)).toEqual(['b'])
+  })
+})
+
+describe('al cerrar sesión', () => {
+  it('se detiene y libera todo', async () => {
+    await player.toggle(sound('a'))
+    howlOf('a').finishLoad()
+    stopSoundEffects()
     await settle()
     expect(howlOf('a').unloaded).toBe(true)
     expect(player.statusOf('a')).toBe('idle')
+    expect(player.state.value.sounds).toEqual({})
+  })
+
+  it('un sonido que terminaba de cargar después no suena ni vuelve a aparecer', async () => {
+    await player.toggle(sound('a'))
+    expect(player.statusOf('a')).toBe('loading')
+    stopSoundEffects()
+    await settle()
+    howlOf('a').emitLate('onload')
+    howlOf('a').emitLate('onplay', 1)
+    expect(player.statusOf('a')).toBe('idle')
+    expect(player.state.value.status).toEqual({})
+  })
+
+  // Regresión (revisión): el reintento esperaba a liberar el sonido y después creaba otro, ya sin sesión.
+  it('un reintento en curso no vuelve a cargar ni a sonar si la sesión se cerró mientras tanto', async () => {
+    await player.toggle(sound('a'))
+    howlOf('a').failLoad()
+    const pending = player.retry(sound('a'))
+    stopSoundEffects()
+    await pending
+    await settle()
+    expect(fake.howls.filter(howl => howl.src === '/api/files/file-a/content')).toHaveLength(1)
+    expect(player.state.value.status).toEqual({})
+  })
+
+  it('un toque que esperaba al motor de audio no suena si la sesión se cerró mientras tanto', async () => {
+    const pending = player.toggle(sound('a'))
+    stopSoundEffects()
+    await pending
+    await settle()
+    expect(player.statusOf('a')).toBe('idle')
+    expect(howlOf('a').queue).toHaveLength(0)
+    expect(howlOf('a').loads).toBe(0)
   })
 })

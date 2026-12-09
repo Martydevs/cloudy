@@ -811,6 +811,42 @@ export const messages = {
       soundPacks: `No pudimos cargar los packs de sonidos. ${CONNECTION}`,
     },
   },
+  /** Lo que sigue sonando al cambiar de página y su bandeja (`MediaTray`). */
+  media: {
+    tray: {
+      region: 'Reproducción en curso',
+      list: 'Lista de reproducción',
+      heading: (n: number) => `Reproduciendo · ${n}`,
+      collapse: 'Ocultar la lista de reproducción',
+      expand: 'Mostrar la lista de reproducción',
+      open: 'Abrir',
+      openLabel: (name: string) => `Abrir ${name}`,
+      close: (name: string) => `Cerrar el reproductor de ${name}`,
+      stop: (name: string) => `Detener ${name}`,
+      progress: (name: string) => `Avance de ${name}`,
+      play: (name: string) => `Reproducir ${name}`,
+      pause: (name: string) => `Pausar ${name}`,
+      resume: (name: string) => `Reanudar ${name}`,
+      cancel: (name: string) => `Cancelar la carga de ${name}`,
+      retry: (name: string) => `Volver a cargar ${name}`,
+      retryLabel: 'Reintentar',
+      kinds: { youtube: 'YouTube', video: 'Video', audio: 'Audio', effect: 'Efecto' },
+      states: { loading: 'Cargando', playing: 'Sonando', paused: 'En pausa', ended: 'Terminó' },
+    },
+    youtube: {
+      playing: (name: string) => `Reproduciendo ${name}`,
+      paused: (name: string) => `${name} en pausa`,
+      /** Título accesible del iframe del reproductor. */
+      frameTitle: (title: string) => (title ? `YouTube: ${title}` : 'Reproductor de YouTube'),
+      /** Nombre de la fila mientras no llega el título del video. */
+      untitled: 'Video de YouTube',
+      /** El video sin título, dentro de un aviso («Reproduciendo el video»). */
+      untitledSpoken: 'el video',
+      failed: 'YouTube no deja reproducir este video aquí. Ábrelo en su página o ciérralo.',
+      unresponsive: 'No podemos controlar este video desde aquí. Ábrelo en su página para pausarlo, o ciérralo.',
+    },
+    effectFailed: 'No se pudo cargar el efecto. Usa «Reintentar».',
+  },
   /** Panel de sonidos (`/soundboard`). */
   soundboard: {
     title: 'Panel de sonidos',
@@ -872,10 +908,9 @@ export const messages = {
       playingLabel: 'Sonando',
       pausedLabel: 'En pausa',
       failed: 'No pudimos reproducir el audio. Revisa tu conexión y usa «Reintentar».',
+      failedVideo: 'No pudimos reproducir el video. Revisa tu conexión y usa «Reintentar».',
       retryLabel: 'Reintentar',
-      other: (name: string) => `Ahora suena «${name}». Reproduce este sonido para mover la posición o saltar.`,
-      background: 'Reproduciendo en segundo plano',
-      backgroundFailed: 'El audio no empezó a sonar. Revisa tu conexión y vuelve a intentarlo.',
+      other: (name: string) => `Ahora suena «${name}». Reproduce esta pista para mover la posición o saltar.`,
     },
     /** Página de un sonido (`/soundboard/<id>`). */
     detail: {
@@ -897,16 +932,6 @@ export const messages = {
       actions: 'Acciones',
       download: 'Descargar',
       addToPack: 'Agregar a un pack',
-      background: 'Reproducir en segundo plano',
-    },
-    /** Bandeja del reproductor en segundo plano (`SoundMiniPlayer`). */
-    miniPlayer: {
-      region: 'Reproductor en segundo plano',
-      open: 'Abrir',
-      openLabel: (name: string) => `Abrir ${name}`,
-      close: 'Cerrar',
-      closeLabel: (name: string) => `Cerrar el reproductor de ${name}`,
-      progress: (name: string) => `Avance de ${name}`,
     },
     favorite: (name: string) => `Marcar ${name} como favorito`,
     favoriteFailed: `No pudimos guardar el favorito. ${RETRY}`,

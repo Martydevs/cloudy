@@ -31,12 +31,11 @@ const youtubeSoundboard = useYoutubeSoundboardImport()
 /** La bandeja de YouTube: descargas, «Guardar en el drive» o «Mover a soundboard». */
 const youtubeTray = computed(() => youtubeDownloads.active.value || youtubeDrive.hasImports.value || youtubeSoundboard.hasImports.value)
 const presentations = useSongPresentations()
-// Reproductor de sonidos largos en segundo plano: su bandeja se ve con una pista cargada, salvo mientras el reproductor
-// completo de esa pista está en pantalla (lo avisa `SoundLongPlayer`). No se decide por la dirección: si la página de la
-// pista no carga (404, error), no hay controles en ella y la bandeja es lo único que pausa o cierra lo que suena. El audio
-// no depende de este componente: sigue al cambiar de layout.
-const longPlayer = useLongPlayer()
-const miniPlayerVisible = computed(() => !!longPlayer.track.value && longPlayer.fullPlayerId.value !== longPlayer.track.value.id)
+// Bandeja de reproducción (YouTube, pista larga, efectos): se ve con algo sonando o en pausa fuera de sus controles
+// completos (`useMediaTray`). No se decide por la dirección sino por lo que está montado: si la página de una pista no
+// carga (404, error), no hay controles en ella y la bandeja es lo único que pausa o cierra lo que suena; una navegación
+// cancelada no desmonta nada y no la muestra. Lo que suena no depende de este componente: sigue al cambiar de layout.
+const mediaTray = useMediaTray()
 // Relleno inferior del alto real de las bandejas abiertas para que no tapen el último contenido (la de Canciones se apoya
 // encima de la de YouTube y la del reproductor encima de las dos: su relleno suma las tres; `--audio-tray-h` vale 0 sin ella).
 // Bajo `lg` siempre se suma la barra flotante (`--mobile-nav-h`, que vale 0 desde `lg`): cada alto se cuenta una sola vez.
@@ -115,6 +114,6 @@ const drawer = useTemplateRef<{ focusContent: () => void }>('drawer')
     <LazyUploadDialog v-if="upload.isOpen.value" :folder-id="upload.folderId.value" @close="upload.close()" @uploaded="upload.notifyUploaded()" />
     <LazyYoutubeDownloadTray v-if="youtubeTray" />
     <LazySongPresentationTray v-if="presentations.hasItems.value" />
-    <LazySoundMiniPlayer v-if="miniPlayerVisible" />
+    <LazyMediaTray v-if="mediaTray.visible.value" />
   </div>
 </template>

@@ -1,16 +1,19 @@
-// Bandeja del reproductor en segundo plano: sin pista no hay nada; con pista muestra nombre (enlace a su página), avance y
+// Bandeja de reproducción: sin nada sonando no hay nada; con una pista larga muestra nombre (enlace a su página), avance y
 // tiempo, reproducir / pausar, «Abrir» y «Cerrar» (lo detiene y la quita); es la bandeja de más arriba de la pila (sobre
 // la barra flotante y las bandejas de YouTube y Canciones) y publica `--audio-tray-h`. En el armazón se ve en cualquier
-// página salvo mientras el reproductor completo del sonido está en pantalla (si su página no carga, la bandeja sigue), y el audio sigue aunque el armazón se desmonte (cambio de layout).
+// página salvo mientras el reproductor completo está en pantalla (si su página no carga, la bandeja sigue), y lo que suena
+// sigue aunque el armazón se desmonte (cambio de layout). También lista los efectos cortos fuera del panel y el video de
+// YouTube fuera de su ficha, y con varias filas se puede plegar.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from 'vue'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import type { Me, SoundDetail } from '#shared/types/api'
 import SoundPage from '~/pages/soundboard/[id].vue'
-import SoundMiniPlayer from '~/components/soundboard/SoundMiniPlayer.vue'
+import MediaTray from '~/components/media/MediaTray.vue'
 import DashboardLayout from '~/layouts/dashboard.vue'
 import CalendarLayout from '~/layouts/calendar.vue'
-import { closeLongPlayer, useLongPlayer } from '~/composables/useLongPlayer'
+import { useLongPlayer } from '~/composables/useLongPlayer'
+import { stopAllMedia } from '~/utils/stop-all-media'
 import { failWith, flush, mockApi } from './helpers/api'
 
 const ID = '0b6c3c1e-9a43-4d55-8a3e-1f2d3c4b5a69'
@@ -73,23 +76,24 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  closeLongPlayer()
+  stopAllMedia()
   vi.unstubAllGlobals()
 })
 
-describe('SoundMiniPlayer', () => {
+describe('MediaTray · pista larga', () => {
   it('sin pista no muestra nada ni publica su alto', async () => {
-    const wrapper = await mountSuspended(SoundMiniPlayer)
+    const wrapper = await mountSuspended(MediaTray)
     expect(wrapper.find('section').exists()).toBe(false)
     wrapper.unmount()
   })
 
   it('muestra la pista, reproduce y pausa, abre su página y «Cerrar» la detiene', async () => {
     useLongPlayer().open(track, { autoplay: true })
-    const wrapper = await mountSuspended(SoundMiniPlayer)
+    const wrapper = await mountSuspended(MediaTray)
     await flush()
     const section = wrapper.get('section')
-    expect(section.get('h2').text()).toBe('Reproductor en segundo plano')
+    expect(section.get('h2').text()).toBe('Reproducción en curso')
+    expect(section.text()).toContain('Audio')
     const name = section.findAll('a').find(a => a.text() === 'Prédica del domingo')!
     expect(name.attributes('href')).toBe(`/soundboard/${ID}`)
     expect(section.text()).toContain('0:00:00 / 1:30:00')
@@ -119,7 +123,7 @@ describe('SoundMiniPlayer', () => {
 
   it('va arriba de la pila inferior y publica `--audio-tray-h`, que quita al desmontarse', async () => {
     useLongPlayer().open(track)
-    const wrapper = await mountSuspended(SoundMiniPlayer)
+    const wrapper = await mountSuspended(MediaTray)
     await flush()
     const classes = wrapper.get('section').classes()
     expect(classes).toContain('bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+0.5rem)]')
@@ -134,7 +138,7 @@ describe('SoundMiniPlayer', () => {
     useLongPlayer().open(track, { autoplay: true })
     StubAudio.last!.dispatchEvent(new Event('error'))
     StubAudio.last!.dispatchEvent(new Event('error'))
-    const wrapper = await mountSuspended(SoundMiniPlayer)
+    const wrapper = await mountSuspended(MediaTray)
     await flush()
     expect(wrapper.text()).toContain('No pudimos reproducir el audio.')
     await wrapper.get('button[aria-label="Volver a cargar Prédica del domingo"]').trigger('click')
@@ -146,7 +150,7 @@ describe('SoundMiniPlayer', () => {
     useLongPlayer().open({ ...track, name: 'Prédica del domingo por la mañana, primera parte, versión larga sin cortes' }, { autoplay: true })
     StubAudio.last!.dispatchEvent(new Event('error'))
     StubAudio.last!.dispatchEvent(new Event('error'))
-    const wrapper = await mountSuspended(SoundMiniPlayer)
+    const wrapper = await mountSuspended(MediaTray)
     await flush()
     const error = wrapper.get('[data-error]')
     const message = error.get('p')
@@ -215,7 +219,7 @@ describe('el armazón y la bandeja', () => {
     expect(wrapper.find('input[aria-label="Posición"]').exists()).toBe(false)
     expect(wrapper.find(tray).exists()).toBe(true)
 
-    const pause = wrapper.get('section[data-status] button[aria-label="Pausar Prédica del domingo"]')
+    const pause = wrapper.get('li[data-kind="audio"] button[aria-label="Pausar Prédica del domingo"]')
     ;(pause.element as HTMLElement).focus()
     expect(document.activeElement).toBe(pause.element)
     await pause.trigger('click')

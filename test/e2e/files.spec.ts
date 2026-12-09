@@ -69,7 +69,9 @@ describe('US1 · archivos del equipo', () => {
     // Reproducir el MP3.
     await page.getByRole('link', { name: 'Abrir audio.mp3' }).click()
     await page.waitForURL(/\/archivos\/ver\//)
-    await expect.poll(() => page.locator('audio[controls]').count()).toBe(1)
+    // El audio suena en el reproductor de toda la app (sigue al salir de la página): su botón y su posición.
+    await expect.poll(() => page.getByRole('button', { name: 'Reproducir audio.mp3' }).count()).toBe(1)
+    await expect.poll(() => page.getByLabel('Posición', { exact: true }).count()).toBe(1)
     await page.goto(folderUrl)
     await waitForHydration(page)
 
