@@ -18,7 +18,7 @@
 - Put «Copiar letra», «Letra copiada», and the manual-copy error in `app/utils/messages.ts` under `messages.songs`. Show success only after `writeText` resolves; use the manual-copy error on both failure paths.
 - Use the installed VueUse and platform API instead of a new dependency or service. The copy action adds no payload, asset, or new package. Confirm the initial route remains at or below 250 KB gzip with the existing bundle tooling.
 - Give `SongLyrics` a compact maximum height of 45% of the dynamic viewport capped at 24 rem, and an expanded maximum of 75% capped at 48 rem. Use native overflow scrolling in both modes. The named section is focusable for keyboard scrolling; its opaque sticky header holds the title, line count, and a native resize button with `aria-expanded`. The choice is local to the mounted song, and short lyrics keep their natural height in either mode. Recent history remains the next section in normal page flow; do not lock or contain outer page scrolling.
-- Render the resize control as a standard-size icon-only button: Lucide `expand` in compact mode and `shrink` in expanded mode. Keep the action names, from `messages.songs.lyricsPanel`, as accessible labels and tooltips.
+- Render the resize control as a standard-size `btn btn-primary btn-soft` (the same style as `SongCollectionCard`) with the Lucide icon (`expand` in compact mode, `shrink` in expanded mode) and the visible action name from `messages.songs.lyricsPanel`. A ghost icon-only control went unnoticed in the header; the visible text also gives the accessible name, so no `aria-label` or tooltip is needed.
 
 ## Risks / Trade-offs
 
