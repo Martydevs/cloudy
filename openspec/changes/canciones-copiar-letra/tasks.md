@@ -35,6 +35,7 @@ Apply the project definition of done at each implementation checkpoint: typechec
 - [x] 3.1 Add the sticky-header resize button and verify that it switches between the compact and expanded caps without changing the lyric text or adding space to short songs. Cover the control state in Nuxt and both rendered sizes in the mobile e2e case.
 - [ ] 3.2 Verify typecheck, the covering tests, coverage, and the formal e2e gate. In Chromium, check both modes, visible keyboard focus, the sticky header and short lyrics at 360 px and 1280 px in both themes.
 - [x] 3.3 Make the resize control icon-only. Verify that the expand and shrink glyphs swap, accessible action names remain, and the button has a full-size touch target.
+- [x] 3.4 Make the resize control easier to notice: a full-size `btn-primary btn-soft` with icon and visible text («Ampliar letra» / «Compactar letra») replaces the icon-only ghost button (supersedes 3.3). Cover the visible text, the absence of a redundant `aria-label`, and `aria-expanded` in `test/nuxt/SongLyrics.spec.ts`; the e2e mobile case keeps locating it by accessible name.
 
 ### Resize verification
 

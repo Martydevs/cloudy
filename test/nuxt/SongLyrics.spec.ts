@@ -1,5 +1,5 @@
 // T025 — Letra por estrofas (feature 006): una <p> por estrofa, texto real (sin HTML interpretado), contador y aviso > 300.
-// Panel ampliable (change `canciones-copiar-letra`): el botón del encabezado alterna nombre y `aria-expanded`.
+// Panel ampliable (change `canciones-copiar-letra`): el botón del encabezado alterna su texto visible y `aria-expanded`.
 import { describe, expect, it } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import SongLyrics from '~/components/songs/SongLyrics.vue'
@@ -31,15 +31,15 @@ describe('SongLyrics', () => {
   it('permite ampliar y volver a compactar sin cambiar la letra', async () => {
     const wrapper = await mountSuspended(SongLyrics, { props: { stanzas: [['Verso'], ['Coro']] } })
     const resize = wrapper.get('button')
-    expect(resize.attributes('aria-label')).toBe('Ampliar letra')
-    expect(resize.text()).toBe('')
+    expect(resize.text()).toBe('Ampliar letra')
+    expect(resize.attributes('aria-label')).toBeUndefined()
     expect(resize.attributes('aria-expanded')).toBe('false')
     await resize.trigger('click')
-    expect(resize.attributes('aria-label')).toBe('Compactar letra')
+    expect(resize.text()).toBe('Compactar letra')
     expect(resize.attributes('aria-expanded')).toBe('true')
     expect(wrapper.findAll('p').map(p => p.text())).toEqual(['Verso', 'Coro'])
     await resize.trigger('click')
-    expect(resize.attributes('aria-label')).toBe('Ampliar letra')
+    expect(resize.text()).toBe('Ampliar letra')
     expect(resize.attributes('aria-expanded')).toBe('false')
     wrapper.unmount()
   })

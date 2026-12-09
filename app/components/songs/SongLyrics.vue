@@ -26,17 +26,17 @@ const lineCount = computed(() => props.stanzas.reduce((total, stanza) => total +
         <h2 :id="headingId" class="text-lg font-semibold">Letra</h2>
         <span class="text-sm text-base-content/70">{{ lineCount === 1 ? '1 línea' : `${lineCount} líneas` }}</span>
       </div>
+      <!-- Botón con texto visible y relleno suave primario: el icono solo pasaba desapercibido en el encabezado. -->
       <button
         type="button"
-        class="btn btn-ghost btn-square shrink-0"
-        :aria-label="resizeLabel"
-        :title="resizeLabel"
+        class="btn btn-primary btn-soft shrink-0"
         :aria-expanded="expanded"
         :aria-controls="panelId"
         @click="expanded = !expanded"
       >
         <Icon v-if="expanded" name="lucide:shrink" class="size-5" aria-hidden="true" />
         <Icon v-else name="lucide:expand" class="size-5" aria-hidden="true" />
+        {{ resizeLabel }}
       </button>
     </header>
     <div class="flex flex-col gap-3 px-4 py-3">

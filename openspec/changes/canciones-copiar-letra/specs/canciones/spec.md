@@ -63,4 +63,4 @@ The song detail page SHALL display the lyrics in a height-limited section so rec
 - **WHEN** the reader activates «Ampliar letra» at the right of the sticky header
 - **THEN** the panel allows more lyrics to be visible, retains scrolling as needed, and the focused control becomes «Compactar letra»
 - **AND** activating that control restores the default compact height without changing the lyrics or moving the history out of normal page flow
-- **AND** the button shows only the icon for its available action and retains an accessible name
+- **AND** the button stands out in the header: a full-size primary-tinted button showing the icon and the visible text of its available action, which is also its accessible name
