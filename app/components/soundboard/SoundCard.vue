@@ -152,9 +152,16 @@ const stateLabel = computed(() => ({
           <span class="shrink-0 text-sm tabular-nums">{{ elapsed }} / {{ duration }}</span>
         </template>
         <span v-else-if="long" class="min-w-0 flex-1 text-sm text-base-content/70">{{ messages.soundboard.detail.longHint }}</span>
-        <span v-else class="flex h-6 min-w-0 flex-1 items-center gap-0.5 overflow-hidden" aria-hidden="true">
-          <span v-for="(bar, index) in bars" :key="index" class="w-0.5 shrink-0 rounded-full bg-base-content/35" :style="{ height: `${bar * 100}%` }" />
-        </span>
+        <!-- La onda es decorativa: sus 24 barras se dibujan solo en el navegador (con 40 tarjetas eran ~960 nodos y cerca
+             de 100 KB del HTML del SSR). El respaldo ocupa la misma caja, así que nada se mueve cuando aparecen. -->
+        <ClientOnly v-else>
+          <span class="flex h-6 min-w-0 flex-1 items-center gap-0.5 overflow-hidden" aria-hidden="true" data-waveform>
+            <span v-for="(bar, index) in bars" :key="index" class="w-0.5 shrink-0 rounded-full bg-base-content/35" :style="{ height: `${bar * 100}%` }" />
+          </span>
+          <template #fallback>
+            <span class="h-6 min-w-0 flex-1" aria-hidden="true" />
+          </template>
+        </ClientOnly>
       </div>
 
       <NuxtLink

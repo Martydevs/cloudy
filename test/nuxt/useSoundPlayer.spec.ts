@@ -376,6 +376,23 @@ describe('fuera del panel', () => {
     expect(Object.values(player.state.value.sounds).map(item => item.name).sort()).toEqual(['Sonido a', 'Sonido b'])
   })
 
+  it('una precarga que falló sin tocarla se suelta al salir; un error al tocarlo sigue para la bandeja', async () => {
+    player.setBoardShown(true)
+    player.preload([sound('pre', 2000)])
+    await settle()
+    howlOf('pre').failLoad()
+    await player.toggle(sound('a'))
+    howlOf('a').failLoad()
+    expect([player.statusOf('pre'), player.statusOf('a')]).toEqual(['error', 'error'])
+    player.setBoardShown(false)
+    player.releaseIdle()
+    await settle()
+    expect(player.statusOf('pre')).toBe('idle')
+    expect(howlOf('pre').unloaded).toBe(true)
+    expect(player.statusOf('a')).toBe('error')
+    expect(howlOf('a').unloaded).toBe(false)
+  })
+
   it('«Detener» de un efecto lo silencia sin tocar a los demás y lo quita de la lista', async () => {
     await player.toggle(sound('a'))
     howlOf('a').finishLoad()

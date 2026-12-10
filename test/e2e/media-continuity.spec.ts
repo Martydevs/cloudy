@@ -143,7 +143,8 @@ describe('YouTube sigue al navegar', () => {
       await expect.poll(() => row(page, 'youtube').isVisible()).toBe(true)
       await page.getByRole('button', { name: /^Reproducir/ }).click()
       await expect.poll(() => page.locator('[data-media-overlay="youtube"] iframe').getAttribute('src')).toContain('/embed/lowResVid01')
-      expect(await page.locator('iframe[title^="YouTube"]').count()).toBe(1)
+      // El título del iframe llega con los datos del video, que pueden tardar más que el clic en Reproducir.
+      await expect.poll(() => page.locator('iframe[title^="YouTube"]').count()).toBe(1)
       await expect.poll(() => tray(page).count()).toBe(0)
     }
     finally {
@@ -214,7 +215,8 @@ describe('el drive sigue al navegar', () => {
 describe('los efectos del panel siguen al navegar', () => {
   it('varios efectos siguen fuera del panel, cada uno en la bandeja; detener uno no corta al otro; el panel los muestra al volver', async () => {
     const { page, userId } = await pageAs()
-    const names = [`Fanfarria ${runId()}`, `Tambores ${runId()}`]
+    // Nombres propios de este archivo: `soundboard.spec.ts` siembra «Fanfarria <runId>» en la misma corrida.
+    const names = [`Fanfarria continua ${runId()}`, `Tambores continuos ${runId()}`]
     try {
       for (const name of names) {
         // Un audio real de 40 s registrado como efecto corto: dura lo bastante para verlo seguir al cambiar de página.

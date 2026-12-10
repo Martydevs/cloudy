@@ -39,6 +39,8 @@ interface Entry {
   /** El mismo sonido ya creado (para leer el avance en cada cuadro sin esperar). */
   ready: SoundHandle | null
   preloaded: boolean
+  /** Alguien lo tocó (tarjeta o bandeja): un error suyo se muestra fuera del panel; uno de la precarga, no. */
+  requested: boolean
 }
 
 const VOLUME_KEY = 'soundboard-volume'
@@ -128,7 +130,7 @@ function ensure(sound: PlayableSound, preload: boolean): Entry {
   const known = entries.get(sound.id)
   if (known) return known
   ensureRuntime()
-  const entry = { sound, ready: null, preloaded: preload } as Entry
+  const entry = { sound, ready: null, preloaded: preload, requested: false } as Entry
   const guard = (fn: () => void) => () => {
     if (alive(entry)) fn()
   }
@@ -176,6 +178,7 @@ async function toggle(sound: PlayableSound) {
   const status = statusOf(sound.id)
   if (status === 'error') return retry(sound)
   const entry = ensure(sound, false)
+  entry.requested = true
   let handle: SoundHandle
   try {
     handle = await entry.handle
@@ -282,10 +285,14 @@ function forget(keep: readonly string[]) {
   for (const id of [...entries.keys()]) if (!known.has(id)) release(id)
 }
 
-/** Al salir del panel: suelta lo que está en reposo (la precarga); lo que suena, está en pausa o carga sigue. */
+/**
+ * Al salir del panel: suelta lo que está en reposo (la precarga) y la precarga que falló sin que nadie la tocara (si
+ * no, cada una sería una fila de error en la bandeja); lo que suena, está en pausa, carga o falló al tocarlo sigue.
+ */
 function releaseIdle() {
-  for (const id of [...entries.keys()]) {
-    if (statusOf(id) === 'idle') release(id)
+  for (const [id, entry] of [...entries]) {
+    const status = statusOf(id)
+    if (status === 'idle' || (status === 'error' && !entry.requested)) release(id)
   }
 }
 

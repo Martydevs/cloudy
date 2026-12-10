@@ -29,6 +29,10 @@ interface Vitals {
   cls: number
   /** Diagnóstico de dónde se va el tiempo: TTFB del HTML, DOMContentLoaded, elemento LCP y peticiones /api. */
   ttfb: number
+  /** Fin de la respuesta del HTML, primer pintado con contenido y peso del HTML transferido (KB). */
+  resp: number
+  fcp: number
+  html: number
   dcl: number
   lcpElement: string
   api: string[]
@@ -127,6 +131,9 @@ function measure(p: Page): Promise<Vitals> {
         lcp: Math.round(lcp),
         cls: Number(cls.toFixed(4)),
         ttfb: Math.round(nav?.responseStart ?? 0),
+        resp: Math.round(nav?.responseEnd ?? 0),
+        fcp: Math.round(performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? 0),
+        html: Math.round((nav?.transferSize ?? 0) / 1024),
         dcl: Math.round(nav?.domContentLoadedEventEnd ?? 0),
         lcpElement,
         api,
@@ -136,7 +143,21 @@ function measure(p: Page): Promise<Vitals> {
   }), SETTLE_MS)
 }
 
+/**
+ * Calienta servidor y BD justo antes de cada carga medida: la misma ruta, pedida desde Node con la sesión. El servidor de
+ * los e2e cierra sus conexiones salientes (Neon) tras ~4 s sin usarlas, y volver a abrirlas desde esta máquina cuesta
+ * 1–1,5 s de TTFB (medido: /soundboard responde en ~370 ms con la conexión viva y en ~1 900 ms tras 4,5 s de pausa). Una
+ * carga con red y CPU simuladas dura más de 4 s, así que cada carga le dejaba la conexión fría a la siguiente en las páginas
+ * que no vuelven a pedir datos enseguida. Es el mismo artefacto del laboratorio que la carga de calentamiento de `audit`;
+ * la caché del navegador sigue apagada y la red y la CPU simuladas no cambian.
+ */
+async function warm(p: Page, path: string): Promise<void> {
+  const cookie = (await p.context().cookies()).map(c => `${c.name}=${c.value}`).join('; ')
+  await (await fetch(`${E2E_URL}${path}`, { headers: { cookie } })).arrayBuffer()
+}
+
 async function load(p: Page, path: string): Promise<Vitals> {
+  await warm(p, path)
   await p.goto(`${E2E_URL}${path}`, { waitUntil: 'load' })
   await waitForHydration(p)
   // Se mide el estado con contenido, no el skeleton: el LCP real llega con los datos.
@@ -187,7 +208,7 @@ async function audit(path: string, annotate: Annotate, { assertLcp = true }: { a
   const lcp = median(runs.map(r => r.lcp))
   const cls = median(runs.map(r => r.cls))
   const summary = `LCP ${lcp} ms · CLS ${cls} · cargas: ${runs.map(r => `${r.lcp} ms / ${r.cls}`).join(', ')}`
-  const detail = runs.map((r, i) => `carga ${i + 1}: TTFB ${r.ttfb} · DCL ${r.dcl} · LCP ${r.lcp} en ${r.lcpElement} · api: ${r.api.join(', ') || '—'}${r.shifts.length ? ` · desplazamientos: ${r.shifts.join(' ; ')}` : ''}`)
+  const detail = runs.map((r, i) => `carga ${i + 1}: TTFB ${r.ttfb} · resp ${r.resp} · FCP ${r.fcp} · DCL ${r.dcl} · LCP ${r.lcp} en ${r.lcpElement} · html ${r.html} KB · api: ${r.api.join(', ') || '—'}${r.shifts.length ? ` · desplazamientos: ${r.shifts.join(' ; ')}` : ''}`)
   process.stdout.write(`[perf] ${path} · ${summary}\n${detail.map(d => `[perf]   ${d}\n`).join('')}`)
   await annotate(summary, 'perf')
   for (const d of detail) await annotate(d, 'perf')
@@ -324,6 +345,9 @@ describe('Constitución I · Web Vitals en móvil 4G (T155)', () => {
     }
     finally {
       await p.unroute('**/api/files/*/content')
+      // Los 40 sonidos sembrados no tienen audio: se mandan a la papelera (las lecturas del panel solo ven archivos
+      // visibles) para que las pruebas que corren después no reciban sus filas de error al precargar.
+      await testSql()`UPDATE files SET deleted_at = now() WHERE id = ANY(${fileIds}::uuid[])`
     }
   })
 })
