@@ -94,8 +94,15 @@ describe('uploadInput', () => {
 
   it('rechaza tamaño 0 y 104 857 601 bytes', () => {
     expect(uploadInput({ ...valid, size: 0 }).ok).toBe(false)
-    expect(uploadInput({ ...valid, size: 104_857_601 }).ok).toBe(false)
+    expect(uploadInput({ ...valid, size: 104_857_601 })).toEqual({ ok: false, errors: { size: 'El tamaño debe estar entre 1 byte y 100 MB' } })
     expect(uploadInput({ ...valid, size: 104_857_600 }).ok).toBe(true)
+  })
+
+  it('el audio llega hasta 250 MB (262 144 000 bytes)', () => {
+    const audio = { ...valid, name: 'predica.mp3', mimeType: 'audio/mpeg' }
+    expect(uploadInput({ ...audio, size: 262_144_000 }).ok).toBe(true)
+    expect(uploadInput({ ...audio, size: 262_144_001 })).toEqual({ ok: false, errors: { size: 'El tamaño debe estar entre 1 byte y 250 MB' } })
+    expect(uploadInput({ ...valid, name: 'culto.mp4', mimeType: 'video/mp4', size: 150_000_000 }).ok).toBe(false)
   })
 
   it('rechaza extensiones no permitidas o MIME incoherente', () => {
@@ -125,6 +132,11 @@ describe('checkUploadFile', () => {
   })
   it('sin problemas', () => {
     expect(checkUploadFile({ name: 'culto.mp4', size: 1, type: 'video/mp4' })).toBeNull()
+  })
+  it('el audio tiene su propio tope: 250 MB', () => {
+    expect(checkUploadFile({ name: 'predica.mp3', size: 240 * 1024 * 1024, type: 'audio/mpeg' })).toBeNull()
+    expect(checkUploadFile({ name: 'predica.mp3', size: 262_144_001, type: 'audio/mpeg' }))
+      .toEqual({ code: 413, message: '«predica.mp3» supera 250 MB' })
   })
 })
 

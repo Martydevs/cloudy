@@ -225,8 +225,8 @@ const PRIVATE_ROUTES = [
   '/peticiones', '/peticiones/generaciones/:id',
   // Calendario (cambio calendario-dias-de-trabajo): `:id` es un día de trabajo sembrado en esta corrida.
   '/calendario', '/calendario/nuevo', '/calendario/:id/editar',
-  // Panel de sonidos (cambio soundboard).
-  '/soundboard',
+  // Panel de sonidos (cambio soundboard) y la página de un sonido (`:id` es un sonido largo sembrado en esta corrida).
+  '/soundboard', '/soundboard/:id',
 ]
 const PUBLIC_ROUTES = ['/login', '/registro', '/recuperar', '/restablecer', '/upload', '/acceso-denegado']
 const PENDING_ROUTES = ['/pendiente']
@@ -409,7 +409,7 @@ describe('US9 · recorrido de rutas (T151)', () => {
 
   describe('privadas, como administradora', () => {
     const pool = pagePool(viewport => pageAs('admin', ADMIN, viewport))
-    let seed: { folderId: string, fileId: string, songId: string, generationId: string, workDayId: string } | null = null
+    let seed: { folderId: string, fileId: string, songId: string, generationId: string, workDayId: string, soundId: string } | null = null
 
     afterAll(() => pool.closeAll())
 
@@ -432,7 +432,12 @@ describe('US9 · recorrido de rutas (T151)', () => {
           VALUES (${`Recorrido ${runId()}`}, current_date, 'normal'::work_day_kind, ${owner})
           RETURNING id` as { id: string }[]
         await sql`INSERT INTO work_day_slots (work_day_id, start_time, end_time) VALUES (${workDay!.id}, '09:00', '11:00')`
-        seed = { folderId, fileId, songId: song!.id, generationId: generation!.id, workDayId: workDay!.id }
+        // Un sonido largo (12 min): su página no pide el audio hasta que se reproduce.
+        const audioId = await seedFile(`Recorrido ${runId()}.mp3`, owner, folderId)
+        const [sound] = await sql`INSERT INTO sounds (name, category, file_id, duration_ms, created_by)
+          VALUES (${`Recorrido ${runId()}`}, 'Recorrido', ${audioId}, 720000, ${owner})
+          RETURNING id` as { id: string }[]
+        seed = { folderId, fileId, songId: song!.id, generationId: generation!.id, workDayId: workDay!.id, soundId: sound!.id }
       }
       return seed
     }
@@ -440,8 +445,12 @@ describe('US9 · recorrido de rutas (T151)', () => {
     it.each(PRIVATE_ROUTES)('%s', async (pattern) => {
       for (const viewport of VIEWPORTS) {
         const { page, errors } = await pool.get(viewport)
-        const { folderId, fileId, songId, generationId, workDayId } = await seeded()
-        const routeId = pattern.startsWith('/canciones/') ? songId : pattern.startsWith('/peticiones/generaciones/') ? generationId : pattern.startsWith('/calendario/') ? workDayId : 'okShortVid1'
+        const { folderId, fileId, songId, generationId, workDayId, soundId } = await seeded()
+        const routeId = pattern.startsWith('/canciones/')
+          ? songId
+          : pattern.startsWith('/peticiones/generaciones/')
+            ? generationId
+            : pattern.startsWith('/calendario/') ? workDayId : pattern.startsWith('/soundboard/') ? soundId : 'okShortVid1'
         const path = pattern.replace(':folderId', folderId).replace(':fileId', fileId).replace(':id', routeId)
         for (const theme of THEMES) await audit(page, errors, path, theme, viewport)
       }

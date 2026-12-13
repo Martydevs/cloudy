@@ -1,15 +1,16 @@
 <script setup lang="ts">
 // Datos del video y sus acciones (FR-006–FR-008, FR-013, FR-015): Descargar (con formato), Guardar en el drive (audio o
-// video, con su avance), Crear lista y Abrir en ventana nueva. La pantalla completa es la del reproductor de YouTube. En móvil se apilan; desde `sm:` van en fila.
+// video, con su avance), Mover a soundboard (el diálogo lo abre la página; aquí va su avance), Crear lista y Abrir en ventana nueva. La pantalla completa es la del reproductor de YouTube. En móvil se apilan; desde `sm:` van en fila.
 import type { YoutubeFormat, YoutubeVideoDetail } from '#shared/types/api'
 import { BLOCK_REASON_MESSAGES, YOUTUBE_DRIVE_FORMATS } from '#shared/constants/youtube'
 import type { YoutubeDriveFormat } from '#shared/constants/youtube'
 
 const props = defineProps<{ video: YoutubeVideoDetail }>()
-const emit = defineEmits<{ playlist: [], openWindow: [] }>()
+const emit = defineEmits<{ playlist: [], openWindow: [], soundboard: [] }>()
 
 const downloads = useYoutubeDownloads()
 const drive = useYoutubeDriveImport()
+const soundboard = useYoutubeSoundboardImport()
 const format = ref<YoutubeFormat>('mp4_720')
 const driveFormat = ref<YoutubeDriveFormat>('mp3')
 const reasonId = useId()
@@ -21,6 +22,13 @@ const driveStage = computed(() => {
   const stage = driveImport.value?.stage
   return stage === 'queued' || stage === 'preparing' || stage === 'downloading' || stage === 'uploading' ? messages.youtube.drive[stage] : null
 })
+// Mover a soundboard: el traslado de este video, si hay uno (el porcentaje solo en las etapas que lo tienen).
+const boardImport = computed(() => soundboard.of(props.video.videoId))
+const boardStage = computed(() => {
+  const stage = boardImport.value?.stage
+  return !stage || stage === 'done' || stage === 'error' ? null : messages.youtube.soundboard[stage]
+})
+const boardPercent = computed(() => ['preparing', 'downloading', 'uploading'].includes(boardImport.value?.stage ?? ''))
 const heights = computed(() => [...props.video.availableHeights].sort((a, b) => b - a))
 
 function download(chosen: YoutubeFormat) {
@@ -73,6 +81,17 @@ function saveToDrive(chosen: YoutubeDriveFormat) {
           @select="saveToDrive"
         />
       </div>
+      <button
+        type="button"
+        class="btn btn-block sm:w-auto"
+        :disabled="!video.downloadable"
+        :title="blocked ?? undefined"
+        :aria-describedby="blocked ? reasonId : undefined"
+        @click="emit('soundboard')"
+      >
+        <Icon name="lucide:audio-lines" class="size-5" aria-hidden="true" />
+        {{ messages.youtube.soundboard.action }}
+      </button>
       <button type="button" class="btn btn-block sm:w-auto" @click="emit('playlist')">
         <Icon name="lucide:list-plus" class="size-5" aria-hidden="true" />
         Crear lista
@@ -93,6 +112,29 @@ function saveToDrive(chosen: YoutubeDriveFormat) {
     <p v-else-if="driveImport?.stage === 'done'" role="status" class="flex items-center gap-1 text-sm">
       <Icon name="lucide:check" class="size-4" aria-hidden="true" />
       {{ messages.youtube.drive.done(driveImport.message ?? '') }}
+    </p>
+    <div v-if="boardStage && boardImport" class="flex flex-col gap-1" aria-busy="true" data-soundboard-import>
+      <p class="flex items-center justify-between gap-2 text-sm" role="status">
+        <span>{{ boardStage }}</span>
+        <span v-if="boardPercent" class="tabular-nums" aria-hidden="true">{{ boardImport.progress }} %</span>
+      </p>
+      <progress
+        v-if="boardImport.stage !== 'queued'"
+        class="progress progress-primary w-full"
+        :value="boardPercent ? boardImport.progress : undefined"
+        max="100"
+        :aria-label="boardStage"
+      />
+    </div>
+    <p v-else-if="boardImport?.stage === 'error'" role="alert" class="text-sm text-error" data-soundboard-import>{{ boardImport.message }}</p>
+    <p v-else-if="boardImport?.stage === 'done'" role="status" class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm" data-soundboard-import>
+      <span class="flex items-center gap-1">
+        <Icon name="lucide:check" class="size-4" aria-hidden="true" />
+        {{ messages.youtube.soundboard.done(boardImport.name) }}
+      </span>
+      <NuxtLink v-if="boardImport.soundId" :to="`/soundboard/${boardImport.soundId}`" class="link link-primary inline-flex min-h-11 items-center">
+        {{ messages.youtube.soundboard.open }}
+      </NuxtLink>
     </p>
     <p v-if="blocked" :id="reasonId" class="text-sm text-error">{{ blocked }}</p>
     <p class="text-sm text-base-content/70">{{ messages.youtube.compliance }}</p>

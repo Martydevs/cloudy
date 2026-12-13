@@ -286,8 +286,10 @@ export type { PrayerCall, StubCalls, StubMode, TranscriptCall } from './openrout
 const stubCalls = () => stubRequest<StubCalls>('/__stub/calls')
 /** Generaciones de imágenes de peticiones (feature 007) que recibió el stub, en orden. */
 export const prayerCalls = async () => (await stubCalls()).prayer
-/** Lecturas de fotos de peticiones (revisión antes de generar) que recibió el stub, en orden. */
+/** Lecturas de fotos de peticiones (revisión antes de generar) que recibió el stub, en orden de respuesta. */
 export const transcriptCalls = async () => (await stubCalls()).transcript
+/** Máximo de lecturas que el stub atendió a la vez desde el último `resetStub()`. */
+export const transcriptPeak = async () => (await stubCalls()).transcriptPeak
 /**
  * Reemplaza el modo entero (lo omitido vuelve a su valor por defecto). Los escenarios de la lectura y de la generación
  * (`sin-texto`, `lectura-falla`, `sin-credito`, `lento`, …) se eligen aquí; con `match` solo afectan a las lecturas cuya foto
@@ -338,11 +340,45 @@ export async function routeYoutubeThumbnails(page: Page | BrowserContext) {
  * (con el ID visible) para que el navegador nunca contacte a YouTube.
  */
 /** Con un `BrowserContext` también cubre las ventanas que abra la página (se instala antes de que existan). */
-export async function routeYoutubeEmbed(page: Page | BrowserContext) {
+export async function routeYoutubeEmbed(page: Page | BrowserContext): Promise<{ loads: () => number }> {
+  let loads = 0
   await page.route('https://www.youtube-nocookie.com/embed/**', (route) => {
+    loads++
     const id = new URL(route.request().url()).pathname.split('/').pop()
-    return route.fulfill({ contentType: 'text/html', body: `<!doctype html><title>embed</title><p id="embed-id">${id}</p>` })
+    return route.fulfill({ contentType: 'text/html', body: youtubeEmbedStub(id ?? '') })
   })
+  return { loads: () => loads }
+}
+
+/**
+ * Página del reproductor incrustado falso: muestra el id (`#embed-id`) y su estado (`#embed-state`: -1 sin empezar, 1 sonando,
+ * 2 en pausa) y habla el protocolo `postMessage` del reproductor oficial (`listening` → `onReady` + `infoDelivery`; órdenes
+ * `playVideo` / `pauseVideo`). Arranca sola al primer `listening` (como `autoplay=1`) y avanza 0,5 s cada 500 ms mientras suena.
+ */
+function youtubeEmbedStub(id: string): string {
+  return `<!doctype html><title>embed</title><p id="embed-id">${id}</p><p id="embed-state">-1</p><script>
+let state = -1, time = 0
+const send = message => parent.postMessage(JSON.stringify({ id: 1, channel: 'widget', ...message }), '*')
+const deliver = () => send({ event: 'infoDelivery', info: { playerState: state, currentTime: time, duration: 600 } })
+function setState(next) {
+  state = next
+  document.getElementById('embed-state').textContent = String(next)
+  send({ event: 'onStateChange', info: next })
+  deliver()
+}
+addEventListener('message', (event) => {
+  let data
+  try { data = JSON.parse(event.data) } catch { return }
+  if (data.event === 'listening') {
+    send({ event: 'onReady', info: {} })
+    if (state === -1) setState(1)
+    else deliver()
+  }
+  else if (data.event === 'command' && data.func === 'pauseVideo') setState(2)
+  else if (data.event === 'command' && data.func === 'playVideo') setState(1)
+})
+setInterval(() => { if (state === 1) { time += 0.5; deliver() } }, 500)
+</script>`
 }
 
 /** Siembra `count` videos en el historial con `viewer` como quien los abrió (más reciente primero). */

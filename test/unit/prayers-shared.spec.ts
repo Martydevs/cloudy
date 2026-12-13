@@ -14,6 +14,7 @@ import {
   PRAYER_PAGE_SIZE,
   PRAYER_PER_IMAGE,
   PRAYER_TEXT_MAX_LENGTH,
+  PRAYER_TRANSCRIPT_CONCURRENCY,
   PRAYER_TRANSCRIPT_MAX_IDS,
 } from '../../shared/constants/prayers'
 import { chunkRequests, isLongText, orderForImages, sameRequests } from '../../shared/prayers'
@@ -32,6 +33,13 @@ describe('constantes', () => {
     expect(PRAYER_TEXT_MAX_LENGTH).toBe(1000)
     expect(PRAYER_LONG_TEXT_CHARS).toBe(600)
     expect(PRAYER_TRANSCRIPT_MAX_IDS).toBe(40)
+    expect(PRAYER_TRANSCRIPT_CONCURRENCY).toBe(4)
+  })
+
+  it('la revisión lee unas pocas fotos a la vez, nunca más de las que caben en una selección', () => {
+    expect(Number.isInteger(PRAYER_TRANSCRIPT_CONCURRENCY)).toBe(true)
+    expect(PRAYER_TRANSCRIPT_CONCURRENCY).toBeGreaterThan(0)
+    expect(PRAYER_TRANSCRIPT_CONCURRENCY).toBeLessThanOrEqual(PRAYER_MAX_SELECTION)
   })
 
   it('cada código de error tiene un texto en español', () => {

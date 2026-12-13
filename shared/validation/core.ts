@@ -71,6 +71,11 @@ export function oneOf<const T extends readonly string[]>(values: T, message = 'V
     : fail(message)
 }
 
+/** `true` si es un UUID (p. ej. el id de una ruta, antes de pedirlo a la API). */
+export function isUuid(input: unknown): input is string {
+  return typeof input === 'string' && UUID_RE.test(input)
+}
+
 export function uuid(message = 'Identificador no válido'): Field<string> {
   return input => (typeof input === 'string' && UUID_RE.test(input)) ? pass(input.toLowerCase()) : fail(message)
 }

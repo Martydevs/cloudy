@@ -2,6 +2,7 @@
 // Diálogo de packs del panel de sonidos. Con `soundIds` («Agregar a pack» de la selección): agregar a un pack existente o
 // crear uno nuevo con esos sonidos. Con `pack`: renombrarlo (solo su autor o un administrador). Se carga diferido
 // (`LazySoundPackDialog`).
+import { SOUND_PACK_MAX_SOUNDS } from '#shared/constants/soundboard'
 import type { SoundPack } from '#shared/types/api'
 import { soundPackSchema } from '~/utils/form-schemas'
 
@@ -14,6 +15,11 @@ const dialog = useTemplateRef<HTMLDialogElement>('dialog')
 const uid = useId()
 const saving = ref(false)
 const renaming = computed(() => !!props.pack)
+/**
+ * La selección no cabe en una petición (el panel admite 300 sonidos y un pack 100): se dice antes de enviar nada y las
+ * acciones de agregar quedan sin efecto hasta que la persona reduzca la selección.
+ */
+const tooMany = computed(() => !renaming.value && props.soundIds.length > SOUND_PACK_MAX_SOUNDS)
 
 const { r$ } = useFormSchema({ name: props.pack?.name ?? '' }, soundPackSchema)
 const nameError = computed(() => r$.$errors.name[0] ?? '')
@@ -27,13 +33,13 @@ async function finish(pack: SoundPack | null) {
 }
 
 async function addTo(pack: SoundPack) {
-  if (saving.value) return
+  if (saving.value || tooMany.value) return
   saving.value = true
   await finish(await packs.addSounds(pack, props.soundIds))
 }
 
 async function submit() {
-  if (saving.value) return
+  if (saving.value || tooMany.value) return
   const { valid, data } = await r$.$validate()
   if (!valid) {
     await nextTick()
@@ -66,6 +72,11 @@ function close() {
         </button>
       </header>
 
+      <p v-if="tooMany" :id="`${uid}-too-many`" role="alert" class="alert alert-warning alert-soft">
+        <Icon name="lucide:triangle-alert" class="size-5 shrink-0" aria-hidden="true" />
+        <span>{{ m.tooMany(soundIds.length, SOUND_PACK_MAX_SOUNDS) }}</span>
+      </p>
+
       <div class="-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1 pb-1">
         <section v-if="!renaming" class="flex flex-col gap-2" :aria-labelledby="`${uid}-existing`">
           <h3 :id="`${uid}-existing`" class="text-sm font-medium">{{ m.existing }}</h3>
@@ -74,7 +85,13 @@ function close() {
           <p v-else-if="packs.packs.value.length === 0" class="text-sm text-base-content/70">{{ m.empty }}</p>
           <ul v-else class="flex flex-col gap-2">
             <li v-for="pack in packs.packs.value" :key="pack.id">
-              <button type="button" class="btn h-auto min-h-11 w-full justify-start py-2" :disabled="saving" @click="addTo(pack)">
+              <button
+                type="button"
+                class="btn h-auto min-h-11 w-full justify-start py-2"
+                :disabled="saving || tooMany"
+                :aria-describedby="tooMany ? `${uid}-too-many` : undefined"
+                @click="addTo(pack)"
+              >
                 <Icon name="lucide:package" class="size-5 shrink-0" aria-hidden="true" />
                 <span class="min-w-0 flex-1 break-words text-left">{{ pack.name }}</span>
                 <span class="shrink-0 text-sm font-normal text-base-content/70">{{ messages.soundboard.count(pack.itemCount) }}</span>
@@ -102,7 +119,7 @@ function close() {
           <p v-if="nameError" :id="`${uid}-name-error`" class="text-sm text-error">{{ nameError }}</p>
           <div class="mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <button type="button" class="btn" :disabled="saving" @click="close">Cancelar</button>
-            <button type="submit" class="btn btn-primary" :disabled="saving">
+            <button type="submit" class="btn btn-primary" :disabled="saving || tooMany" :aria-describedby="tooMany ? `${uid}-too-many` : undefined">
               <span v-if="saving" class="loading loading-spinner motion-reduce:animate-none" aria-hidden="true" />
               {{ renaming ? m.rename : m.create }}
             </button>

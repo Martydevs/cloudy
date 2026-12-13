@@ -98,7 +98,7 @@ const firstName = computed(() => profile.value?.name.split(' ')[0] ?? '')
           v-if="data.recentFiles.length === 0"
           icon="lucide:cloud-upload"
           title="Sube tu primer archivo"
-          description="Fotos, audios, videos y presentaciones de hasta 100 MB."
+          description="Fotos, videos y presentaciones de hasta 100 MB, y audios de hasta 250 MB."
         >
           <button type="button" class="btn btn-primary" @click="upload.open(null)">Subir archivo</button>
         </EmptyState>

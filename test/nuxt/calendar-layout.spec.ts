@@ -36,7 +36,7 @@ describe('layout calendar', () => {
     // El menú lateral (desde `lg`) y la hoja del menú móvil (bajo `lg`) son los del armazón común.
     expect(wrapper.find('aside nav').exists()).toBe(true)
     expect(wrapper.find('dialog#app-mobile-menu').exists()).toBe(true)
-    expect(main.classes()).toContain('pb-[calc(var(--mobile-nav-h,0px)+1rem)]')
+    expect(main.classes()).toContain('pb-[calc(var(--mobile-nav-h,0px)+var(--audio-tray-h,0px)+1rem)]')
     wrapper.unmount()
   })
 

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 // Rejilla de sonidos: agrupada bajo un encabezado por categoría (con «Todos») o plana (un chip, favoritos). Una columna en
 // teléfono, dos desde `sm`, tres desde `lg` y cuatro en pantallas anchas. El estado de cada tarjeta lo da el reproductor.
+// El avance no se lee aquí: cada tarjeta recibe `positionOf` y lo lee solo mientras suena o está en pausa (leerlo aquí
+// para todas hacía que un solo sonido redibujara la rejilla entera en cada cuadro).
 import type { Sound } from '#shared/types/api'
 import type { SoundPlayStatus } from '~/composables/useSoundPlayer'
 
@@ -34,7 +36,7 @@ const GRID = 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols
           <SoundCard
             :sound="sound"
             :status="statusOf(sound.id)"
-            :position-ms="positionOf(sound.id)"
+            :position-of="positionOf"
             :selected="selected.includes(sound.id)"
             @toggle="emit('toggle', $event)"
             @favorite="emit('favorite', $event)"

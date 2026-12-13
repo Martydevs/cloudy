@@ -69,7 +69,9 @@ describe('US1 · archivos del equipo', () => {
     // Reproducir el MP3.
     await page.getByRole('link', { name: 'Abrir audio.mp3' }).click()
     await page.waitForURL(/\/archivos\/ver\//)
-    await expect.poll(() => page.locator('audio[controls]').count()).toBe(1)
+    // El audio suena en el reproductor de toda la app (sigue al salir de la página): su botón y su posición.
+    await expect.poll(() => page.getByRole('button', { name: 'Reproducir audio.mp3' }).count()).toBe(1)
+    await expect.poll(() => page.getByLabel('Posición', { exact: true }).count()).toBe(1)
     await page.goto(folderUrl)
     await waitForHydration(page)
 
@@ -204,5 +206,37 @@ describe('US1 · archivos del equipo', () => {
     expect((await post({ name: 'setup.exe', size: 10, mimeType: 'application/x-msdownload' })).status).toBe(415)
     expect((await post({ name: 'foto.jpg', size: 0, mimeType: 'image/jpeg' })).status).toBe(422)
     await page.close()
+  })
+
+  it('acepta tickets de audio hasta 250 MiB y rechaza archivos que exceden sus límites', async () => {
+    const page = await createPage()
+    await signedInAs(page, 'editor', 'files-api-size-limits')
+    const cookies = (await page.context().cookies()).map(c => `${c.name}=${c.value}`).join('; ')
+    const headers = { 'content-type': 'application/json', cookie: cookies, origin: E2E_URL }
+    const mib = 1024 * 1024
+    const ticketIds: string[] = []
+    const post = (name: string, mimeType: string, size: number) => fetch(`${E2E_URL}/api/uploads`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ folderId: null, withThumbnail: false, name, mimeType, size }),
+    })
+
+    try {
+      for (const size of [100 * mib + 1, 250 * mib]) {
+        const response = await post('audio.mp3', 'audio/mpeg', size)
+        expect(response.status).toBe(201)
+        const ticket = await response.json() as { fileId: string, uploadUrl: string }
+        ticketIds.push(ticket.fileId)
+        expect(ticket.fileId).toBeTruthy()
+        expect(ticket.uploadUrl).toBeTruthy()
+      }
+      expect((await post('audio.mp3', 'audio/mpeg', 250 * mib + 1)).status).toBe(413)
+      expect((await post('video.mp4', 'video/mp4', 100 * mib + 1)).status).toBe(413)
+    } finally {
+      for (const id of ticketIds) {
+        await fetch(`${E2E_URL}/api/uploads/${id}`, { method: 'DELETE', headers })
+      }
+      await page.close()
+    }
   })
 })

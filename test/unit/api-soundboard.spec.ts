@@ -3,9 +3,9 @@
 // packs (permisos de autor o admin, conteo sin sonidos en la papelera, tope por pack).
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QueryBuilder } from 'drizzle-orm/pg-core'
-import { SOUNDBOARD_MESSAGES, SOUND_MAX_COUNT, SOUND_PACK_MAX_SOUNDS } from '../../shared/constants/soundboard'
+import { SOUNDBOARD_MESSAGES, SOUND_INSTANT_MAX_BYTES, SOUND_MAX_BYTES, SOUND_MAX_COUNT, SOUND_PACK_MAX_SOUNDS } from '../../shared/constants/soundboard'
 import { authAs, created, expectGuarded, expectStatus, installNitro, loadHandler, makeEvent, sqlText, UUID, UUID2 } from './helpers/nitro'
-import { canDeleteSound, listSoundsQuery, toSound } from '../../server/utils/sounds'
+import { canDeleteSound, listSoundsQuery, ownSoundByFileQuery, soundDetailQuery, toSound } from '../../server/utils/sounds'
 import { canManageSoundPack, listSoundPacksQuery, toSoundPack } from '../../server/utils/sound-collections'
 
 afterEach(() => {
@@ -25,6 +25,9 @@ const soundRow = (changes: Record<string, unknown> = {}) => ({
 const packRow = (changes: Record<string, unknown> = {}) => ({
   id: UUID3, name: 'Juegos de hoy', createdBy: 'u1', createdAt: created, updatedAt: created, authorName: 'Ana', authorStatus: 'active', soundIds: [UUID], ...changes,
 })
+
+/** Lo que responde el turno del archivo (`soundFileTurn`): la primera sentencia del lote del alta y del descarte. */
+const TURN = { rows: [{ '?column?': 1 }] }
 
 /** Las sentencias de `db.batch` del lote `index` (0 = el primero). */
 const batchSize = (fake: ReturnType<typeof installNitro>, index = 0) => (fake.db.batch.mock.calls[index]![0] as unknown[]).length
@@ -106,11 +109,44 @@ describe('GET /api/soundboard/sonidos', () => {
   })
 })
 
+describe('GET /api/soundboard/sonidos/:id', () => {
+  it('devuelve el sonido con los datos de su archivo, sin caché', async () => {
+    installNitro([[soundRow({ sizeBytes: 180_000_000, mimeType: 'audio/mpeg', fileName: 'Prédica.mp3', durationMs: 5_400_000 })]])
+    const handler = await loadHandler('api/soundboard/sonidos/[id]/index.get.ts')
+    const event = makeEvent({ params: { id: UUID } })
+    expect(await handler(event)).toEqual({
+      id: UUID, name: 'Aplausos', category: 'Juegos', fileId: UUID2, extension: 'mp3', durationMs: 5_400_000,
+      author: { userId: 'u1', name: 'Ana', active: true }, isFavorite: true, createdAt: created.toISOString(),
+      sizeBytes: 180_000_000, mimeType: 'audio/mpeg', fileName: 'Prédica.mp3',
+    })
+    expect(event.node.res.getHeader('Cache-Control')).toBe('no-store')
+    await expectGuarded(handler, { params: { id: UUID } })
+  })
+
+  it('la consulta une el archivo visible y el favorito de quien pide', () => {
+    installNitro([], { useDb: () => new QueryBuilder() })
+    const query = soundDetailQuery(UUID, 'u7').toSQL()
+    expect(query.sql).toContain('inner join "files" on ("files"."id" = "sounds"."file_id" and ("files"."deleted_at" is null')
+    expect(query.sql).toContain('fav.user_id = $')
+    expect(query.sql).toContain('"sounds"."id" = $')
+    expect(query.params).toContain('u7')
+    expect(query.params).toContain(UUID)
+  })
+
+  it('404 si el sonido no existe, su audio está en la papelera o el id no es válido', async () => {
+    installNitro([[]])
+    const handler = await loadHandler('api/soundboard/sonidos/[id]/index.get.ts')
+    const error = await expectStatus(Promise.resolve(handler(makeEvent({ params: { id: UUID } }))), 404)
+    expect(error.message).toBe(SOUNDBOARD_MESSAGES.soundNotFound)
+    await expectStatus(Promise.resolve(handler(makeEvent({ params: { id: 'no-es-uuid' } }))), 404)
+  })
+})
+
 describe('POST /api/soundboard/sonidos', () => {
   const body = (changes: Record<string, unknown> = {}) => ({ fileId: UUID2, name: ' Aplausos ', category: 'juegos', durationMs: 4200, ...changes })
 
   it('registra con la escritura de la categoría que ya existe (201) y comprueba todo en la misma sentencia', async () => {
-    const fake = installNitro([[{ category: 'Comedia' }, { category: 'Juegos' }], { rows: [{ id: UUID, created_at: created, extension: 'mp3' }] }])
+    const fake = installNitro([[{ category: 'Comedia' }, { category: 'Juegos' }], TURN, { rows: [{ id: UUID, created_at: created, extension: 'mp3' }] }])
     const handler = await loadHandler('api/soundboard/sonidos/index.post.ts')
     const event = makeEvent({ body: body() })
     expect(await handler(event)).toEqual({
@@ -118,7 +154,14 @@ describe('POST /api/soundboard/sonidos', () => {
       author: { userId: 'u1', name: 'Ana', active: true }, isFavorite: false, createdAt: created.toISOString(),
     })
     expect(event.node.res.statusCode).toBe(201)
-    const insert = sqlText(fake.db.execute.mock.calls[0]![0])
+    // El turno del archivo va primero y en la misma transacción (un `db.batch`) que el alta.
+    expect(fake.db.batch).toHaveBeenCalledTimes(1)
+    expect(batchSize(fake)).toBe(2)
+    const turn = sqlText(fake.db.execute.mock.calls[0]![0])
+    expect(turn).toContain('SELECT 1 FROM files WHERE id = $1::uuid FOR NO KEY UPDATE')
+    expect(turn).toContain(UUID2)
+    const insert = sqlText(fake.db.execute.mock.calls[1]![0])
+    expect(insert).not.toContain('FOR NO KEY UPDATE')
     for (const piece of [
       'f.upload_status = \'ready\' AND f.deleted_at IS NULL',
       'f.category = \'audio\' AND f.size_bytes <=',
@@ -130,8 +173,24 @@ describe('POST /api/soundboard/sonidos', () => {
     expect(insert).toContain(String(SOUND_MAX_COUNT))
   })
 
+  it('el tope de tamaño depende de la duración informada: 10 MB para un efecto (se decodifica entero), 250 MB para uno largo', async () => {
+    const handler = await loadHandler('api/soundboard/sonidos/index.post.ts')
+    const params = async (durationMs: number) => {
+      const fake = installNitro([[], TURN, { rows: [{ id: UUID, created_at: created, extension: 'mp3' }] }])
+      await handler(makeEvent({ body: body({ durationMs }) }))
+      const text = sqlText(fake.db.execute.mock.calls[1]![0])
+      return JSON.parse(text.slice(text.lastIndexOf(' [') + 1)) as unknown[]
+    }
+    const short = await params(30_000)
+    expect(short).toContain(SOUND_INSTANT_MAX_BYTES)
+    expect(short).not.toContain(SOUND_MAX_BYTES)
+    const long = await params(30_001)
+    expect(long).toContain(SOUND_MAX_BYTES)
+    expect(long).not.toContain(SOUND_INSTANT_MAX_BYTES)
+  })
+
   it('409 sound_invalid si el archivo no sirve (ajeno, fuera de la carpeta, no listo, no audio o ya usado)', async () => {
-    installNitro([[], { rows: [] }, { rows: [{ count: 3 }] }])
+    installNitro([[], TURN, { rows: [] }, [], { rows: [{ count: 3 }] }])
     const handler = await loadHandler('api/soundboard/sonidos/index.post.ts')
     const error = await expectStatus(Promise.resolve(handler(makeEvent({ body: body() }))), 409)
     expect(error.data).toEqual({ code: 'sound_invalid' })
@@ -139,20 +198,84 @@ describe('POST /api/soundboard/sonidos', () => {
   })
 
   it('409 soundboard_full con el equipo en el tope', async () => {
-    installNitro([[], { rows: [] }, { rows: [{ count: String(SOUND_MAX_COUNT) }] }])
+    installNitro([[], TURN, { rows: [] }, [], { rows: [{ count: String(SOUND_MAX_COUNT) }] }])
     const handler = await loadHandler('api/soundboard/sonidos/index.post.ts')
     const error = await expectStatus(Promise.resolve(handler(makeEvent({ body: body() }))), 409)
     expect(error.data).toEqual({ code: 'soundboard_full' })
   })
 
+  it('repetir el alta del mismo archivo (la primera respuesta se perdió) devuelve el sonido ya guardado, sin error ni otra fila, aun con el panel lleno', async () => {
+    // El `INSERT` no escribe (`ON CONFLICT (file_id) DO NOTHING`); la lectura siguiente encuentra el sonido propio.
+    const saved = soundRow({ name: 'Aplausos', category: 'Juegos', isFavorite: false })
+    const fake = installNitro([[{ category: 'Juegos' }], TURN, { rows: [] }, [saved]])
+    const handler = await loadHandler('api/soundboard/sonidos/index.post.ts')
+    const event = makeEvent({ body: body({ name: 'Otro nombre' }) })
+    expect(await handler(event)).toEqual({
+      id: UUID, name: 'Aplausos', category: 'Juegos', fileId: UUID2, extension: 'mp3', durationMs: 4200,
+      author: { userId: 'u1', name: 'Ana', active: true }, isFavorite: false, createdAt: created.toISOString(),
+    })
+    expect(event.node.res.statusCode).toBe(201)
+    // Solo el turno del archivo y el alta, en un lote: no llegó a contar el tope ni escribió otra cosa.
+    expect(fake.db.execute).toHaveBeenCalledTimes(2)
+    expect(fake.db.batch).toHaveBeenCalledTimes(1)
+  })
+
+  it('la lectura del alta repetida solo acepta un sonido visible de quien llama con ese archivo', () => {
+    installNitro([], { useDb: () => new QueryBuilder() })
+    const query = ownSoundByFileQuery(UUID2, 'u7').toSQL()
+    expect(query.sql).toContain('inner join "files" on ("files"."id" = "sounds"."file_id" and ("files"."deleted_at" is null and "files"."upload_status" = $')
+    expect(query.sql).toContain('where ("sounds"."file_id" = $')
+    expect(query.sql).toContain('"sounds"."created_by" = $')
+    expect(query.params).toEqual(expect.arrayContaining([UUID2, 'u7']))
+  })
+
   it('422 con nombre o categoría vacíos o largos, sin tocar la base', async () => {
     const fake = installNitro()
     const handler = await loadHandler('api/soundboard/sonidos/index.post.ts')
-    for (const changes of [{ name: '' }, { category: '  ' }, { name: 'a'.repeat(61) }, { category: 'b'.repeat(41) }, { durationMs: 30_001 }, { fileId: 'x' }]) {
+    for (const changes of [{ name: '' }, { category: '  ' }, { name: 'a'.repeat(61) }, { category: 'b'.repeat(41) }, { durationMs: 7_200_001 }, { durationMs: 0 }, { fileId: 'x' }]) {
       await expectStatus(Promise.resolve(handler(makeEvent({ body: body(changes) }))), 422)
     }
     expect(fake.calls).toHaveLength(0)
     await expectGuarded(handler, { body: body() })
+  })
+})
+
+describe('POST /api/soundboard/sonidos/descartar', () => {
+  it('manda a la papelera el audio propio solo si ningún sonido lo usa, en una sentencia tras el turno del archivo, y registra la actividad', async () => {
+    const fake = installNitro([TURN, { rows: [{ trashed: 1, registered: false }] }])
+    const handler = await loadHandler('api/soundboard/sonidos/descartar.post.ts')
+    expect(await handler(makeEvent({ body: { fileId: UUID2 } }))).toEqual({ discarded: true, registered: false })
+    // El mismo turno que el alta, primero y en la misma transacción.
+    expect(fake.db.batch).toHaveBeenCalledTimes(1)
+    expect(batchSize(fake)).toBe(2)
+    const turn = sqlText(fake.db.execute.mock.calls[0]![0])
+    expect(turn).toContain('SELECT 1 FROM files WHERE id = $1::uuid FOR NO KEY UPDATE')
+    expect(turn).toContain(UUID2)
+    const statement = sqlText(fake.db.execute.mock.calls[1]![0])
+    for (const piece of [
+      'UPDATE files SET deleted_at = now()',
+      'trash_root_id = id',
+      'deleted_at IS NULL AND upload_status = \'ready\' AND uploaded_by = $',
+      'AND NOT EXISTS (SELECT 1 FROM sounds s WHERE s.file_id = files.id)',
+      '\'file.trash\', \'file\', trashed.id::text, trashed.name FROM trashed',
+    ]) expect(statement).toContain(piece)
+  })
+
+  it('un archivo que ya es sonido (el alta sí se guardó) se conserva y lo dice', async () => {
+    installNitro([TURN, { rows: [{ trashed: 0, registered: true }] }])
+    const handler = await loadHandler('api/soundboard/sonidos/descartar.post.ts')
+    expect(await handler(makeEvent({ body: { fileId: UUID2 } }))).toEqual({ discarded: false, registered: true })
+  })
+
+  it('un archivo ajeno, inexistente o ya en la papelera no cambia nada; 422 sin un id válido', async () => {
+    const fake = installNitro([TURN, { rows: [{ trashed: '0', registered: false }] }, TURN, { rows: [] }])
+    const handler = await loadHandler('api/soundboard/sonidos/descartar.post.ts')
+    expect(await handler(makeEvent({ auth: otherEditor, body: { fileId: UUID2 } }))).toEqual({ discarded: false, registered: false })
+    expect(await handler(makeEvent({ body: { fileId: UUID2 } }))).toEqual({ discarded: false, registered: false })
+    await expectStatus(Promise.resolve(handler(makeEvent({ body: { fileId: 'x' } }))), 422)
+    await expectStatus(Promise.resolve(handler(makeEvent({ body: {} }))), 422)
+    expect(fake.db.execute).toHaveBeenCalledTimes(4)
+    await expectGuarded(handler, { body: { fileId: UUID2 } })
   })
 })
 

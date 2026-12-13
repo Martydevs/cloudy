@@ -31,6 +31,24 @@ export function readEnvFile(appEnv: AppEnv, root = process.cwd()): Record<string
 }
 
 /**
+ * Como `readEnvFile`, pero un archivo que no existe devuelve `null`. No se pregunta antes con `existsSync`, que
+ * responde «no existe» también cuando el archivo está y no se puede leer (permisos): cualquier otro fallo lanza,
+ * con el nombre del archivo y el código del error y nada más (ni ruta, ni causa, ni contenido).
+ */
+export function readEnvFileIfPresent(appEnv: AppEnv, root = process.cwd()): Record<string, string> | null {
+  let content: Buffer
+  try {
+    content = readFileSync(resolve(root, ENV_FILES[appEnv]))
+  }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code
+    if (code === 'ENOENT') return null
+    throw new Error(`No se pudo leer ${ENV_FILES[appEnv]} (${typeof code === 'string' ? code : 'error desconocido'}).`)
+  }
+  return parse(content)
+}
+
+/**
  * Carga el archivo del entorno en `process.env` y **gana** a lo que ya hubiera: Bun carga solo
  * `.env` y `.env.development` al arrancar, y `APP_ENV=test` no puede terminar usando la rama de
  * desarrollo. Si el archivo no existe (CI, Vercel), se usan las variables reales del entorno.

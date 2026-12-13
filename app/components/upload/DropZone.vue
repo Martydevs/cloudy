@@ -68,7 +68,7 @@ const cameraOpen = ref(false)
       </button>
     </div>
     <p :id="hintId" class="text-sm text-base-content/70">
-      {{ imagesOnly ? 'Solo imágenes. Máximo 100 MB por archivo.' : 'Imágenes, audio, video, presentaciones y documentos. Máximo 100 MB por archivo.' }}
+      {{ imagesOnly ? 'Solo imágenes. Máximo 100 MB por archivo.' : 'Imágenes, audio, video, presentaciones y documentos. Máximo 100 MB por archivo (audio, hasta 250 MB).' }}
     </p>
     <label :for="inputId" class="sr-only">Elegir archivos</label>
     <input

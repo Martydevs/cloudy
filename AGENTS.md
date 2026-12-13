@@ -12,7 +12,7 @@ configuration must point here instead of copying these rules.
 users and roles (admin / editor), YouTube downloads and playlists, Canciones (Letras.com lyrics turned into `.pptx` slides) and
 Peticiones (approved guest prayer-request photos whose text a model reads, an editor corrects and verifies, and an OpenRouter preset
 then draws onto a template; editors can also add a request themselves from the page, approved on upload) and Calendario (the team's work days:
-admins schedule them with time ranges, members and attached material; each time range is a shift with its own status, which only the people assigned to the day change, and finishing a shift needs a photo that is kept in a drive folder; every dashboard page shows the day that is in progress) and Soundboard (`/soundboard`: sound effects that play instantly during activities, grouped by category, with personal favorites, global play / pause / stop and volume, and team sound packs that admins attach to a work day; the audio is a normal drive file). How each area behaves in detail, and the decisions that shaped it, are recorded in "Known gotchas" below.
+admins schedule them with time ranges, members and attached material; each time range is a shift with its own status, which only the people assigned to the day change, and finishing a shift needs a photo that is kept in a drive folder; every dashboard page shows the day that is in progress) and Soundboard (`/soundboard`: sound effects that play instantly during activities, grouped by category, with personal favorites, global play / pause / stop and volume, and team sound packs that admins attach to a work day; the audio is a normal drive file; sounds longer than 30 s, up to 2 h, are streamed in their own page `/soundboard/<id>`). Media keeps playing across dashboard navigation (YouTube, drive audio/video, long sounds and short effects) and a playback tray (`MediaTray`) shows its controls on the other pages; see "Continuous playback" in Known gotchas. How each area behaves in detail, and the decisions that shaped it, are recorded in "Known gotchas" below.
 The old background image-text extraction (`files.text_*`) was removed (migration `0011`); Peticiones reads photos on demand into its own table.
 
 ## Stack
@@ -46,6 +46,7 @@ bun run test:unit        # test/unit — pure logic
 bun run test:nuxt        # test/nuxt — components (happy-dom, loads .env.test)
 bun run test:e2e         # test/e2e — real browser against the test branch (.env.test)
 bun run test:coverage    # unit + nuxt with coverage thresholds
+bun run test:db          # test/db — regressions that need a real PostgreSQL; skipped unless CLOUDY_DB_TEST_URL is a disposable migrated database
 bun run db:generate      # new Drizzle migration from server/db/schema.ts
 bun run db:migrate       # development branch · db:migrate:test · db:migrate:prod
 bun run storage:setup    # bucket CORS, development · storage:setup:test · storage:setup:prod
@@ -229,7 +230,7 @@ Never print or commit their values.
   creates them, polls every 2.5 s and chains batches of `YOUTUBE_MAX_BATCH` one at a time (`useYoutubeDownloads`). The tray
   survives navigation but not a reload. The service (`cloudy-api`, on Railway) can be asleep, restarting or redeploying: `/api/youtube/health` wakes it and the banner retries
   every 5 s. The player is YouTube's official embed (`youtube-nocookie.com/embed/<id>`, `YoutubePlayer`): a thumbnail until Play,
-  then the iframe (no 720p copy, no cloudy-api job; `preconnect` on hover/focus). The external player window is a Cloudy page
+  then the app-wide iframe of `useYoutubePlayback` (no 720p copy, no cloudy-api job; `preconnect` on hover/focus; see "Continuous playback"). The external player window is a Cloudy page
   (`/youtube/<id>/ventana`) that autoplays the same embed. Cloudy sets no CSP, so no `frame-src` is needed. E2E run against `test/e2e/setup/cloudy-api-stub.ts` (scenario video IDs
   such as `okShortVid1`, `privateVid1`, `tooLongVid1`, `lowResVid01`; `setCloudyStubState('asleep')`) and serve `i.ytimg.com`
   thumbnails from a fixture with `routeYoutubeThumbnails(page)` and the embed iframe from a local page with `routeYoutubeEmbed(page)`.
@@ -250,6 +251,29 @@ Never print or commit their values.
   several (selection or playlist) open `YoutubeDriveDialog` (checkboxes, all ticked) first. `startMany` queues them and they run **one at a time** (each file is
   buffered whole in the browser): the queue is driven by the `youtube-drive-imports` state itself (`pump`), not by module variables, so it can't leak between
   tests or stay stuck behind a hung import. Each import also has an `AbortController` (a module map, not state): API calls time out (`YOUTUBE_IMPORT_REQUEST_MS`), a download or upload with no progress for `YOUTUBE_IMPORT_STALL_MS` is aborted ("La conexión se quedó sin respuesta"), and the tray's **Cancelar** aborts a running import (or drops a queued one) so the queue keeps moving; the service job is always released. Progress lives in a "Guardar en el drive" section of `YoutubeDownloadTray` (the layout mounts the tray for downloads **or** imports).
+- YouTube → soundboard (change `youtube-soundboard-import`, browser only: no server, schema or env change): «Mover a soundboard» on `/youtube/<id>`
+  (`YoutubeVideoMeta`, disabled with the block reason when the video is not downloadable) opens `LazyYoutubeSoundboardDialog` (behind `v-if`, owned by the
+  page): name prefilled with the title cut to `SOUND_NAME_MAX`, category with a `<datalist>` from **one** `useApi()` GET of `/api/soundboard/sonidos` per
+  opening (`{ items }`; never the `soundboard-sounds` key), `soundUploadSchema`, and a full-board notice that disables confirming (a failed fetch skips
+  both). Nothing is requested until the person confirms. `useYoutubeSoundboardImport` then runs `queued → preparing → downloading → measuring → uploading →
+  saving → done | error`: an `mp3` job and the signed download through `app/utils/youtube-transfer.ts` (shared with «Guardar en el drive»: `prepareYoutubeJob`,
+  `downloadYoutubeFile`, `releaseYoutubeJob`, `withSignal`, `watchdog`, `TransferError` / `TransferCancelled`; each caller passes its own texts, and a failed
+  job creation carries the HTTP `status` so a 401/403 reads as the session, not the video), so the **100 MB** `MAX_FILE_SIZE` cap of browser transfers stays (not the
+  250 MB of audio uploads); then `measureAudioDuration` + `soundFileProblem` **before any upload** (unreadable or empty, over 2 h, or ≤ 30 s over 10 MB → nothing is
+  uploaded); then `POST /api/soundboard/carpeta`, `/api/uploads` with `withThumbnail: false`, the PUT, and `complete` with `source: { videoId, format: 'mp3' }` (the
+  `file.upload` activity says YouTube, not `'soundboard'`; `registerSound` does not look at the source); then `POST /api/soundboard/sonidos`. The stage is `saving` as
+  soon as the PUT ends, and from there «Cancelar» is not offered. State lives in `useState('youtube-soundboard-imports')` by video id (one import per video; a second
+  `start` returns `false`), `AbortController`s and the uploaded-but-unregistered `{ fileId, durationMs }` in module maps, and its own one-at-a-time `pump`,
+  independent of the drive queue. **Registration follows the Soundboard rules**: a coded 409 (`sound_invalid`, `soundboard_full`) discards the audio at once and
+  «Reintentar» repeats the whole import (`retry: 'all'`); a code-less failure (network, timeout, 5xx) keeps the file and «Reintentar» **only registers again**
+  (`retry: 'register'`, no new job or PUT; the server is idempotent); «Descartar» always goes through `POST /api/soundboard/sonidos/descartar` and, on
+  `registered: true`, keeps the sound and toasts `keptAfterAll`; never `DELETE /api/files/:id`. A 401/403 ends with `messages.common.sessionChanged` and no retry.
+  A `beforeunload` listener (module-level, synced on every state write) is on only while an import is active. Progress shows in the dialog, in a status line of
+  `YoutubeVideoMeta` and in a «Mover a soundboard» section of `YoutubeDownloadTray` (`YoutubeSoundboardImportRow`; `AppShell` mounts the tray for downloads, drive
+  imports **or** soundboard imports). Reopening the dialog on a finished import dismisses it and shows the form again. The success toast is also painted inside the
+  open dialog, so e2e scope the result to `[data-view="progress"]`. E2E stub ids (`SOUNDBOARD_IMPORT_VIDEOS` in `test/e2e/setup/constants.ts`): `longAudVid1` (40 s MP3),
+  `badAudVid01` (not an audio), `bigAudVid01` (announces 150 MB); `botCheckVd1` fails on the probe, so the page never shows the action: use `itemBotChk1`.
+  `YT_SOUND_SHOTS=1` saves screenshots.
 - Multi-select (Archivos, Usuarios): selection is a `string[]` of ids (`v-model:selected` on `FileGrid`/`FileList`; a local ref in
   `usuarios.vue`) that is pruned to what is on screen and cleared when the folder, search, type filter or page changes. Checkboxes
   are always visible inside a `size-11` label with an `aria-label` naming the item. Their look is the theme default, taken from the
@@ -258,8 +282,8 @@ Never print or commit their values.
   (`bg-base-100/80`) or per-use `bg-*` overrides. A selectable **card** marks its selected state with `border-primary ring-2 ring-primary`
   (rows use `bg-primary/10`; a pending account keeps its warning border or row tint), never with a border colour alone (hover/focus already use `border-primary`). The fixed bar is `ui/SelectionBar.vue` (count in
   `role="status"`, "Limpiar"); `FilesSelectionBar` and `UsersSelectionBar` only add their actions. Every selection
-  bar (this one, `YoutubeSelectionBar`, `SongSelectionBar`, `PrayerSelectionBar`) sits above the floating navigation bar and **both** trays, which can be open on any dashboard page:
-  `bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+0.5rem)]` below `lg` (the Canciones tray stacks on the YouTube one, `z-40`
+  bar (this one, `YoutubeSelectionBar`, `SongSelectionBar`, `PrayerSelectionBar`) sits above the floating navigation bar and **the three** trays, which can be open on any dashboard page:
+  `bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+var(--audio-tray-h,0px)+0.5rem)]` below `lg` (the Canciones tray stacks on the YouTube one and the playback tray `MediaTray` on both, `z-40`
   over the bar's `z-30`), then `lg:bottom-4 lg:right-[26rem]` beside them (see "Mobile navigation" below for the whole stack); write the full class literal (Tailwind only sees whole names).
   While something is selected the page gets bottom padding at least as tall as its bar: `pb-40 sm:pb-24` in Archivos, `pb-56 sm:pb-24`
   in Usuarios (three stacked actions, ~208 px at 360 px); the layout adds the trays' height on top. Bulk endpoints never fail the whole request for one
@@ -319,12 +343,15 @@ Never print or commit their values.
   Limit: 60 generations per hour per person (`peticiones-img:<userId>`).
   **Review before generating**: «Generar imágenes» on `PrayerSelectionBar` creates nothing: it opens `LazyPrayerReviewDialog` (behind `v-if`, so the route's JS
   budget is untouched) with the selected requests in image order. `usePrayerReview` (state in `useState('prayer-review')` by file id, one `AbortController` per
-  opening in a module variable) does **one** `GET /api/peticiones/transcripciones?ids=…` (1–40) and then reads the photos with no stored transcript **one at a time,
-  in image order** (`POST …/transcripciones/:fileId/lectura { force? }`); closing the dialog stops reading. Per card: `waiting` | `reading` | `draft` | `verified` |
+  opening in a module variable) does **one** `GET /api/peticiones/transcripciones?ids=…` (1–40) and then reads the photos with no stored transcript **up to
+  `PRAYER_TRANSCRIPT_CONCURRENCY` (4) at a time, started in image order** (`POST …/transcripciones/:fileId/lectura { force? }`; change
+  `peticiones-lectura-paralela`, browser only, no server change): a slot belongs to the HTTP request (a module `inFlight` set, replaced on each opening),
+  not to the card, so «Escribir a mano» on a card being read frees nothing until its call ends, and `reload()` never starts a second call for an id still
+  in flight; each read's `finally` frees its slot and pumps again; completion order is arbitrary. Closing the dialog aborts every read in flight. Per card: `waiting` | `reading` | `draft` | `verified` |
   `empty` (the model found no text) | `failed`. «Guardar y verificar» and the «Verificada» checkbox go through `PATCH …/transcripciones/:fileId { text, verified }`
   (ticking the box on a card with unsaved edits saves what is on screen); «Escribir a mano» only changes the card (the row is created on save); «Volver a leer»
-  confirms and reads with `force`. `quota_exceeded` / `not_configured` stop the reads for every remaining photo (banner «avisa a un administrador», hand-writing still
-  works); `unreadable_image` (a HEIC with no JPEG copy) offers hand-writing or «Quitar de la selección». The dialog's own **Generar imágenes** is disabled, with the
+  confirms and reads with `force`. `quota_exceeded` / `not_configured` stop the reads for every photo not yet started (reads already in flight finish and keep
+  their result, so up to 4 calls can be sent before the error is seen; banner «avisa a un administrador», hand-writing still works); `unreadable_image` (a HEIC with no JPEG copy) offers hand-writing or «Quitar de la selección». The dialog's own **Generar imágenes** is disabled, with the
   reason in a live region, until every card is verified and nothing is unsaved; only then the page creates the generation (below). Dirty text asks through `useConfirm`
   before switching card or closing. The text box takes most of the space: the active photo is hidden until «Ver imagen» (one choice for the whole dialog; `inert`
   while hidden). Transcripts live in **`prayer_transcripts`** (migration `0014`: one row per `files.id`, `ON DELETE CASCADE`, so purging the photo
@@ -478,22 +505,51 @@ Never print or commit their values.
   ~28 px of exposed width per avatar (accepted: the list's 44 px rows also remove). The form keeps the fetch and its loading/error states.
   In component tests `mountSuspended` navigates to `/` unless given
   `route`, and a form left mounted with changes keeps its guard: always `unmount()`.
-- Soundboard (`/soundboard`, change `soundboard`, migration `0019`): `sounds` (name 1–60, category 1–40, `file_id` UNIQUE → `files`
-  `ON DELETE CASCADE`, `duration_ms` 1–30 000 reported by the browser and used only for display), `sound_favorites` (PK `(user_id, sound_id)`),
+- Soundboard (`/soundboard`, change `soundboard`, migrations `0019` and `0020`): `sounds` (name 1–60, category 1–40, `file_id` UNIQUE → `files`
+  `ON DELETE CASCADE`, `duration_ms` 1–7 200 000 (2 h; CHECK widened by `0020`) reported by the browser and used for display and to tell a «largo»), `sound_favorites` (PK `(user_id, sound_id)`),
   `sound_collections` (packs, name 1–60) + `sound_collection_items` (PK `(collection_id, sound_id)`, both FKs cascade). **The audio is a normal drive
   file** in a root folder «Soundboard» found by `folders.system_key = 'soundboard'` (partial unique index over live folders; `ensureSoundboardFolder`,
   `POST /api/soundboard/carpeta`, creates it on first use or when the old one is in the trash, ` (2)` on a taken name). Upload = the normal flow
   (`/api/uploads` → PUT → `complete` with `source: 'soundboard'`, which tags the `file.upload` activity, no new enum value) and then
-  `POST /api/soundboard/sonidos`: `registerSound` checks in **one `INSERT … SELECT`** that the file is ready, `category = 'audio'`, ≤ 5 MB, in the
+  `POST /api/soundboard/sonidos`: `registerSound` checks in **one `INSERT … SELECT`** that the file is ready, `category = 'audio'`, ≤ `SOUND_MAX_BYTES` (250 MB; ≤ `SOUND_INSTANT_MAX_BYTES` = 10 MB when the reported duration is up to 30 s, because the browser reports the duration and an effect is decoded whole on every device; `soundFileProblem` says `instantSize` first), in the
   current Soundboard folder, uploaded by the caller, not already a sound, and that the team has < `SOUND_MAX_COUNT` (300) visible sounds; nothing
   written → one count tells **409 `soundboard_full`** from **409 `sound_invalid`**. The category reuses the stored spelling of one with the same
-  `categoryKey` (case and accents ignored; `shared/validation/soundboard.ts`). `SoundUploadDialog` (lazy) checks type, 5 MB and 30 s in the browser
-  (`measureAudioDuration`, `app/utils/audio-duration.ts`), retries a failed registration **without re-uploading**, and trashes the uploaded audio when
-  the person cancels or the server answers one of those 409s. **Deleting = trashing the drive file**: `POST /api/soundboard/sonidos/papelera`
+  `categoryKey` (case and accents ignored; `shared/validation/soundboard.ts`). `SoundUploadDialog` (lazy) takes a **batch** of up to
+  `SOUND_UPLOAD_BATCH_MAX` (20) audios, one `SoundUploadRow` each (own name, category, checks, progress, result). The batch state and the upload
+  live in `useSoundBatchUpload`; a row only renders its item, and its Regle form edits `item.fields` in place. It checks type, 250 MB and 2 h in the
+  browser (`measureAudioDuration`, `app/utils/audio-duration.ts`, at most `SOUND_MEASURE_CONCURRENCY` reads at a time) and uploads up to
+  `SOUND_UPLOAD_CONCURRENCY` (3) rows at a time, with one `carpeta` request per send, but **registers them one at a time** (`registerSound` reads the
+  count and the existing categories before inserting: two at once could pass 300 or store «juegos» next to «Juegos»); a slot frees after its row
+  registers, so a full board is known before another upload starts. The cards sit in a grid (1 / `sm:2` / `lg:3` columns, dialog up to `max-w-5xl`, category
+  help shown once above it); each card's header has a fixed height (file name on one line with `truncate` + `title`, the size line always present,
+  the remove button's slot kept with `invisible` once saved) so the fields line up across a row, and a saved card gets `border-primary`. Cards whose
+  category the person has not typed (`categoryEdited`) copy the first card's category, also when added later; never while sending or once saved.
+  A failed row never stops the others, except `soundboard_full`, which stops the batch so the remaining audios are not uploaded only to be
+  trashed. A row retries a failed registration **without re-uploading**, and its uploaded audio is discarded when the row is removed, the dialog is
+  closed, the page is left or the server answers one of those 409s. **A lost registration response is not a failed registration** (the server may have
+  saved it), so the browser never deletes that file itself: `registerSound` is idempotent for the caller (registering again a file that is already their
+  sound answers with that sound, before the 300 count) and every cleanup goes through `POST /api/soundboard/sonidos/descartar { fileId }`
+  (`discardSoundUpload`: one statement that trashes the file only if the caller uploaded it and no sound uses it, and answers `{ discarded, registered }`);
+  on `registered` the dialog toasts «… sí se había guardado» and refetches the list (`refreshNuxtData(SOUNDS_KEY)`). Never call `DELETE /api/files/:id` from the
+  upload flow. **Registering and discarding the same file take turns**: both run `soundFileTurn` (`SELECT 1 FROM files WHERE id = … FOR NO KEY UPDATE`) as the
+  **first statement of the same `db.batch`** as the statement that decides. An `EXISTS` in each statement is not mutual exclusion (both passed at once and left a
+  registered sound with its audio in the trash), and the lock must not move into the deciding statement: a statement that waits for a lock keeps the snapshot it
+  took before waiting; the next statement of a `READ COMMITTED` transaction takes a new one. The lock is the file's row, so other files never wait.
+  `test/db/soundboard-upload-race.spec.ts` (`bun run test:db`) runs both orderings on two real sessions behind a barrier transaction; it needs
+  `CLOUDY_DB_TEST_URL` (a disposable migrated database; it refuses the app's three env files' databases and the process's own `NUXT_DATABASE_URL`, pooled or direct, checked in `test/db/target.ts` before any connection and covered offline by `test/unit/db-test-target.spec.ts`; a missing env file is skipped, but one that exists and cannot be read stops the run (`readEnvFileIfPresent` in `scripts/env.ts`), because an unknown protected database cannot be ruled out; it deletes nothing and leaves rows tagged `race-<run>`). Stopping a send (cancel, leaving, or a full board) also releases rows still waiting for their audio to be read, the folder or the ticket
+  (`SubmitControl`: `halted()` is rechecked after every wait, so no PUT starts on a stopped send; the folder and ticket requests are awaited through
+  `unlessStopped`, so the row is released **while the request is still pending**: a late folder asks for no ticket, a late ticket releases its reservation once,
+  also when it arrives during the next send); a full board does not abort PUTs already running. A row
+  removed while its duration read is queued never opens an `<audio>`; an unreadable file found during a send focuses its file error (`file-error`), not a field. Each success toasts; the page gets a send's new sounds **together** when the send ends
+  (`uploaded: Sound[]` → `useSounds().added(sounds)`, one list update and one refetch), and the dialog closes once every row is saved (a failed or
+  unsendable row keeps it open). While a send runs the dialog cannot be closed, but its «Cerrar» button becomes **«Cancelar subida»** (`cancel()`): no further row starts, PUTs in
+  progress are aborted (reservation released, row back to ready) and an audio that already arrived finishes being saved; leaving the page aborts the PUTs too. A row shows a circular indicator at its bottom right while it is read or saved (spinner) or uploaded (`radial-progress` with the %). **Deleting = trashing the drive file**: `POST /api/soundboard/sonidos/papelera`
   (≤ 100 ids, author or `sounds.moderate` = admin, `trashFileOps` in one `db.batch`, `{ trashed, skipped }`); every read joins `files` visible, so a
   trashed sound disappears from the grid, favorites, packs and the calendar and comes back when the file is restored from Papelera; the purge removes
-  the rows by cascade (no cron step, no code that hard-deletes sounds). Favorites: `PUT`/`DELETE …/sonidos/:id/favorito`, idempotent, `isFavorite` by
-  `EXISTS` for the caller only. Packs mirror song collections (`server/utils/sound-collections.ts`): any member creates and adds/removes sounds, author
+  the rows by cascade (no cron step, no code that hard-deletes sounds). The board holds 300 sounds and both id lists cap at 100: `useSounds().trash` sends
+  batches of `SOUND_TRASH_MAX` after one confirmation and sums the result, and `SoundPackDialog` explains the limit instead of sending more than
+  `SOUND_PACK_MAX_SOUNDS`. Favorites: `PUT`/`DELETE …/sonidos/:id/favorito`, idempotent, `isFavorite` by
+  `EXISTS` for the caller only; the browser writes them one at a time per sound (`favoriteWrites`), so quick taps cannot be stored out of order. Writes and the overlay belong to the **session** that tapped (`favoriteWrites` is keyed by `useMe().sessionEpoch` + sound, the overlay state is `{ owner: <epoch>, shown }`; never compare user ids, the same person signing back in is another session): a write that returns after its session ended (sign-out, another account, or the same account signing back in on the same tab) sends nothing more, toasts nothing and never touches the new session's list or overlay; if its request had been saved and there is a session, it refetches the list once (`refreshNuxtData(SOUNDS_KEY)`), because that list may have been loaded before the save. The star on screen while a write is pending is an overlay (`useState(FAVORITE_OVERRIDES_KEY)`, applied in `useSounds().sounds`), not a patch of the `useFetch` data: a list refresh replaces that data and may carry the value from before the write. When the write ends, the stored value is written into the list and the overlay dropped; if a list request is in flight then (it started before the write ended), that waits for it first. No extra refresh within a session. Packs mirror song collections (`server/utils/sound-collections.ts`): any member creates and adds/removes sounds, author
   or admin renames/deletes (403 otherwise; the UI hides the actions), `GET /api/soundboard/packs` returns each pack's visible `soundIds` (JSON, ≤ 100,
   `SOUND_PACK_MAX_SOUNDS` → 409 `pack_full`) so `?pack=<id>` filters in the browser. The list (`GET /api/soundboard/sonidos`) is **one unpaginated
   query** (≤ 300 rows) fetched with the SSR (`useFetch` key `soundboard-sounds`); chips («Todos», «Favoritos», categories), `?buscar=` and `?pack=` filter
@@ -502,14 +558,19 @@ Never print or commit their values.
   endpoints under `server/api/soundboard/` never touch drizzle (`architecture.spec.ts`). **Playback**: `app/utils/sound-engine.ts` is the **only** importer of
   `howler` (dynamic `import()`, `architecture.spec.ts`); one `Howl` per sound (`html5: false`, Web Audio, `src` = `/api/files/<fileId>/content`, the 302
   that the XHR follows to the bucket, `format` from the extension) and one instance per sound (the card toggles play / pause; sounds overlap).
-  `useSoundPlayer` keeps UI state in `useState('soundboard-player')` and the handles in a module map; the page owns it (`{ owner: true }`: leaving the page
-  stops and unloads everything). Preload after `onNuxtReady`: favorites, then the open pack, then what is visible, up to `SOUND_PRELOAD_BUDGET_MS`
-  (180 s of audio, about 10 MB decoded per 30 s); the rest loads on the first tap (card shows «Cargando», a second tap cancels). Progress is read with
-  `useRafFn` only while something plays. `SoundGlobalBar` is a compact bar in the header's top-right corner from `lg` (pinned `fixed` at the top centre of the content column once its header anchor scrolls under the top bar; `useIntersectionObserver`) and docked at the bottom above the floating bar below `lg` (publishes `--mobile-dock-h`, see Mobile navigation), with no visible title (region «Reproducción global»): Pause / Resume, Stop, volume, separator and «Subir sonido» (emits `upload`). Global Pause / Resume is **one** button: Pause while anything plays (remembers what it froze in
+  `useSoundPlayer` keeps UI state and the handles in the module (browser-only writes); it belongs to the app, not the page: leaving the board keeps
+  what plays or is paused (the tray shows it) and only unloads idle preloads (`releaseIdle`); `stopSoundEffects()` ends everything on sign-out. Preload after `onNuxtReady`: favorites, then the open pack, then what is visible, up to `SOUND_PRELOAD_BUDGET_MS`
+  (180 s of audio, about 10 MB decoded per 30 s); the rest loads on the first tap (card shows «Cargando», a second tap cancels). **howler does not start a download on `play()`** when `preload` is false
+  (it only queues it), so the engine keeps the pending play itself: `play()` on an unloaded `Howl` calls `load()` once (howler's `load()` would repeat a
+  download in progress) and plays on `onload`; a `stop()` before that just drops the pending play (howler's queue would play for an instant first). The
+  howler fake of `useSoundPlayer.spec.ts` mirrors this: `play()` alone never loads. Progress is read with
+  `useRafFn` only while something plays, and **only the active card reads it**: `SoundGrid` passes `positionOf` (the function) to each `SoundCard`, never
+  `positionOf(id)`, or one effect re-renders the 300-card grid on every frame; the card's `<progress>` drops daisyUI's `inline-size` transition for the same
+  reason (it animated layout on every frame). Measured in a production build with 300 cards and one effect playing: main thread busy 2009 → 228 ms per 4 s (91 idle); with the CPU throttled 4×, 55 → 192 frames in 4 s. `SoundGlobalBar` is a compact bar in the header's top-right corner from `lg` (pinned `fixed` at the top centre of the content column once its header anchor scrolls under the top bar; `useIntersectionObserver`) and docked at the bottom above the floating bar below `lg` (publishes `--mobile-dock-h`, see Mobile navigation), with no visible title (region «Reproducción global»): Pause / Resume, Stop, volume, separator and «Subir sonido» (emits `upload`). Global Pause / Resume is **one** button: Pause while anything plays (remembers what it froze in
   `pausedByGlobal`), Resume otherwise (only that; disabled when there is nothing, with the reason «No hay sonidos sonando ni en pausa» as `sr-only`);
   Stop resets everything; the slider has no visible label (`aria-label` «Volumen global») and its percentage is an `aria-hidden` bubble over
   the thumb, shown only while dragging or with keyboard focus; the volume is `Howler.volume` stored in `useLocalStorage('soundboard-volume', 0.7,
-  { initOnMounted: true })`. A load error marks the card (retry unloads and loads again) and refreshes the list at most once per 5 s (the file may be
+  { initOnMounted: true })`. A load error marks the card (retry unloads and loads again) and refreshes the list at most once per 5 s, never after the page is left (the file may be
   in the trash). Cards are text only (no images); the icon tile tone comes from `categoryTone` (never `warning`/`error`), the waveform is decorative
   (`waveformBars(id)`), and the playing state is text + icon + colour. Selection uses `ui/SelectionBar` («Agregar a pack», «Quitar del pack» inside a
   pack, «Eliminar») and is pruned to what is visible. **Calendar link**: `work_day_materials.sound_collection_id` (cascade, per-day partial unique
@@ -518,6 +579,50 @@ Never print or commit their values.
   link) and «Abrir en el soundboard» goes to `/soundboard?pack=<id>`. Search: area `soundboard` (`sound`, `pack`), and «Global» also lists sounds
   (with the «Audio» tag) and packs (only with no tag) from the same full lists. Component tests mock `howler` with `vi.mock('howler', …)`; e2e
   (`test/e2e/soundboard.spec.ts`) upload `test/fixtures/files/audio.wav` and play it for real.
+  **Limits**: audio in the **whole drive** may weigh up to `MAX_AUDIO_FILE_SIZE` (250 MB) through `maxFileSizeFor(ext)` in `checkUploadFile` /
+  `uploadInput` (the 413 names the right cap); every other type keeps `MAX_FILE_SIZE` (100 MB), which YouTube and prayer imports keep using.
+  **Long sounds** (`isLongSound`: over `SOUND_INSTANT_MAX_MS` = 30 s) never go through howler (`preload` skips them, `toggle` ignores them): their card
+  shows «Largo» and its main button is the «Abrir reproductor de <name>» link; short cards get the same link (`lucide:headphones`) before the checkbox.
+  **Sound page** `/soundboard/<id>` (the sound's UUID; `app/pages/soundboard/[id].vue`, the board moved to `soundboard/index.vue`): `useSoundDetail`
+  → `GET /api/soundboard/sonidos/:id` (`getSound`, `SoundDetail` = `Sound` + `sizeBytes`, `mimeType`, `fileName`; 404 when gone; a non-UUID id is
+  never requested and shows the same «ya no está» state), `SoundLongPlayer` (play / pause, ±15 s, position `range` with `aria-valuetext` «m:ss de
+  h:mm:ss», own volume `useLocalStorage('soundboard-player-volume', 1)`), details and «Acciones» (Volver, Descargar = `content?download=1`, Agregar a
+  un pack = `LazySoundPackDialog`; there is no «Reproducir en segundo plano»: the tray appears by itself when the page is left). `formatSoundTime` reads `h:mm:ss` from one hour, and `formatSoundProgress` puts the elapsed time in the same format as the total («0:30:18 de 1:00:00»).
+  **Long-player engine** (`useLongPlayer`): a module singleton created in the browser on first play: one detached `new Audio()` plus a **detached
+  `effectScope(true)`** running `useMediaControls`, so playback survives page and layout changes (`AppShell` remounts between dashboard and calendar).
+  The track lives there too (never written on the server); Media Session (name, «Cloudy», play / pause / ±15 s / seek) and `stopAllMedia()` on
+  sign-out (`useAuthClient().signOut`) and on a lost session (`plugins/api-errors.ts`: 401, or 403 by account status; login and `/pendiente` have no tray) need no Nuxt context. That 401/403 handling only runs for the session that sent the request: `useMe()` keeps a session counter (`sessionEpoch`, `useState('me-epoch')`; it goes up on `clearMe()` and when `refreshMe()` returns another user id or none, never for the same user) and `$api` compares it with the value read before sending, so a late answer from a previous session still rejects for its caller but closes no player, clears no profile and redirects nobody (`test/nuxt/api-errors.spec.ts`). Actions call the element directly (`play()` inside the click, for iOS). Source =
+  `/api/files/<fileId>/content?stream=1`: presigned for 3 h and `Cache-Control: no-store` (the browser keeps the URL for `Range` requests; a reload
+  must get a new one). One automatic recovery per opening (reload, same position, resume), then the error with «Reintentar»; the position to resume is the engine's `pendingSeek`, applied by one `loadedmetadata` listener (never a `once` listener per load: a failed load would leave it for the next track). `pendingSeek` **survives a failed load**: recovery and «Reintentar» resume from it (`resumePoint`), not from the element's clock, which the new load already reset to 0. Until `loadedmetadata` of the current source the duration is the sound's stored one and a seek only moves `pendingSeek` (the previous track must not cap the new one). Every `load()` / `start()` takes a new `attempt` and a `play()` rejection of an older attempt is ignored. `playing` is the engine's own flag (the element's `playing` event), not `useMediaControls`' one, which is already true on `play`, so nothing says «Sonando» before audio is heard. Effects' global pause /
+  stop / volume never touch it. **Tray row** in `MediaTray` (`LazyMediaTray v-if` in `AppShell`: a track is loaded and its full player is not on screen; `SoundLongPlayer` registers its id in
+  `useLongPlayer().fullPlayerId` while mounted, because a detail page that answers 404 or 500 shows no controls and the tray must stay; after the retries ran
+  out it shows the whole message on its own line and a visible «Reintentar»): the **top** tray of the bottom stack (above the YouTube and Canciones trays; `lg:bottom-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+1rem)]`),
+  publishes `--audio-tray-h`, which the four selection bars and `<main>`'s padding add. Component tests stub `Audio` with `vi.stubGlobal` and call
+  `stopAllMedia()` in `afterEach`; e2e (`test/e2e/soundboard-player.spec.ts`, fixture `audio-largo.mp3`, 40 s) navigate client-side (a `goto`
+  reloads and cuts the audio).
+- Continuous playback (change `reproduccion-continua-bandejas`): media keeps playing across client-side navigation in the dashboard and
+  calendar layouts, and `MediaTray` (`app/components/media/`, rows from `useMediaTray`) shows controls for whatever plays or is paused
+  **outside its full controls**: the YouTube video (not on its page), the long track (not while its `SoundLongPlayer` / `DriveVideoPlayer`
+  is mounted) and each active short effect (not while the board is mounted: `useSoundPlayer().boardShown`). Presentation follows what is
+  **mounted**, never route events, so a cancelled navigation, a query-only change or a focus change switches nothing; there is no
+  action to "send" media to the tray. **Visible players never move in the DOM** (moving an `<iframe>` reloads it, removing a `<video>`
+  pauses it): `createMediaOverlay` (`app/utils/media-overlay.ts`) appends one fixed container to `<body>` (`z-10`, under the top bar,
+  trays, selection bars and dialogs), positions it over the page's placeholder every frame while anchored, and parks it offscreen at
+  480 × 270, `inert` and `aria-hidden`, otherwise. The anchored player's own controls are therefore last in the tab order (accepted).
+  **YouTube** (`useYoutubePlayback`): one iframe created by Play on `/youtube/<id>` (`enablejsapi=1&origin=`), controlled with the
+  embed's `postMessage` protocol in `app/utils/youtube-embed.ts` (no external script; only messages from that iframe's window and the
+  `youtube-nocookie.com` origin count). Status stays `loading` until the embed reports one; no answer in `YOUTUBE_READY_TIMEOUT_MS`
+  (15 s), or no state within `YOUTUBE_COMMAND_TIMEOUT_MS` (10 s) of a Play command or of the embed saying it is ready, → `unresponsive`
+  (tray says so, offers «Abrir» and close, no fake play/pause; a later state recovers it); `onError` → `error`. Starting another video
+  replaces it. The external window (`/youtube/<id>/ventana`, `autoplay`) keeps its own inline iframe. **Policy**: YouTube's developer
+  policies forbid background players (not displayed) and players under 200 × 200; the team chose the controls-only tray anyway
+  (recorded in the change's design). **Drive media**: `FilePreview` audio uses `SoundLongPlayer` and video uses `DriveVideoPlayer`, both
+  on `useLongPlayer` with `fileTrack(file)` (`kind`, `href` back to `/archivos/ver/<id>`); a video track gets a `<video>` in the overlay
+  (`attach(id, el)` anchors it and turns on native controls). `content?stream=1` now covers video too (3 h, `no-store`). Session end:
+  `stopAllMedia()` (`app/utils/stop-all-media.ts`) from `signOut` and `plugins/api-errors.ts`; each player ignores late events of what it
+  closed (`alive(entry)` in `useSoundPlayer`, the iframe identity in `useYoutubePlayback`). Tests: `test/nuxt/media-continuity.spec.ts`,
+  `MediaTray.spec.ts`; happy-dom gives iframes no `contentWindow`, so define one to spy on commands. E2E: `test/e2e/media-continuity.spec.ts`
+  (the stub embed page from `routeYoutubeEmbed` speaks the protocol).
 - `/pendiente` watches the account (change `cuenta-aprobada-en-vivo`): `useAccountWatch` (used only by that page) polls `GET /api/me`
   through `useApi()` every `POLL_INTERVAL_MS` (5 s) with the tab visible and every `ACCOUNT_WATCH_HIDDEN_MS` (30 s) hidden (the tab title is
   the signal for someone in another app), never offline, at once when the tab or the network returns, and not on mount. It polls only
@@ -534,9 +639,9 @@ Never print or commit their values.
   also sets `--keyboard-inset` on itself from `window.visualViewport`, so the bar rises above a virtual keyboard (not while unfocused: pinch-zoom shrinks the visual
   viewport too); that inset is **not** part of `--mobile-nav-h`. **Bottom stack below `lg`** (gap `0.5rem`; from `lg` nothing changed: trays `bottom-4 right-4 w-96`,
   selection bars a card beside them): bar `bottom: max(0.75rem, safe-area)` → YouTube tray `bottom-[calc(var(--mobile-nav-h,0px)+0.5rem)]` → Canciones tray
-  `+var(--youtube-tray-h,0px)` → selection bars `+var(--song-tray-h,0px)`. The tray variables hold **only their own height plus their gap** (8 px below `lg`, 16 px
+  `+var(--youtube-tray-h,0px)` → playback tray `MediaTray` `+var(--song-tray-h,0px)` → selection bars `+var(--audio-tray-h,0px)`. The tray variables hold **only their own height plus their gap** (8 px below `lg`, 16 px
   from `lg`; the breakpoint inside both trays is `lg`, not `sm`), so every consumer adds `--mobile-nav-h` exactly once; `AppShell` pads `<main>` with
-  `pb-[calc(var(--mobile-nav-h,0px)+1rem)]` and adds the tray heights when they are open. Tray lists cap at `max-h-[20dvh]` below `lg`; selection bars have no
+  `pb-[calc(var(--mobile-nav-h,0px)+var(--audio-tray-h,0px)+1rem)]` and adds the tray heights when they are open. Tray lists cap at `max-h-[20dvh]` below `lg` (`MediaTray`: `max-h-[30dvh]`, and only with more than one row); selection bars have no
   `max-h`/`overflow` (their pickers open upward, outside the bar, and would be clipped): on a short screen the trays collapse. Toasts are `sticky top-4 lg:top-20`.
   **Menu**: `AppShell` keeps only `mobileOpen`; «Abrir menú» (`aria-expanded`, `aria-controls="app-mobile-menu"`) opens `ui/BottomDrawer.vue`, a native `<dialog>`
   (`modal modal-bottom`) that owns the focus trap, Escape, scroll lock (daisyUI `:root:has(.modal[open])`) and top layer: no `inert`, `useScrollLock` or key handler in the

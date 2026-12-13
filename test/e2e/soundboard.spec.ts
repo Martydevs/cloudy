@@ -59,14 +59,15 @@ describe('soundboard · subir y reproducir', () => {
     const page = await pageAs('editor', EDITOR)
     await open(page)
     await page.getByRole('button', { name: 'Subir sonido' }).first().click()
-    const dialog = page.getByRole('dialog', { name: 'Subir sonido' })
-    await dialog.locator('input[type="file"]').setInputFiles(fixture('audio.wav'))
-    await expect.poll(() => dialog.getByText('audio.wav', { exact: false }).isVisible()).toBe(true)
-    // `getByLabel` busca por subcadena: «Categorías existentes» también contiene «Categoría».
+    const dialog = page.getByRole('dialog', { name: 'Subir sonidos' })
+    await dialog.getByLabel('Elegir audios').setInputFiles(fixture('audio.wav'))
+    await expect.poll(() => dialog.getByText('audio.wav', { exact: true }).isVisible()).toBe(true)
     await dialog.getByLabel('Nombre', { exact: true }).fill(name)
     await dialog.getByLabel('Categoría', { exact: true }).fill(category)
-    await dialog.getByRole('button', { name: 'Subir sonido' }).click()
+    await dialog.getByRole('button', { name: 'Subir sonidos', exact: true }).click()
     await expect.poll(() => toast(page, `Se agregó «${name}» al panel`).count()).toBe(1)
+    // Todas las filas quedaron guardadas: el diálogo se cierra solo.
+    await expect.poll(() => dialog.count()).toBe(0)
 
     const [row] = await sql`
       SELECT s.category, f.category AS file_category, d.system_key, d.parent_id
@@ -108,6 +109,107 @@ describe('soundboard · subir y reproducir', () => {
     expect(box!.height).toBeGreaterThanOrEqual(44)
     expect(box!.width).toBeGreaterThanOrEqual(44)
     await page.close()
+  })
+})
+
+describe('soundboard · subir varios audios', () => {
+  it.each([
+    { viewport: viewports.phone, theme: 'cloudy-light' },
+    { viewport: viewports.desktop, theme: 'cloudy' },
+  ])('guarda los válidos de una selección mixta a $viewport.width px', async ({ viewport, theme }) => {
+    const page = await pageAs('editor', EDITOR, viewport)
+    try {
+      await page.context().addCookies([{ name: 'cloudy-theme', value: theme, url: E2E_URL }])
+      await open(page)
+      const openUpload = page.getByRole('button', { name: 'Subir sonido', exact: true }).first()
+      await openUpload.press('Enter')
+      const dialog = page.getByRole('dialog', { name: 'Subir sonidos' })
+      await dialog.getByLabel('Elegir audios').setInputFiles([fixture('audio.wav'), fixture('notas.txt')])
+      await dialog.getByLabel('Agregar más audios').setInputFiles(fixture('audio.mp3'))
+      const queue = dialog.getByRole('list', { name: 'Audios seleccionados' })
+      const wav = queue.getByRole('listitem').filter({ hasText: 'audio.wav' })
+      const mp3 = queue.getByRole('listitem').filter({ hasText: 'audio.mp3' })
+      const invalid = queue.getByRole('listitem').filter({ hasText: 'notas.txt' })
+      expect(await queue.getByRole('listitem').count()).toBe(3)
+      expect(await invalid.getByRole('alert').textContent()).toContain('Elige un audio')
+      expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth
+        && document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+
+      const name = wav.getByLabel('Nombre', { exact: true })
+      const category = wav.getByLabel('Categoría', { exact: true })
+      expect(await name.inputValue()).toBe('audio')
+      await wav.getByRole('button', { name: 'Quitar audio.wav' }).focus()
+      await page.keyboard.press('Tab')
+      expect(await name.evaluate(element => document.activeElement === element)).toBe(true)
+      const tag = `${runId()}-${viewport.width}`
+      const wavName = `Campana ${tag}`
+      const mp3Name = `Redoble ${tag}`
+      const batchCategory = `Lote ${tag}`
+      await name.fill(wavName)
+      await page.keyboard.press('Tab')
+      expect(await category.evaluate(element => document.activeElement === element)).toBe(true)
+      await category.fill(batchCategory)
+      await mp3.getByLabel('Nombre', { exact: true }).fill(mp3Name)
+      await mp3.getByLabel('Categoría', { exact: true }).fill(batchCategory)
+
+      const submit = dialog.getByRole('button', { name: 'Subir sonidos', exact: true })
+      expect((await submit.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      await submit.press('Enter')
+      await expect.poll(() => queue.getByText('Agregado al panel', { exact: true }).count()).toBe(2)
+      expect(await invalid.getByRole('alert').isVisible()).toBe(true)
+      expect(await submit.isDisabled()).toBe(true)
+      await page.keyboard.press('Escape')
+      await expect.poll(() => dialog.count()).toBe(0)
+      await expect.poll(() => names(page)).toEqual(expect.arrayContaining([wavName, mp3Name]))
+      const saved = await sql`SELECT name FROM sounds WHERE category = ${batchCategory} ORDER BY name`
+      expect(saved).toEqual([{ name: wavName }, { name: mp3Name }])
+    }
+    finally {
+      await page.close()
+    }
+  })
+
+  it('«Cancelar subida» aborta la subida a medias, libera su reserva y la misma fila se puede enviar después', async () => {
+    const page = await pageAs('editor', EDITOR)
+    try {
+      const name = `Cancelado ${runId()}`
+      // El PUT al bucket se queda sin respuesta: la subida está «a medias» hasta que se cancela.
+      let held = 0
+      const hold = (route: import('playwright-core').Route) => {
+        if (route.request().method() !== 'PUT' || route.request().url().startsWith(E2E_URL)) return route.fallback()
+        held++
+      }
+      await page.route('**/*', hold)
+      await open(page)
+      await page.getByRole('button', { name: 'Subir sonido', exact: true }).first().click()
+      const dialog = page.getByRole('dialog', { name: 'Subir sonidos' })
+      await dialog.getByLabel('Elegir audios').setInputFiles(fixture('audio.wav'))
+      await dialog.getByLabel('Nombre', { exact: true }).fill(name)
+      await dialog.getByLabel('Categoría', { exact: true }).fill(`Cancelar ${runId()}`)
+      await dialog.getByRole('button', { name: 'Subir sonidos', exact: true }).click()
+      await expect.poll(() => held).toBe(1)
+
+      // Mientras se envía, Escape no cierra; el botón del pie cancela.
+      await page.keyboard.press('Escape')
+      expect(await dialog.count()).toBe(1)
+      const cancel = dialog.getByRole('button', { name: 'Cancelar subida', exact: true })
+      expect((await cancel.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      await cancel.click()
+      await expect.poll(() => dialog.getByRole('alert').filter({ hasText: 'Cancelaste la subida' }).count()).toBe(1)
+      expect(await dialog.getByRole('listitem').count()).toBe(1)
+      // La reserva se libera y no queda ningún sonido.
+      await expect.poll(async () => (await sql`SELECT id FROM files WHERE name = ${`${name}.wav`}`).length).toBe(0)
+      expect(await sql`SELECT id FROM sounds WHERE name = ${name}`).toHaveLength(0)
+
+      // La misma fila se envía de nuevo, ya con el bucket respondiendo.
+      await page.unroute('**/*', hold)
+      await dialog.getByRole('button', { name: 'Subir sonidos', exact: true }).click()
+      await expect.poll(() => dialog.count(), { timeout: 30000 }).toBe(0)
+      expect(await sql`SELECT id FROM sounds WHERE name = ${name}`).toHaveLength(1)
+    }
+    finally {
+      await page.close()
+    }
   })
 })
 

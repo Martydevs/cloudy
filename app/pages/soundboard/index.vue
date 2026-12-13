@@ -2,8 +2,8 @@
 // Panel de sonidos (`/soundboard`): efectos que suenan al instante para dinámicas y actividades. La lista completa llega con
 // el SSR y se filtra en el navegador por chip (todos, favoritos o categoría), por el texto de la barra de búsqueda
 // (`?buscar=`) y por el pack abierto (`?pack=`). El reproductor (howler, cargado aparte) precarga primero los favoritos, luego
-// el pack abierto y luego lo que se ve; al salir de la página todo se detiene. Subir, agregar a un pack y renombrarlo son
-// diálogos diferidos.
+// el pack abierto y luego lo que se ve. Es de toda la app: al salir de la página lo que suena sigue (la bandeja lo muestra) y
+// solo se suelta la precarga en reposo. Subir, agregar a un pack y renombrarlo son diálogos diferidos.
 import type { Sound, SoundPack } from '#shared/types/api'
 import type { ActionMenuItem } from '~/components/ui/ActionMenu.vue'
 import type { SoundChip } from '~/composables/useSounds'
@@ -15,7 +15,7 @@ const m = messages.soundboard
 const route = useRoute()
 const library = useSounds()
 const packs = useSoundPacks()
-const player = useSoundPlayer({ owner: true })
+const player = useSoundPlayer()
 const pageSearch = usePageSearch()
 const replaceQuery = useQueryReplace()
 
@@ -88,8 +88,23 @@ watch([ready, preloadOrder], ([isReady, order]) => {
 // Un sonido que ya no está (borrado, o su audio en la papelera) se detiene y se libera.
 watch(() => library.sounds.value.map(sound => sound.id), ids => player.forget(ids))
 // Un audio que no carga puede ser uno que alguien mandó a la papelera: se vuelve a pedir la lista (una vez por ráfaga).
-const refreshAfterLoadError = useThrottleFn(() => library.refresh(), 5000)
-onMounted(() => player.onLoadError(refreshAfterLoadError))
+// La llamada final de la ráfaga sale hasta 5 s después y su temporizador no se cancela al desmontar: si la persona ya
+// salió de la página (otra ruta o cerrar sesión), no se pide nada; esa lista ya no la ve nadie.
+let left = false
+const refreshAfterLoadError = useThrottleFn(() => {
+  if (!left) return library.refresh()
+}, 5000)
+onMounted(() => {
+  player.onLoadError(refreshAfterLoadError)
+  // Mientras el panel está en pantalla sus tarjetas muestran los efectos: la bandeja no los repite.
+  player.setBoardShown(true)
+})
+onBeforeUnmount(() => {
+  left = true
+  player.onLoadError(null)
+  player.setBoardShown(false)
+  player.releaseIdle()
+})
 
 // ---- diálogos
 const uploadOpen = ref(false)
@@ -210,7 +225,7 @@ async function onPackAction(key: string) {
       @clear="selected = []"
     />
 
-    <LazySoundUploadDialog v-if="uploadOpen" :categories="library.categories.value" @close="uploadOpen = false" @uploaded="sound => library.added(sound)" />
+    <LazySoundUploadDialog v-if="uploadOpen" :categories="library.categories.value" @close="uploadOpen = false" @uploaded="sounds => library.added(sounds)" />
     <LazySoundPackDialog
       v-if="packDialog"
       :sound-ids="'soundIds' in packDialog ? packDialog.soundIds : []"

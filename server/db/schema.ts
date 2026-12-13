@@ -163,7 +163,7 @@ export const files = pgTable('files', {
   extension: text('extension').notNull(),
   mimeType: text('mime_type').notNull(),
   category: fileCategory('category').notNull(),
-  /** 1 … 104 857 600 */
+  /** 1–250 MiB para audio; 1–100 MiB para las demás categorías. */
   sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
   storageKey: text('storage_key').notNull().unique(),
   thumbKey: text('thumb_key'),
@@ -179,6 +179,7 @@ export const files = pgTable('files', {
   trashRootId: uuid('trash_root_id'),
   ...previewColumns(),
 }, t => [
+  check('files_size_range', sql`${t.sizeBytes} BETWEEN 1 AND CASE WHEN ${t.category} = 'audio' THEN 262144000 ELSE 104857600 END`),
   index('files_folder_created_idx').on(t.folderId, t.createdAt.desc()),
   index('files_category_idx').on(t.category),
   index('files_deleted_at_idx').on(t.deletedAt),
@@ -455,7 +456,7 @@ export const sounds = pgTable('sounds', {
   /** 1–40 car.; se reutiliza la escritura de una categoría existente (sin distinguir mayúsculas ni acentos) */
   category: text('category').notNull(),
   fileId: uuid('file_id').notNull().references(() => files.id, { onDelete: 'cascade' }),
-  /** La informa el navegador (1 … 30 000 ms); solo sirve para mostrar el tiempo. */
+  /** La informa el navegador (1 … 7 200 000 ms = 2 h); solo sirve para mostrar el tiempo y decidir si es «largo». */
   durationMs: integer('duration_ms').notNull(),
   createdBy: text('created_by').notNull().references(() => profiles.userId),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -465,7 +466,7 @@ export const sounds = pgTable('sounds', {
   index('sounds_category_name_idx').on(t.category, t.name, t.id),
   check('sounds_name_length', sql`char_length(${t.name}) BETWEEN 1 AND 60 AND ${t.name} = btrim(${t.name})`),
   check('sounds_category_length', sql`char_length(${t.category}) BETWEEN 1 AND 40 AND ${t.category} = btrim(${t.category})`),
-  check('sounds_duration', sql`${t.durationMs} BETWEEN 1 AND 30000`),
+  check('sounds_duration', sql`${t.durationMs} BETWEEN 1 AND 7200000`),
 ])
 
 /** Favoritos de cada persona: siguen a la cuenta en cualquier dispositivo. */

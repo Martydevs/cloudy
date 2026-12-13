@@ -1,5 +1,5 @@
 // Reglas de carpetas, archivos y subidas (FR-009 a FR-012).
-import { FILE_CATEGORIES, MAX_FILE_SIZE, getExtension, isAllowed } from '../constants/files'
+import { FILE_CATEGORIES, MAX_AUDIO_FILE_SIZE, getExtension, isAllowed, maxFileSizeFor, maxFileSizeLabel } from '../constants/files'
 import type { Field } from './core'
 import { SEARCH_TEXT_MAX, array, bool, int, nullable, object, oneOf, optional, searchText, str, uuid } from './core'
 
@@ -56,8 +56,8 @@ export function checkUploadFile(file: { name: string, size: number, type: string
   if (!ext || !isAllowed(ext, file.type)) {
     return { code: 415, message: `«${file.name}»: formato no admitido` }
   }
-  if (file.size > MAX_FILE_SIZE) {
-    return { code: 413, message: `«${file.name}» supera 100 MB` }
+  if (file.size > maxFileSizeFor(ext)) {
+    return { code: 413, message: `«${file.name}» supera ${maxFileSizeLabel(ext)}` }
   }
   return null
 }
@@ -66,15 +66,20 @@ export const uploadInput = object(
   {
     folderId: nullable(uuid('Carpeta no válida')),
     name: fileName(),
-    size: int({ min: 1, max: MAX_FILE_SIZE, message: 'El tamaño debe estar entre 1 byte y 100 MB' }),
+    // El tope de cada tipo se revisa abajo, con la extensión; aquí solo el mayor (el del audio).
+    size: int({ min: 1, max: MAX_AUDIO_FILE_SIZE, message: 'El tamaño debe estar entre 1 byte y 250 MB' }),
     mimeType: str({ min: 0, max: 255 }),
     withThumbnail: optional(bool()),
   },
-  (raw) => {
+  (raw): Record<string, string> | null => {
     const name = typeof raw.name === 'string' ? raw.name : ''
     const mime = typeof raw.mimeType === 'string' ? raw.mimeType : ''
     const ext = getExtension(name)
-    return name && (!ext || !isAllowed(ext, mime)) ? { name: 'Formato no admitido' } : null
+    if (name && (!ext || !isAllowed(ext, mime))) return { name: 'Formato no admitido' }
+    if (typeof raw.size === 'number' && raw.size > maxFileSizeFor(ext)) {
+      return { size: `El tamaño debe estar entre 1 byte y ${maxFileSizeLabel(ext)}` }
+    }
+    return null
   },
 )
 

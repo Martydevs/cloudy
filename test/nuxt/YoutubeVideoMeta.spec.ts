@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import type { YoutubeVideoDetail } from '#shared/types/api'
+import { BLOCK_REASON_MESSAGES } from '#shared/constants/youtube'
 import YoutubeVideoMeta from '~/components/youtube/YoutubeVideoMeta.vue'
 import type { Queryable } from './helpers/api'
 import { buttonsWithText, calls, failWith, flush, mockApi, resetCalls } from './helpers/api'
@@ -90,5 +91,74 @@ describe('YoutubeVideoMeta', () => {
     await button(wrapper, 'Crear lista')!.trigger('click')
     expect(wrapper.emitted('openWindow')).toHaveLength(1)
     expect(wrapper.emitted('playlist')).toHaveLength(1)
+  })
+})
+
+describe('YoutubeVideoMeta · Mover a soundboard', () => {
+  const state = (changes: Record<string, unknown> = {}) => ({
+    okShortVid1: { videoId: 'okShortVid1', title: 'Alabanza', name: 'Aplausos', category: 'Juegos', stage: 'downloading', progress: 40, message: null, soundId: null, retry: null, ...changes },
+  })
+  const line = (wrapper: Awaited<ReturnType<typeof mountSuspended>>) => wrapper.get('[data-soundboard-import]')
+
+  beforeEach(() => {
+    useState('youtube-soundboard-imports').value = {}
+  })
+
+  it('un video descargable ofrece la acción, que solo avisa a la página (el diálogo confirma antes de pedir nada)', async () => {
+    const wrapper = await mountSuspended(YoutubeVideoMeta, { props: { video: video() } })
+    const action = button(wrapper, 'Mover a soundboard')!
+    expect(action.attributes('disabled')).toBeUndefined()
+    expect(action.attributes('aria-describedby')).toBeUndefined()
+    await action.trigger('click')
+    expect(wrapper.emitted('soundboard')).toHaveLength(1)
+    expect(calls).toHaveLength(0)
+    expect(wrapper.find('[data-soundboard-import]').exists()).toBe(false)
+  })
+
+  it('un video que no se puede descargar la deshabilita y la asocia al mismo motivo', async () => {
+    const wrapper = await mountSuspended(YoutubeVideoMeta, { props: { video: video({ downloadable: false, reason: 'live' }) } })
+    const action = button(wrapper, 'Mover a soundboard')!
+    expect(action.attributes('disabled')).toBeDefined()
+    expect(wrapper.get(`[id="${action.attributes('aria-describedby')}"]`).text()).toBe(BLOCK_REASON_MESSAGES.live)
+    await action.trigger('click')
+    expect(wrapper.emitted('soundboard')).toBeUndefined()
+  })
+
+  it('con un traslado en curso muestra su etapa y avance, y la acción sigue disponible para ver el diálogo', async () => {
+    useState('youtube-soundboard-imports').value = state()
+    const wrapper = await mountSuspended(YoutubeVideoMeta, { props: { video: video() } })
+    expect(line(wrapper).get('[role="status"]').text()).toContain('Descargando del servicio…')
+    expect(line(wrapper).text()).toContain('40 %')
+    expect(line(wrapper).get('progress').attributes()).toMatchObject({ 'value': '40', 'aria-label': 'Descargando del servicio…' })
+    expect(button(wrapper, 'Mover a soundboard')!.attributes('disabled')).toBeUndefined()
+  })
+
+  it.each([
+    ['queued', 'En cola', false],
+    ['preparing', 'Preparando el audio…', true],
+    ['measuring', 'Revisando el audio…', true],
+    ['uploading', 'Subiendo al soundboard…', true],
+    ['saving', 'Guardando el sonido…', true],
+  ])('etapa %s: «%s»', async (stage, text, bar) => {
+    useState('youtube-soundboard-imports').value = state({ stage, progress: 0 })
+    const wrapper = await mountSuspended(YoutubeVideoMeta, { props: { video: video() } })
+    expect(line(wrapper).get('[role="status"]').text()).toContain(text)
+    expect(line(wrapper).find('progress').exists()).toBe(bar)
+    // Revisar y guardar no tienen porcentaje: la barra queda indeterminada.
+    expect(line(wrapper).text().includes('%')).toBe(['preparing', 'uploading'].includes(stage))
+  })
+
+  it('el fallo se muestra como alerta y el final enlaza al sonido', async () => {
+    useState('youtube-soundboard-imports').value = state({ stage: 'error', message: 'El panel ya tiene 300 sonidos.', retry: 'all' })
+    const wrapper = await mountSuspended(YoutubeVideoMeta, { props: { video: video() } })
+    expect(line(wrapper).attributes('role')).toBe('alert')
+    expect(line(wrapper).text()).toBe('El panel ya tiene 300 sonidos.')
+
+    useState('youtube-soundboard-imports').value = state({ stage: 'done', progress: 100, soundId: 's7' })
+    await flush()
+    expect(line(wrapper).attributes('role')).toBe('status')
+    expect(line(wrapper).text()).toContain('“Aplausos” ya está en el soundboard')
+    expect(line(wrapper).get('a').attributes('href')).toBe('/soundboard/s7')
+    expect(line(wrapper).get('a').text()).toBe('Abrir en el soundboard')
   })
 })

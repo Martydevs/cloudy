@@ -27,14 +27,22 @@ const upload = useUploadDialog()
 // Bandeja de descargas de YouTube (feature 005): se monta, diferida, solo cuando hay trabajos.
 const youtubeDownloads = useYoutubeDownloads()
 const youtubeDrive = useYoutubeDriveImport()
+const youtubeSoundboard = useYoutubeSoundboardImport()
+/** La bandeja de YouTube: descargas, «Guardar en el drive» o «Mover a soundboard». */
+const youtubeTray = computed(() => youtubeDownloads.active.value || youtubeDrive.hasImports.value || youtubeSoundboard.hasImports.value)
 const presentations = useSongPresentations()
+// Bandeja de reproducción (YouTube, pista larga, efectos): se ve con algo sonando o en pausa fuera de sus controles
+// completos (`useMediaTray`). No se decide por la dirección sino por lo que está montado: si la página de una pista no
+// carga (404, error), no hay controles en ella y la bandeja es lo único que pausa o cierra lo que suena; una navegación
+// cancelada no desmonta nada y no la muestra. Lo que suena no depende de este componente: sigue al cambiar de layout.
+const mediaTray = useMediaTray()
 // Relleno inferior del alto real de las bandejas abiertas para que no tapen el último contenido (la de Canciones se apoya
-// encima de la de YouTube: su relleno suma las dos).
+// encima de la de YouTube y la del reproductor encima de las dos: su relleno suma las tres; `--audio-tray-h` vale 0 sin ella).
 // Bajo `lg` siempre se suma la barra flotante (`--mobile-nav-h`, que vale 0 desde `lg`): cada alto se cuenta una sola vez.
 const trayPadding = computed(() => {
-  if (presentations.hasItems.value) return 'pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+1.5rem)] lg:pb-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+1.5rem)]'
-  if (youtubeDownloads.active.value || youtubeDrive.hasImports.value) return 'pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,18rem)+1.5rem)] lg:pb-[calc(var(--youtube-tray-h,18rem)+1.5rem)]'
-  return 'pb-[calc(var(--mobile-nav-h,0px)+1rem)]'
+  if (presentations.hasItems.value) return 'pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+var(--audio-tray-h,0px)+1.5rem)] lg:pb-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+var(--audio-tray-h,0px)+1.5rem)]'
+  if (youtubeTray.value) return 'pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,18rem)+var(--audio-tray-h,0px)+1.5rem)] lg:pb-[calc(var(--youtube-tray-h,18rem)+var(--audio-tray-h,0px)+1.5rem)]'
+  return 'pb-[calc(var(--mobile-nav-h,0px)+var(--audio-tray-h,0px)+1rem)] lg:pb-[calc(var(--audio-tray-h,0px)+1rem)]'
 })
 
 // El menú móvil se cierra al navegar y al pasar a escritorio; volver a un ancho menor no lo reabre.
@@ -104,7 +112,8 @@ const drawer = useTemplateRef<{ focusContent: () => void }>('drawer')
       <LazyAppMobileMenu v-if="menuOpened" :badges="badges" @navigate="mobileOpen = false" @ready="drawer?.focusContent()" />
     </BottomDrawer>
     <LazyUploadDialog v-if="upload.isOpen.value" :folder-id="upload.folderId.value" @close="upload.close()" @uploaded="upload.notifyUploaded()" />
-    <LazyYoutubeDownloadTray v-if="youtubeDownloads.active.value || youtubeDrive.hasImports.value" />
+    <LazyYoutubeDownloadTray v-if="youtubeTray" />
     <LazySongPresentationTray v-if="presentations.hasItems.value" />
+    <LazyMediaTray v-if="mediaTray.visible.value" />
   </div>
 </template>

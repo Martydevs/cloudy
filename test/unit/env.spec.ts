@@ -1,8 +1,8 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ENV_FILES, loadEnv, readEnvFile, requireVar, resolveAppEnv } from '../../scripts/env'
+import { ENV_FILES, loadEnv, readEnvFile, readEnvFileIfPresent, requireVar, resolveAppEnv } from '../../scripts/env'
 
 const touched: string[] = []
 
@@ -43,6 +43,31 @@ describe('readEnvFile', () => {
   it('explica qué archivo falta', () => {
     const dir = project({})
     expect(() => readEnvFile('development', dir)).toThrow('Falta .env.development para el entorno "development"')
+  })
+})
+
+describe('readEnvFileIfPresent', () => {
+  it('devuelve las variables del archivo, o null si el archivo no existe', () => {
+    const dir = project({ '.env.test': 'NUXT_DATABASE_URL="postgres://test"\n' })
+    expect(readEnvFileIfPresent('test', dir)).toEqual({ NUXT_DATABASE_URL: 'postgres://test' })
+    expect(readEnvFileIfPresent('development', dir)).toBeNull()
+    expect(readEnvFileIfPresent('production', dir)).toBeNull()
+  })
+
+  it('regresión: un archivo que está y no se puede leer no cuenta como ausente; el error no lleva la ruta', () => {
+    const dir = project({})
+    // Una carpeta con el nombre del archivo: un fallo de lectura que no es ENOENT, también en Windows.
+    mkdirSync(join(dir, '.env.test'))
+    let error: Error | undefined
+    try {
+      readEnvFileIfPresent('test', dir)
+    }
+    catch (caught) {
+      error = caught as Error
+    }
+    expect(error?.message).toBe('No se pudo leer .env.test (EISDIR).')
+    expect(Object.keys(error!)).toEqual([])
+    expect(error!.cause).toBeUndefined()
   })
 })
 

@@ -1,7 +1,8 @@
 // Stub local de la API de chat completions de OpenRouter para los e2e. La app de pruebas lo usa vía
 // `NUXT_OPENROUTER_BASE_URL`; los e2e nunca llaman a OpenRouter. Sirve los dos casos de uso de IA, ambos de Peticiones:
 // - Lectura de la foto de una petición (revisión antes de generar): se reconoce por su preset, responde el JSON
-//   `{ hasText, text }` que pide la salida estructurada y se registra en `transcript`.
+//   `{ hasText, text }` que pide la salida estructurada y se registra en `transcript`; `transcriptPeak` guarda cuántas
+//   atendió a la vez como máximo (la revisión lee varias fotos en paralelo).
 // - Generación de la imagen (feature 007): se reconoce por su preset o por `modalities` con `image`, responde
 //   `message.images` con un PNG y se registra en `prayer`, con los textos que llegaron y las fotos (ya ninguna).
 // El stub no descarga las fotos: solo guarda sus URLs. Cualquier otra llamada es un error de la prueba (400).
@@ -91,11 +92,13 @@ const DEFAULT_MODE: StubMode = { prayerDelayMs: 4000, transcriptDelayMs: 0, tran
 export interface StubCalls {
   /** Generaciones de imágenes de peticiones, en orden de llegada. */
   prayer: PrayerCall[]
-  /** Lecturas de fotos de peticiones, en orden de llegada. */
+  /** Lecturas de fotos de peticiones, en orden de respuesta. */
   transcript: TranscriptCall[]
+  /** Máximo de lecturas atendidas a la vez desde el último reinicio (la revisión lee varias fotos en paralelo). */
+  transcriptPeak: number
 }
 
-const emptyCalls = (): StubCalls => ({ prayer: [], transcript: [] })
+const emptyCalls = (): StubCalls => ({ prayer: [], transcript: [], transcriptPeak: 0 })
 
 interface ChatBody {
   model?: unknown
@@ -183,6 +186,8 @@ export async function startAiStub(): Promise<{ url: string, close: () => Promise
   let calls: StubCalls = emptyCalls()
   /** Llamadas afectadas por `falla-una-vez` desde que se fijó el modo. */
   let failed = 0
+  /** Lecturas que el stub está atendiendo ahora. */
+  let reading = 0
 
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = []
@@ -218,7 +223,13 @@ export async function startAiStub(): Promise<{ url: string, close: () => Promise
         const affected = match === null || (call.photo?.includes(match) ?? false)
         const has = (scenario: PrayerScenario) => affected && mode.scenario === scenario
         const record = (status: number, text: string | null = null) => calls.transcript.push({ ...call, status, text })
-        if (mode.transcriptDelayMs > 0) await new Promise(r => setTimeout(r, mode.transcriptDelayMs))
+        calls.transcriptPeak = Math.max(calls.transcriptPeak, ++reading)
+        try {
+          if (mode.transcriptDelayMs > 0) await new Promise(r => setTimeout(r, mode.transcriptDelayMs))
+        }
+        finally {
+          reading--
+        }
         if (has('sin-credito')) {
           record(402)
           return noCredit()

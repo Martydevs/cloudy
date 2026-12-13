@@ -3,6 +3,7 @@ import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { defineComponent, h } from 'vue'
 import type { FileItem, FolderItem, Me, Profile } from '#shared/types/api'
 import { baseName } from '~/composables/useItemActions'
+import { closeLongPlayer } from '~/composables/useLongPlayer'
 import { calls, failWith, flush, mockApi, resetCalls } from './helpers/api'
 
 const { navigateToMock } = vi.hoisted(() => ({ navigateToMock: vi.fn() }))
@@ -379,6 +380,43 @@ describe('useApi + plugin de errores', () => {
     expect(navigateToMock).toHaveBeenCalledWith(expect.stringMatching(/^\/login\?redirect=/))
   })
 
+  it('401 y 403 por estado de cuenta detienen el reproductor de sonidos largos (login y /pendiente no tienen su bandeja); otro 403 no', async () => {
+    class StubAudio extends EventTarget {
+      paused = true
+      attrs = new Map<string, string>()
+      set src(value: string) { this.attrs.set('src', value) }
+      getAttribute(name: string) { return this.attrs.get(name) ?? null }
+      removeAttribute(name: string) { this.attrs.delete(name) }
+      querySelectorAll() { return [] }
+      load() {}
+      play() { this.paused = false; return Promise.resolve() }
+      pause() { this.paused = true }
+    }
+    vi.stubGlobal('Audio', StubAudio)
+    try {
+      const player = useLongPlayer()
+      const open = () => player.open({ id: 's1', name: 'Prédica', category: 'Cultos', fileId: 'f1', durationMs: 5_400_000 }, { autoplay: true })
+
+      open()
+      mockApi('GET', '/api/x403c', failWith(403))
+      await expect(apiGet('/api/x403c')).rejects.toBeTruthy()
+      expect(player.track.value?.id).toBe('s1')
+
+      mockApi('GET', '/api/x401b', failWith(401))
+      await expect(apiGet('/api/x401b')).rejects.toBeTruthy()
+      expect(player.track.value).toBeNull()
+
+      open()
+      mockApi('GET', '/api/x403d', failWith(403, { reason: 'disabled' }))
+      await expect(apiGet('/api/x403d')).rejects.toBeTruthy()
+      expect(player.track.value).toBeNull()
+    }
+    finally {
+      closeLongPlayer()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('403 por estado de cuenta refresca el perfil y lleva a /pendiente', async () => {
     mockApi('GET', '/api/x403a', failWith(403, { reason: 'disabled' }))
     await expect(apiGet('/api/x403a')).rejects.toBeTruthy()
@@ -503,6 +541,32 @@ describe('useAuthClient', () => {
     useMe().me.value = me
     await useAuthClient().logout()
     expect(useMe().me.value).toBeNull()
+  })
+
+  it('logout detiene el reproductor de sonidos largos, aunque Neon Auth falle', async () => {
+    class StubAudio extends EventTarget {
+      paused = true
+      attrs = new Map<string, string>()
+      set src(value: string) { this.attrs.set('src', value) }
+      getAttribute(name: string) { return this.attrs.get(name) ?? null }
+      removeAttribute(name: string) { this.attrs.delete(name) }
+      querySelectorAll() { return [] }
+      load() {}
+      play() { this.paused = false; return Promise.resolve() }
+      pause() { this.paused = true }
+    }
+    vi.stubGlobal('Audio', StubAudio)
+    try {
+      const player = useLongPlayer()
+      player.open({ id: 's1', name: 'Prédica', category: 'Cultos', fileId: 'f1', durationMs: 5_400_000 }, { autoplay: true })
+      expect(player.track.value?.id).toBe('s1')
+      auth.client.signOut.mockRejectedValueOnce(new Error('red'))
+      await useAuthClient().logout()
+      expect(player.track.value).toBeNull()
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('logout ignora los clics repetidos mientras cierra la sesión', async () => {

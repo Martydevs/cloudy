@@ -16,7 +16,7 @@ const PRIVATE_ROUTES = [
   // Calendario de días de trabajo.
   '/calendario', '/calendario/nuevo', '/calendario/00000000-0000-0000-0000-000000000000/editar',
   // Panel de sonidos.
-  '/soundboard', '/soundboard?pack=00000000-0000-0000-0000-000000000000',
+  '/soundboard', '/soundboard?pack=00000000-0000-0000-0000-000000000000', '/soundboard/00000000-0000-0000-0000-000000000000',
 ]
 
 describe('US6 · protección de rutas', () => {
@@ -218,6 +218,9 @@ describe('US6 · protección de rutas', () => {
       ['PATCH', `/api/calendario/${id}`],
       ['PATCH', `/api/calendario/${id}/estado`],
       ['DELETE', `/api/calendario/${id}`],
+      // Página de un sonido y el audio que transmite.
+      ['GET', `/api/soundboard/sonidos/${id}`],
+      ['GET', `/api/files/${id}/content?stream=1`],
     ] as const
     for (const [method, path] of commentRoutes) {
       const init: { method: string, headers: Record<string, string>, body?: string } = method === 'GET' || method === 'DELETE'

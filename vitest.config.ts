@@ -40,6 +40,25 @@ export default defineConfig({
         },
       }),
       {
+        // Regresiones que necesitan un PostgreSQL de verdad (sesiones concurrentes). Sin `CLOUDY_DB_TEST_URL` (una base
+        // desechable, nunca las de la app) se saltan solas.
+        resolve: {
+          alias: {
+            '#shared': fileURLToPath(new URL('./shared', import.meta.url)),
+            '#server': fileURLToPath(new URL('./server', import.meta.url)),
+            '~~': fileURLToPath(new URL('.', import.meta.url)),
+          },
+        },
+        test: {
+          name: 'db',
+          include: ['test/db/**/*.{test,spec}.ts'],
+          environment: 'node',
+          testTimeout: 60000,
+          hookTimeout: 60000,
+          fileParallelism: false,
+        },
+      },
+      {
         test: {
           name: 'e2e',
           include: ['test/e2e/**/*.{test,spec}.ts'],

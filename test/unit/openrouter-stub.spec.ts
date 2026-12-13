@@ -91,6 +91,20 @@ describe('lectura (preset de transcripción)', () => {
     expect(Date.now() - start).toBeGreaterThanOrEqual(50)
   })
 
+  it('transcriptPeak registra cuántas lecturas atendió a la vez como máximo, incluidas las que fallan', async () => {
+    await setMode({ transcriptDelayMs: 60 })
+    await Promise.all([read(PHOTO_A), read(PHOTO_B), read(PHOTO_A)])
+    expect((await calls()).transcriptPeak).toBe(3)
+    await read(PHOTO_B)
+    expect((await calls()).transcriptPeak).toBe(3)
+    await setMode({ scenario: 'lectura-falla' })
+    await read()
+    expect((await calls()).transcriptPeak).toBe(3)
+    await post('/__stub/reset', {})
+    await read()
+    expect((await calls()).transcriptPeak).toBe(1)
+  })
+
   it('los escenarios solo de generación no afectan a la lectura', async () => {
     for (const scenario of ['sin-imagen', 'falla-una-vez', 'lento'] as const) {
       await setMode({ scenario, prayerDelayMs: 5000 })
@@ -196,7 +210,7 @@ describe('lo demás', () => {
     ['sin modelo', { messages: [] }],
   ])('%s → 400 y no se registra', async (_, body) => {
     expect((await post('/chat/completions', body)).status).toBe(400)
-    expect(await calls()).toEqual({ prayer: [], transcript: [] })
+    expect(await calls()).toEqual({ prayer: [], transcript: [], transcriptPeak: 0 })
   })
 
   it('una ruta desconocida → 404', async () => {
@@ -207,7 +221,7 @@ describe('lo demás', () => {
     await setMode({ scenario: 'lectura-falla' })
     await read()
     await post('/__stub/reset', {})
-    expect(await calls()).toEqual({ prayer: [], transcript: [] })
+    expect(await calls()).toEqual({ prayer: [], transcript: [], transcriptPeak: 0 })
     expect((await read()).status).toBe(200)
     expect(await (await setMode({})).json()).toEqual({ prayerDelayMs: 4000, transcriptDelayMs: 0, transcriptText: null, scenario: null, match: null })
   })

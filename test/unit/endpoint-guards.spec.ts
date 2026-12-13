@@ -164,7 +164,7 @@ describe('guards de los endpoints', () => {
     expect(files.filter(f => (isPublic(f) || isCron(f)) && f.includes('calendario'))).toEqual([])
   })
 
-  it('los 12 endpoints del panel de sonidos exigen rol de equipo y ninguno es público ni exento; borrar y cambiar packs pasa quién llama', () => {
+  it('los 14 endpoints del panel de sonidos exigen rol de equipo y ninguno es público ni exento; borrar y cambiar packs pasa quién llama', () => {
     const soundboard = files.filter(f => f.startsWith('soundboard/'))
     expect(soundboard).toEqual([
       'soundboard/carpeta.post.ts',
@@ -176,6 +176,8 @@ describe('guards de los endpoints', () => {
       'soundboard/packs/index.post.ts',
       'soundboard/sonidos/[id]/favorito.delete.ts',
       'soundboard/sonidos/[id]/favorito.put.ts',
+      'soundboard/sonidos/[id]/index.get.ts',
+      'soundboard/sonidos/descartar.post.ts',
       'soundboard/sonidos/index.get.ts',
       'soundboard/sonidos/index.post.ts',
       'soundboard/sonidos/papelera.post.ts',
@@ -186,9 +188,13 @@ describe('guards de los endpoints', () => {
     expect(source('soundboard/packs/[id]/index.patch.ts')).toMatch(/renameSoundPack\(id, name, profile\)/)
     expect(source('soundboard/packs/[id]/index.delete.ts')).toMatch(/deleteSoundPack\(paramId\(event\), profile\)/)
     expect(source('soundboard/sonidos/index.post.ts')).toMatch(/registerSound\(input, profile\)/)
+    // Descartar una subida: solo la propia, y nunca un archivo que ya es sonido (lo decide la sentencia).
+    expect(source('soundboard/sonidos/descartar.post.ts')).toMatch(/discardSoundUpload\(fileId, profile\)/)
     // Los favoritos son siempre de quien llama.
     expect(source('soundboard/sonidos/[id]/favorito.put.ts')).toMatch(/setFavorite\(paramId\(event\), profile\.userId\)/)
     expect(source('soundboard/sonidos/[id]/favorito.delete.ts')).toMatch(/clearFavorite\(paramId\(event\), profile\.userId\)/)
+    // La página de un sonido: el favorito que trae también es de quien llama.
+    expect(source('soundboard/sonidos/[id]/index.get.ts')).toMatch(/getSound\(paramId\(event\), profile\.userId\)/)
     expect(files.filter(f => (isPublic(f) || isCron(f)) && f.includes('soundboard'))).toEqual([])
   })
 

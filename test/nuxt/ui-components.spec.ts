@@ -492,13 +492,27 @@ describe('tarjetas y listas de archivos', () => {
 describe('FilePreview', () => {
   it.each([
     [{ category: 'image' as const }, 'img'],
-    [{ category: 'audio' as const, extension: 'mp3', name: 'a.mp3' }, 'audio[controls]'],
-    [{ category: 'video' as const, extension: 'mp4', name: 'v.mp4' }, 'video[controls]'],
     [{ category: 'presentation' as const, extension: 'pdf', name: 's.pdf' }, 'iframe[title="Vista previa de s.pdf"]'],
   ])('elige el visor según el tipo (%o)', async (changes, selector) => {
     const wrapper = await mountSuspended(FilePreview, { props: { file: file(changes) } })
     expect(wrapper.find(selector).exists()).toBe(true)
     expect(wrapper.find(selector).attributes('src')).toBe('/api/files/f1/content')
+  })
+
+  // Audio y video suenan en el reproductor de toda la app: siguen al cambiar de página (ver media-continuity.spec.ts).
+  it('audio: los controles del reproductor de toda la app, sin un <audio> propio', async () => {
+    const wrapper = await mountSuspended(FilePreview, { props: { file: file({ category: 'audio', extension: 'mp3', name: 'a.mp3' }) } })
+    expect(wrapper.find('audio').exists()).toBe(false)
+    expect(wrapper.find('button[aria-label="Reproducir a.mp3"]').exists()).toBe(true)
+    expect(wrapper.find('input[aria-label="Posición"]').exists()).toBe(true)
+  })
+
+  it('video: su miniatura (o nombre) con «Reproducir», sin un <video> propio', async () => {
+    const wrapper = await mountSuspended(FilePreview, { props: { file: file({ category: 'video', extension: 'mp4', name: 'v.mp4' }) } })
+    expect(wrapper.find('video').exists()).toBe(false)
+    expect(wrapper.get('button[aria-label="Reproducir v.mp4"] img').attributes('src')).toBe('/api/files/f1/thumbnail')
+    const bare = await mountSuspended(FilePreview, { props: { file: file({ category: 'video', extension: 'mp4', name: 'v.mp4', hasThumbnail: false }) } })
+    expect(bare.get('button[aria-label="Reproducir v.mp4"]').text()).toContain('v.mp4')
   })
 
   it('una HEIC con copia JPEG muestra la vista previa; si la copia no carga, ofrece descargar el original', async () => {

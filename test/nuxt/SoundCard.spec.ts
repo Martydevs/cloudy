@@ -63,4 +63,37 @@ describe('SoundCard', () => {
     expect(wrapper.classes()).toEqual(expect.arrayContaining(['border-primary', 'ring-2']))
     expect((wrapper.get('input[type="checkbox"]').element as HTMLInputElement).checked).toBe(true)
   })
+
+  it('«Abrir reproductor» lleva a la página del sonido, antes de la casilla', async () => {
+    const wrapper = await mount()
+    const open = wrapper.get('a[aria-label="Abrir reproductor de Aplausos"]')
+    expect(open.attributes('href')).toBe('/soundboard/s1')
+    expect(open.classes()).toEqual(expect.arrayContaining(['btn', 'btn-square']))
+    expect(open.classes()).not.toEqual(expect.arrayContaining(['btn-sm']))
+    const row = open.element.parentElement!
+    const children = [...row.children]
+    expect(children.indexOf(open.element)).toBe(children.length - 2)
+    expect(wrapper.text()).not.toContain('Largo')
+  })
+
+  it('un sonido largo dice «Largo» y `h:mm:ss`, no tiene reproducción instantánea y su botón principal abre el reproductor', async () => {
+    const wrapper = await mount({ sound: sound({ name: 'Prédica', durationMs: 5_400_000 }) })
+    expect(wrapper.text()).toContain('1:30:00')
+    expect(wrapper.get('.badge').text()).toBe('Largo')
+    expect(wrapper.text()).toContain('Se escucha en su reproductor')
+    expect(wrapper.find('button[aria-label="Reproducir Prédica"]').exists()).toBe(false)
+    const links = wrapper.findAll('a[aria-label="Abrir reproductor de Prédica"]')
+    expect(links).toHaveLength(1)
+    expect(links[0]!.attributes('href')).toBe('/soundboard/s1')
+    expect(links[0]!.classes()).toContain('btn-circle')
+    // Sin onda decorativa.
+    expect(wrapper.findAll('[aria-hidden="true"] > span.rounded-full')).toHaveLength(0)
+    expect(wrapper.emitted('toggle')).toBeUndefined()
+  })
+
+  it('12 minutos se leen «12:00» y es largo', async () => {
+    const wrapper = await mount({ sound: sound({ durationMs: 720_000 }) })
+    expect(wrapper.text()).toContain('12:00')
+    expect(wrapper.text()).toContain('Largo')
+  })
 })

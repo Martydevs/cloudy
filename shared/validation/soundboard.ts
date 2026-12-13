@@ -6,6 +6,8 @@ import {
   SOUND_CATEGORY_MAX,
   SOUND_CATEGORY_TONES,
   SOUND_EXTENSIONS,
+  SOUND_INSTANT_MAX_BYTES,
+  SOUND_INSTANT_MAX_MS,
   SOUND_MAX_BYTES,
   SOUND_MAX_DURATION_MS,
   SOUND_NAME_MAX,
@@ -77,19 +79,41 @@ export function waveformBars(id: string, count: number = SOUND_WAVEFORM_BARS): n
   })
 }
 
-/** `m:ss`. `ceil` para la duración (un sonido de 0.4 s dura «0:01»); `floor` para lo transcurrido. */
-export function formatSoundTime(ms: number, mode: 'floor' | 'ceil' = 'floor'): string {
+/**
+ * `m:ss`, o `h:mm:ss` desde una hora (o siempre, con `hours`). `ceil` para la duración (un sonido de 0.4 s dura «0:01»);
+ * `floor` para lo transcurrido.
+ */
+export function formatSoundTime(ms: number, mode: 'floor' | 'ceil' = 'floor', hours = false): string {
   const seconds = Math.max(0, Number.isFinite(ms) ? Math[mode](ms / 1000) : 0)
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const h = Math.floor(seconds / 3600)
+  if (h > 0 || hours) return `${h}:${pad(Math.floor(seconds % 3600 / 60))}:${pad(seconds % 60)}`
+  return `${Math.floor(seconds / 60)}:${pad(seconds % 60)}`
 }
 
-export type SoundFileProblem = 'type' | 'size' | 'duration'
+/** Transcurrido y total con el mismo formato: con un total de una hora o más, los dos van en `h:mm:ss` («0:30:18 / 1:00:00»). */
+export function formatSoundProgress(elapsedMs: number, totalMs: number): { elapsed: string, total: string } {
+  const total = formatSoundTime(totalMs, 'ceil')
+  const hours = total.split(':').length === 3
+  return { elapsed: formatSoundTime(Math.min(elapsedMs, totalMs), 'floor', hours), total }
+}
 
-/** Qué impide usar un audio en el panel, o `null`. Sin duración (aún no se midió) solo revisa tipo y tamaño. */
+/** Un sonido «largo» (más de 30 s) no suena desde su tarjeta: se escucha en su página. */
+export function isLongSound(durationMs: number): boolean {
+  return durationMs > SOUND_INSTANT_MAX_MS
+}
+
+export type SoundFileProblem = 'type' | 'size' | 'duration' | 'instantSize'
+
+/**
+ * Qué impide usar un audio en el panel, o `null`. Sin duración (aún no se midió) solo revisa tipo y tamaño. Un efecto
+ * (hasta 30 s, se decodifica entero) tiene su propio tope de tamaño; el servidor lo repite al registrar.
+ */
 export function soundFileProblem(file: { name: string, size: number }, durationMs?: number | null): SoundFileProblem | null {
   if (!(SOUND_EXTENSIONS as readonly string[]).includes(getExtension(file.name))) return 'type'
   if (file.size <= 0 || file.size > SOUND_MAX_BYTES) return 'size'
   if (durationMs != null && (!(durationMs > 0) || durationMs > SOUND_MAX_DURATION_MS)) return 'duration'
+  if (durationMs != null && !isLongSound(durationMs) && file.size > SOUND_INSTANT_MAX_BYTES) return 'instantSize'
   return null
 }
 
@@ -97,6 +121,7 @@ export const SOUND_FILE_PROBLEM_MESSAGES: Record<SoundFileProblem, string> = {
   type: SOUNDBOARD_MESSAGES.fileType,
   size: SOUNDBOARD_MESSAGES.fileSize,
   duration: SOUNDBOARD_MESSAGES.fileDuration,
+  instantSize: SOUNDBOARD_MESSAGES.fileInstantSize,
 }
 
 export const soundName = () => str({ max: SOUND_NAME_MAX })
@@ -125,6 +150,9 @@ export const soundInput = object({
   durationMs: int({ min: 1, max: SOUND_MAX_DURATION_MS, message: SOUNDBOARD_MESSAGES.fileDuration }),
 })
 export type SoundInput = typeof soundInput extends Validator<infer T> ? T : never
+
+/** Descartar el audio de una subida que no llegó a ser sonido. */
+export const soundDiscardInput = object({ fileId: uuid() })
 
 /** Borrar uno o varios sonidos (mandar su audio a la papelera). */
 export const soundTrashInput = object({ ids: uniqueIds(SOUND_TRASH_MAX) })

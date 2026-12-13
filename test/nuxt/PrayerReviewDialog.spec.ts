@@ -15,7 +15,13 @@ import { prayer } from './prayer-fixtures'
 type Reply = (event: H3Event) => unknown
 
 const REQUESTS = [prayer(1), prayer(2), prayer(3)]
-const [A, B, C] = REQUESTS.map(request => request.id) as [string, string, string]
+/** Cinco peticiones: con las cuatro primeras leyéndose (`PRAYER_TRANSCRIPT_CONCURRENCY`), la quinta espera. */
+const FIVE = [1, 2, 3, 4, 5].map(n => prayer(n))
+const [A, B, C, D, E] = FIVE.map(request => request.id) as [string, string, string, string, string]
+/** Las cuatro primeras se quedan leyéndose para siempre. */
+const readForever = () => {
+  for (const id of [A, B, C, D]) reads.set(id, () => new Promise(() => {}))
+}
 
 const transcript = (fileId: string, changes: Partial<PrayerTranscript> = {}): PrayerTranscript => ({
   fileId, text: `Texto de ${fileId.slice(-1)}`, status: 'draft', origin: 'model', verifiedAt: null, verifiedBy: null, updatedAt: '2026-11-17T10:00:00.000Z',
@@ -70,7 +76,7 @@ beforeEach(() => {
   useState('prayer-review-requests').value = []
   useToast().toasts.value = []
   mockApi('GET', '/api/peticiones/transcripciones', (event: H3Event) => (listReply ? listReply(event) : stored))
-  for (const id of [A, B, C]) {
+  for (const id of [A, B, C, D, E]) {
     mockApi('POST', `/api/peticiones/transcripciones/${id}/lectura`, (event: H3Event) => (reads.get(id) ?? (() => transcript(id)))(event))
     mockApi('PATCH', `/api/peticiones/transcripciones/${id}`, async (event: H3Event) => {
       const reply = saves.get(id)
@@ -236,19 +242,19 @@ describe('PrayerReviewDialog', () => {
     })
 
     it('mientras la foto espera o se lee también se puede ver, para escribirla a mano', async () => {
-      reads.set(A, () => new Promise(() => {}))
-      const wrapper = await mount([prayer(1), prayer(2)])
+      readForever()
+      const wrapper = await mount(FIVE)
       expect(wrapper.text()).toContain('Leyendo la foto…')
       expect(buttonsWithText(wrapper, 'Ver imagen')).toHaveLength(1)
       await photoToggle(wrapper).trigger('click')
       expect(photoToggle(wrapper).attributes('aria-expanded')).toBe('true')
       expect(photoPanel(wrapper).attributes('inert')).toBeUndefined()
 
-      await cardButton(wrapper, 2).trigger('click')
+      await cardButton(wrapper, 5).trigger('click')
       await flush()
       expect(wrapper.text()).toContain('En espera:')
       expect(photoToggle(wrapper).text()).toBe('Ocultar imagen')
-      expect(photoPanel(wrapper).get('img').attributes('alt')).toBe('Foto de la petición de Invitado 2')
+      expect(photoPanel(wrapper).get('img').attributes('alt')).toBe('Foto de la petición de Invitado 5')
     })
 
     it('con la lectura fallida también se puede ver la foto', async () => {
@@ -541,41 +547,43 @@ describe('PrayerReviewDialog', () => {
       ['quota_exceeded', 'Se agotó el crédito del servicio de lectura. Avisa a un administrador; mientras tanto puedes escribir cada texto a mano.'],
       ['not_configured', 'La lectura de fotos no está configurada. Avisa a un administrador; mientras tanto puedes escribir cada texto a mano.'],
     ])('%s: avisa que hace falta un administrador, deja de leer y permite escribir a mano', async (code, banner) => {
-      reads.set(A, fail(503, { code }))
-      const wrapper = await mount()
+      for (const id of [A, B, C, D]) reads.set(id, fail(503, { code }))
+      const wrapper = await mount(FIVE)
       expect(wrapper.findAll('section [role="alert"]')[0]!.text()).toBe(banner)
-      expect(readBodies()).toHaveLength(1)
+      // Las cuatro primeras empezaron a la vez; la quinta ya no se intenta.
+      expect(readBodies()).toHaveLength(4)
       expect(buttonsWithText(wrapper, 'Reintentar')).toHaveLength(0)
-      expect([1, 2, 3].map(n => cardButton(wrapper, n).attributes('aria-label'))).toEqual([
-        'Petición de Invitado 1: no se pudo leer', 'Petición de Invitado 2: no se pudo leer', 'Petición de Invitado 3: no se pudo leer',
-      ])
+      expect([1, 2, 3, 4, 5].map(n => cardButton(wrapper, n).attributes('aria-label'))).toEqual(
+        [1, 2, 3, 4, 5].map(n => `Petición de Invitado ${n}: no se pudo leer`),
+      )
       await buttonsWithText(wrapper, 'Escribir a mano')[0]!.trigger('click')
       await flush()
       expect(wrapper.find('textarea').exists()).toBe(true)
     })
 
     it('mientras una foto espera o se lee también se puede escribir a mano', async () => {
-      reads.set(A, () => new Promise(() => {}))
-      const wrapper = await mount([prayer(1), prayer(2)])
+      readForever()
+      const wrapper = await mount(FIVE)
       expect(wrapper.text()).toContain('Leyendo la foto… suele tardar unos segundos.')
-      await cardButton(wrapper, 2).trigger('click')
+      await cardButton(wrapper, 5).trigger('click')
       await flush()
       expect(wrapper.text()).toContain('En espera: la foto se lee en cuanto terminen las anteriores.')
       await buttonsWithText(wrapper, 'Escribir a mano')[0]!.trigger('click')
       await flush()
       expect(text(wrapper)).toBe('')
-      expect(cardButton(wrapper, 2).attributes('aria-label')).toBe('Petición de Invitado 2: sin verificar')
+      expect(cardButton(wrapper, 5).attributes('aria-label')).toBe('Petición de Invitado 5: sin verificar')
     })
   })
 
-  it('desmontar el diálogo deja de leer', async () => {
-    reads.set(A, () => new Promise(() => {}))
-    const wrapper = await mount([prayer(1), prayer(2)])
+  it('desmontar el diálogo deja de leer: las que se leían se abandonan y la quinta no empieza', async () => {
+    readForever()
+    const wrapper = await mount(FIVE)
     expect(usePrayerReview().phase.value).toBe('ready')
+    expect(readBodies()).toHaveLength(4)
     wrapper.unmount()
     expect(usePrayerReview().phase.value).toBe('idle')
     await flush(8)
-    expect(readBodies()).toHaveLength(1)
+    expect(readBodies()).toHaveLength(4)
   })
 
   it('los controles táctiles miden al menos 44 px: sin btn-sm ni btn-xs como tamaño base', async () => {

@@ -11,6 +11,9 @@ const isPdf = computed(() => props.file.extension === 'pdf')
 const isHeic = computed(() => props.file.extension === 'heic')
 const imageSrc = computed(() => (isHeic.value ? `/api/files/${props.file.id}/preview` : src.value))
 const failed = ref(false)
+// Audio y video suenan en el reproductor de toda la app (`useLongPlayer`): siguen al salir de la página y la bandeja los
+// muestra; al volver, esta vista previa muestra lo que sigue sonando, sin empezar de nuevo.
+const track = computed(() => fileTrack(props.file))
 </script>
 
 <template>
@@ -24,24 +27,10 @@ const failed = ref(false)
       decoding="async"
       @error="failed = true"
     >
-    <!-- Controles nativos: accesibles por teclado y lector de pantalla en todos los navegadores. -->
-    <audio
-      v-else-if="file.category === 'audio'"
-      :src="src"
-      controls
-      preload="metadata"
-      class="w-full max-w-xl p-4"
-      :aria-label="`Reproducir ${file.name}`"
-    />
-    <video
-      v-else-if="file.category === 'video'"
-      :src="src"
-      controls
-      preload="metadata"
-      playsinline
-      class="aspect-video max-h-[70dvh] w-full"
-      :aria-label="`Reproducir ${file.name}`"
-    />
+    <div v-else-if="file.category === 'audio'" class="w-full max-w-xl p-3 sm:p-4">
+      <SoundLongPlayer :sound="track" class="w-full" />
+    </div>
+    <DriveVideoPlayer v-else-if="file.category === 'video'" :file="file" />
     <iframe
       v-else-if="isPdf"
       :src="src"
