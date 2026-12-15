@@ -81,18 +81,16 @@ async function open(url: string) {
 
 <template>
   <div class="flex flex-col gap-8" :class="{ 'pb-56 sm:pb-24': selected.length > 0 }">
-    <div class="flex flex-col gap-4">
-      <header class="flex flex-col gap-1">
-        <h1 class="text-2xl font-semibold">Canciones</h1>
-        <p class="text-base-content/70">Pega el enlace de una canción de Letras.com para ver su letra y descargar la presentación.</p>
-      </header>
-
+    <DashboardPage
+      title="Canciones"
+      description="Pega el enlace de una canción de Letras.com para ver su letra y descargar la presentación."
+    >
       <YoutubeServiceBanner v-if="bannerState" :state="bannerState" @retry="service.retry()" />
 
       <SongUrlInput v-model:batch-mode="batchMode" :busy="searching" :error="fetchError" @submit="open" />
 
       <LazySongBatchQueue v-if="queue.visible.value" />
-    </div>
+    </DashboardPage>
 
     <SongCollectionRow
       :collections="collectionList?.items ?? null"

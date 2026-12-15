@@ -254,6 +254,8 @@ describe('Usuarios · selección múltiple', () => {
   const eva = user({ userId: 'u3', email: 'eva@iglesia.org', name: 'Eva', status: 'active', role: 'editor' })
   const batchPosts = () => calls.filter(c => c.method === 'POST' && c.url === '/api/users/batch')
   const bar = (wrapper: Queryable) => wrapper.findAll('[role="region"][aria-label="Selección"]')[0]
+  // La barra es un componente `Lazy`: su chunk llega aparte.
+  const waitForBar = (wrapper: Queryable) => vi.waitFor(() => expect(bar(wrapper)).toBeDefined(), { timeout: 5000 })
   const toast = () => useToast().toasts.value.at(-1)
 
   /** Monta la página y marca en la tabla las cuentas con esos nombres. */
@@ -262,8 +264,7 @@ describe('Usuarios · selección múltiple', () => {
     await flush()
     const table = wrapper.get('table')
     for (const name of names) await table.get(`input[aria-label="Seleccionar a ${name}"]`).setValue(true)
-    // La barra es un componente `Lazy`: su chunk llega aparte.
-    await vi.waitFor(() => expect(bar(wrapper)).toBeDefined())
+    await waitForBar(wrapper)
     return wrapper
   }
 
@@ -286,7 +287,7 @@ describe('Usuarios · selección múltiple', () => {
     const all = table.get('input[aria-label="Seleccionar todas las cuentas de esta página"]')
     const allState = () => all.element as HTMLInputElement
     await table.get('input[aria-label="Seleccionar a Luis"]').setValue(true)
-    await vi.waitFor(() => expect(bar(wrapper)).toBeDefined())
+    await waitForBar(wrapper)
     expect(bar(wrapper)!.get('[role="status"]').text()).toBe('1 seleccionado')
     // Con parte de la página marcada, la casilla de la cabecera queda en estado intermedio.
     expect([allState().checked, allState().indeterminate]).toEqual([false, true])

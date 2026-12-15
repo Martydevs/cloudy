@@ -1,0 +1,9 @@
+# Tasks
+
+## 1. Extract and verify the dashboard page frame
+
+- [ ] 1.1 Implement the `DashboardPage` contract in `design.md`; migrate Activity, Users, Home, Trash, Requests, Songs, and YouTube as specified, preserving layout and actions. Add focused Nuxt tests for the accessible heading, optional description, body, slot overrides and action click, root class fallthrough, and wide spacing. Run `bun run typecheck`, the focused `DashboardPage.spec.ts` and existing migrated-page tests, then `bun run test:unit`, `bun run test:nuxt`, `bun run test:e2e` (isolated `.env.test` only), `bun run test:coverage`, and `bun run build`. Last, use `bun run dev` and `agent-browser` with an authenticated development admin to verify all seven pages at 360 px and ≥1280 px in both themes: headings and descriptions, alignment and keyboard access, loading/empty/error/content where applicable, selection padding, horizontal overflow, and console errors. Do not invoke destructive actions during browser QA. Report results and any unavailable checks before completing the task.
++
++Verification: typecheck, focused component and page tests, production build, and the full unit/Nuxt coverage run passed (3,333 tests; 97.9% lines, 92.53% branches). The isolated E2E run stalled during database migration, so the gate remains open.
++
++Authenticated development browser: all seven routes passed at 360 px and 1280 px in both themes. Verified headings, copy, spacing, Requests action alignment and visible keyboard focus, and no page-level horizontal overflow or console errors. Keyboard selection applied and cleared the expected padding in Users, Songs, and YouTube. Requests showed loading, empty, and error states and recovered on retry after aborting a read locally. The development trash was empty; its conditional admin action was covered by the Nuxt page tests, not exercised in the browser. No destructive actions were run.

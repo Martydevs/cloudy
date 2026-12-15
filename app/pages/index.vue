@@ -21,12 +21,11 @@ const firstName = computed(() => profile.value?.name.split(' ')[0] ?? '')
 </script>
 
 <template>
-  <div class="flex flex-col gap-6">
-    <header class="flex flex-col gap-1">
-      <h1 class="text-2xl font-semibold">Hola{{ firstName ? `, ${firstName}` : '' }}</h1>
-      <p class="text-base-content/70">Esto es lo que pasa en el disco del equipo.</p>
-    </header>
-
+  <DashboardPage
+    :title="firstName ? `Hola, ${firstName}` : 'Hola'"
+    description="Esto es lo que pasa en el disco del equipo."
+    wide-spacing
+  >
     <section aria-label="Accesos rápidos" class="flex flex-wrap gap-2">
       <button type="button" class="btn btn-primary" @click="upload.open(null)">
         <Icon name="lucide:upload" class="size-4" aria-hidden="true" />
@@ -109,5 +108,5 @@ const firstName = computed(() => profile.value?.name.split(' ')[0] ?? '')
         </ul>
       </section>
     </template>
-  </div>
+  </DashboardPage>
 </template>

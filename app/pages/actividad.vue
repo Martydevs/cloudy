@@ -73,12 +73,7 @@ const usersHintId = useId()
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
-    <header class="flex flex-col gap-1">
-      <h1 class="text-2xl font-semibold">Actividad</h1>
-      <p class="text-base-content/70">Quién hizo qué en el disco del equipo.</p>
-    </header>
-
+  <DashboardPage title="Actividad" description="Quién hizo qué en el disco del equipo.">
     <div class="flex flex-col gap-2 sm:flex-row">
       <!-- Mismo ancho para ambas etiquetas: los dos selectores quedan alineados en teléfono. -->
       <label class="flex min-w-0 flex-1 items-center gap-2">
@@ -143,5 +138,5 @@ const usersHintId = useId()
         <button v-else-if="nextCursor" type="button" class="btn" @click="loadMore()">Cargar más</button>
       </div>
     </template>
-  </div>
+  </DashboardPage>
 </template>

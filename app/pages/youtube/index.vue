@@ -113,12 +113,7 @@ const sectionTitle = computed(() => SECTIONS.find(s => s.value === section.value
 
 <template>
   <div class="flex flex-col gap-8" :class="{ 'pb-40 sm:pb-24': selected.length > 0 && section === 'history' }">
-    <div class="flex flex-col gap-4">
-      <header class="flex flex-col gap-1">
-        <h1 class="text-2xl font-semibold">YouTube</h1>
-        <p class="text-base-content/70">Pega el enlace de un video para verlo y descargarlo como video o audio.</p>
-      </header>
-
+    <DashboardPage title="YouTube" description="Pega el enlace de un video para verlo y descargarlo como video o audio.">
       <YoutubeServiceBanner
         v-if="service.state.value !== 'up' && service.state.value !== 'unknown'"
         :state="service.state.value"
@@ -126,7 +121,7 @@ const sectionTitle = computed(() => SECTIONS.find(s => s.value === section.value
       />
 
       <YoutubeUrlInput :busy="navigating" @submit="open" />
-    </div>
+    </DashboardPage>
 
     <YoutubePlaylistRow
       :playlists="playlists?.items ?? null"

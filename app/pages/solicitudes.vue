@@ -84,17 +84,13 @@ const EMPTY: Record<SubmissionStatus, string> = {
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
-    <header class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex flex-col gap-1">
-        <h1 class="text-2xl font-semibold">Solicitudes</h1>
-        <p class="text-base-content/70">Material que enviaron los invitados, listo para revisar.</p>
-      </div>
+  <DashboardPage title="Solicitudes" description="Material que enviaron los invitados, listo para revisar.">
+    <template #actions>
       <button type="button" class="btn" @click="copyGuestLink">
         <Icon name="lucide:link" class="size-4" aria-hidden="true" />
         Copiar enlace para invitados
       </button>
-    </header>
+    </template>
 
     <div role="tablist" class="tabs tabs-box w-fit">
       <button
@@ -140,5 +136,5 @@ const EMPTY: Record<SubmissionStatus, string> = {
         </li>
       </ul>
     </section>
-  </div>
+  </DashboardPage>
 </template>
