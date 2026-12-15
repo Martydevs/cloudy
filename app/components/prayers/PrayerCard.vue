@@ -50,15 +50,15 @@ const photoFailed = ref(false)
       >
     </label>
 
-    <!-- Sin `relative`: la etiqueta estirada (posicionada) debe quedar encima de la foto para recibir el clic. -->
-    <div class="aspect-[4/3] w-full bg-base-200">
+    <!-- La foto absoluta no aporta su tamaño intrínseco a la altura de la tarjeta; la etiqueta sigue por encima. -->
+    <div class="relative aspect-[4/3] w-full shrink-0 bg-base-200">
       <img
         v-if="(priority || near) && !photoFailed"
         :src="request.previewUrl"
         :alt="`Foto enviada por ${request.senderName}`"
         decoding="async"
         :fetchpriority="priority ? 'high' : 'low'"
-        class="size-full object-cover"
+        class="absolute inset-0 size-full object-cover"
         @error="photoFailed = true"
       >
       <div v-else-if="photoFailed" class="flex size-full flex-col items-center justify-center gap-2 p-4 text-center text-base-content/70">

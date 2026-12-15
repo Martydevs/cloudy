@@ -78,6 +78,33 @@ beforeAll(async () => {
 })
 
 describe('US1 · ver las peticiones y elegir cuáles proyectar', () => {
+  it('mantiene la altura de la fila con fotos de proporciones extremas', async () => {
+    const dimensions = ['1 10000', '10000 1', '100 1000', '1000 100', '100 100']
+    const requests = await seedRequests('Proporción', dimensions.length)
+    const page = await editorPage()
+    for (const [index, request] of requests.entries()) {
+      const [width, height] = dimensions[index]!.split(' ')
+      await page.route(`**/api/files/${request.fileId}/content`, route => route.fulfill({
+        contentType: 'image/svg+xml',
+        body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%"/></svg>`,
+      }))
+    }
+    await openPage(page)
+    let cardHeight: number | undefined
+    for (const request of requests) {
+      const currentCard = card(page, request.name)
+      await currentCard.scrollIntoViewIfNeeded()
+      const image = currentCard.getByRole('img')
+      await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true)
+      const size = await image.boundingBox()
+      expect(size!.height / size!.width).toBeCloseTo(3 / 4, 2)
+      const height = (await currentCard.boundingBox())!.height
+      cardHeight ??= height
+      expect(height).toBeCloseTo(cardHeight, 0)
+    }
+    await page.close()
+  })
+
   it('solo aparecen las aprobadas, con foto, nombre, fechas y nota', async () => {
     // Nombres propios de este archivo: la cola de Solicitudes es compartida y `guest-queue.spec.ts` usa «Rechazada <runId>».
     const hidden = {
