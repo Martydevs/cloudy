@@ -3,16 +3,14 @@
   "mcpServers": {
     "Neon": {
       "type": "http",
-      "url": "https://mcp.neon.tech/mcp",
-      "enabled": false
+      "url": "https://mcp.neon.tech/mcp"
     },
     "regle": {
       "command": "npx",
       "args": [
         "-y",
         "@regle/mcp-server"
-      ],
-      "enabled": false
+      ]
     },
     "vibe-annotations": {
       "type": "http",
