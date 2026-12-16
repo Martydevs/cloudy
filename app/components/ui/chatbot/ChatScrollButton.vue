@@ -1,0 +1,20 @@
+<script setup lang="ts">
+// Botón «ir al último mensaje» de `ChatContainer` (port de `ScrollButton` de prompt-kit). Solo aparece cuando la persona
+// subió; mientras está oculto es `inert` (ni foco ni lectores de pantalla). Va en la ranura `overlay` del contenedor.
+withDefaults(defineProps<{ label?: string }>(), { label: 'Ir al último mensaje' })
+
+const { isAtBottom, scrollToBottom } = injectChat(CHAT_SCROLL, 'ChatScrollButton', 'ChatContainer')
+</script>
+
+<template>
+  <button
+    type="button"
+    class="btn btn-circle border-base-300 bg-base-100 shadow-md transition-all duration-150 ease-out motion-reduce:transition-none"
+    :class="isAtBottom ? 'pointer-events-none translate-y-4 scale-95 opacity-0' : 'translate-y-0 scale-100 opacity-100'"
+    :inert="isAtBottom"
+    :aria-label="label"
+    @click="scrollToBottom()"
+  >
+    <Icon name="lucide:chevron-down" class="size-5" aria-hidden="true" />
+  </button>
+</template>

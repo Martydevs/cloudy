@@ -27,6 +27,7 @@ export const navItems: NavItem[] = [
   { to: '/youtube', label: 'YouTube', icon: 'lucide:circle-play', roles: TEAM, description: 'Pega el enlace de un video para verlo y descargarlo como video o audio.' },
   { to: '/canciones', label: 'Canciones', icon: 'lucide:music', roles: TEAM, description: 'Pega el enlace de una canción de Letras.com para ver su letra y descargar la presentación.' },
   { to: '/soundboard', label: 'Soundboard', icon: 'lucide:audio-lines', roles: TEAM, description: messages.soundboard.description },
+  { to: '/asistente', label: 'Asistente', icon: 'lucide:bot-message-square', roles: TEAM }
 ]
 
 /** `/` solo es activo en el inicio; el resto también en sus subrutas (p. ej. /archivos/:id). */

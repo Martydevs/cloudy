@@ -295,6 +295,30 @@ describe('arquitectura de las capas', () => {
     expect(files.find(f => f.path === 'app/utils/sound-engine.ts')!.code).not.toMatch(/^import[^\n]+['"]howler['"]/m)
   })
 
+  it('marked y dompurify solo se cargan con import() dinámico desde app/utils/markdown.ts, y shiki desde app/utils/code-highlight.ts', () => {
+    const usersOf = (pkg: string) => files.filter(f => imports(f.code).some(spec => spec === pkg || spec.startsWith(`${pkg}/`))).map(f => f.path)
+    expect(usersOf('marked')).toEqual(['app/utils/markdown.ts'])
+    expect(usersOf('dompurify')).toEqual(['app/utils/markdown.ts'])
+    expect(usersOf('shiki')).toEqual(['app/utils/code-highlight.ts'])
+    expect(files.find(f => f.path === 'app/utils/markdown.ts')!.code).not.toMatch(/^import[^\n]+['"](marked|dompurify)['"]/m)
+    expect(files.find(f => f.path === 'app/utils/code-highlight.ts')!.code).not.toMatch(/^import[^\n]+['"]shiki['"]/m)
+  })
+
+  it('json-render y el AI SDK de Vue solo se usan desde las piezas de la UI generativa (que se cargan bajo demanda)', () => {
+    const usersOf = (pkg: RegExp) => files.filter(f => imports(f.code).some(spec => pkg.test(spec))).map(f => f.path).sort()
+    expect(usersOf(/^@json-render\//)).toEqual([
+      'app/components/assistant/AssistantGenerativeUiStory.vue',
+      'app/components/ui/chatbot/ChatGenerativeMessage.vue',
+      'app/components/ui/chatbot/ChatGenerativeUi.vue',
+      'app/utils/generative-ui-demo.ts',
+      'app/utils/generative-ui.ts',
+      'shared/generative-ui.ts',
+    ])
+    expect(usersOf(/^@ai-sdk\/vue$/)).toEqual(['app/components/assistant/AssistantGenerativeUiStory.vue'])
+    // La página carga la tarjeta como componente perezoso: nunca la importa directamente.
+    expect(files.find(f => f.path === 'app/pages/asistente/index.vue')!.code).toContain('<LazyAssistantGenerativeUiStory')
+  })
+
   it('heic-to solo se carga con import() dinámico desde app/utils/heic-to-jpeg.ts', () => {
     const users = files.filter(f => imports(f.code).includes('heic-to')).map(f => f.path)
     expect(users).toEqual(['app/utils/heic-to-jpeg.ts'])

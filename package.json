@@ -26,8 +26,11 @@
     "storage:setup:prod": "APP_ENV=production bun scripts/storage-setup.ts"
   },
   "dependencies": {
+    "@ai-sdk/vue": "4.0.198",
     "@aws-sdk/client-s3": "^3.1152.0",
     "@aws-sdk/s3-request-presigner": "^3.1152.0",
+    "@json-render/core": "0.24.0",
+    "@json-render/vue": "0.24.0",
     "@neondatabase/auth": "0.6.0-beta",
     "@neondatabase/serverless": "^1.2.0",
     "@nuxt/fonts": "1.0.1",
@@ -43,12 +46,15 @@
     "@tailwindcss/vite": "^4.3.3",
     "@vercel/functions": "^3.10.1",
     "@vueuse/nuxt": "15.0.0",
-    "ai": "^7.0.145",
+    "ai": "^7.1.8",
     "daisyui": "^5.7.50",
+    "dompurify": "3.5.1",
     "drizzle-orm": "^0.45.4",
     "heic-to": "^1.6.6",
     "howler": "2.2.4",
+    "marked": "18.4.2",
     "nuxt": "^4.6.1",
+    "shiki": "4.6.1",
     "tailwindcss": "^4.3.3",
     "vue": "^3.5.43",
     "zod": "^4.6.7"
