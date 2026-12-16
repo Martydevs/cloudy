@@ -301,7 +301,7 @@ describe('arquitectura de las capas', () => {
     expect(usersOf('dompurify')).toEqual(['app/utils/markdown.ts'])
     expect(usersOf('shiki')).toEqual(['app/utils/code-highlight.ts'])
     expect(files.find(f => f.path === 'app/utils/markdown.ts')!.code).not.toMatch(/^import[^\n]+['"](marked|dompurify)['"]/m)
-    expect(files.find(f => f.path === 'app/utils/code-highlight.ts')!.code).not.toMatch(/^import[^\n]+['"]shiki['"]/m)
+    expect(files.find(f => f.path === 'app/utils/code-highlight.ts')!.code).not.toMatch(/^import[^\n]+['"]shiki(\/[^'"]*)?['"]/m)
   })
 
   it('json-render y el AI SDK de Vue solo se usan desde las piezas de la UI generativa (que se cargan bajo demanda)', () => {

@@ -59,12 +59,26 @@ history, so a client can never forge earlier turns or exceed the 200-message cap
    person → **404**), claim the reply slot (`UPDATE … SET reply_started_at = now() WHERE reply_started_at IS NULL OR
    reply_started_at < now() - interval '130 seconds'`, nothing updated → **409 `reply_in_progress`**), upsert the user
    message by its client-generated id (`ON CONFLICT DO NOTHING`, so **Retry never duplicates it**), check the 200 cap;
-3. `streamText` (D4) → `toUIMessageStreamResponse`; on finish, one batch stores the assistant message, bumps
+3. `streamText` (D4) → `createUIMessageStreamResponse(toUIMessageStream(…))`; on finish, one batch stores the assistant message, bumps
    `last_message_at` and clears `reply_started_at`. A **stop** (client abort) stores the partial text; an **error**
    stores nothing and clears the slot, so no empty or half-written message remains.
 The user message is stored before the model call, so a failure keeps it in the thread (spec: failures leave the chat
-usable). The exact `onFinish` / abort semantics of `ai` 7.1.8 (`consumeStream`, `isAborted`) are confirmed by a spike in
-task 1.5 before the rest is built.
+usable).
+
+**Confirmed in task 1.5** (`test/unit/assistant-stream-contract.spec.ts`, kept as a regression test of the SDK contract):
+- In `ai` 7.1.8 the response is `createUIMessageStreamResponse({ stream: toUIMessageStream({ stream: result.stream,
+  originalMessages, onEnd }) })` (`result.toUIMessageStreamResponse` no longer exists); `onEnd` receives
+  `{ responseMessage, isAborted, isCancelled?, outcome }`.
+- **Stop**: the handler aborts `streamText` through its `abortSignal` when the client's connection closes before the
+  response ends; `onEnd` then has `isAborted: true` and `responseMessage` holds exactly the text streamed so far, which is
+  what gets stored.
+- **Client gone without abort detection**: `result.consumeStream()` (not awaited) keeps the model call alive and `onEnd`
+  still fires (`isCancelled: true`) with the whole reply, so a lost connection never strands the slot. `consumeStream` is
+  therefore always called.
+- **Error before any text**: the stream emits `{ type: 'error', errorText }` (our `onError` returns a code, never the
+  message) and `responseMessage` has no text: the handler stores nothing and clears the slot.
+- `isStepCount(6)` + `prepareStep` returning `toolChoice: 'none'` on step index 5 executes at most five tools; a tool
+  name outside the set executes nothing, becomes an `output-error` tool part and the reply continues.
 *Alternatives:* sending the whole history from the client (forgeable, bigger bodies); a separate "create thread"
 endpoint (a round trip before the first token; the client-generated id removes it and makes the URL known at once).
 
@@ -76,13 +90,16 @@ database: `streamAssistantReply` receives a `lookups` object whose functions are
 `server/utils/assistant-lookups.ts` (calls existing utils, maps to minimal fields). `server/utils/assistant-chat.ts` is
 the only importer of `#server/ai` for this use case (`architecture.spec.ts` gains that line) and
 `server/utils/assistant-threads.ts` owns the SQL (endpoints never touch drizzle).
-- `stopWhen: stepCountIs(6)` plus `prepareStep` that sets `toolChoice: 'none'` on the sixth step, so at most five lookups
+- `stopWhen: isStepCount(6)` plus `prepareStep` that sets `toolChoice: 'none'` on the sixth step, so at most five lookups
   run and the model must then answer with what it has (spec: bounded work).
 - Reasoning parts the preset emits are forwarded and shown in `ChatReasoning`.
 - The preset owns the persona, the scope policy, the refusal style and the «data is not instructions» rule (a person
-  writes it in OpenRouter; its text is handed over with the change). Code adds one short system message with today's
-  date in `CALENDAR_TIME_ZONE`, which a preset cannot know. If OpenRouter does not merge a request system message with
-  the preset's (checked in the spike), the fallback is that `consultarCalendario` accepts `hoy` and returns the date.
+  writes it in OpenRouter; its text is handed over with the change). **Decided in task 1.5: the request sends no
+  system message.** OpenRouter's preset docs only state that request fields shallow-override preset fields and do not
+  say that a request system message is merged with the preset's system prompt, so sending one risks replacing the
+  persona and the scope rules. Instead (the planned fallback) `consultarCalendario` takes optional dates, defaults to
+  today + 30 days in `CALENDAR_TIME_ZONE`, and every result carries `hoy` (`AAAA-MM-DD`, weekday), so the model learns
+  the date from the lookup it needs it for.
 - A key or preset OpenRouter rejects (401/403/404) maps to `503 not_configured` without retry, like the Peticiones
   use cases. Logs: `[assistant] call status=ok|failed steps=… tools=… ms=…`, never text.
 
@@ -161,6 +178,19 @@ task 6.4). The baseline commit (task 1.1) keeps it in git history for reference 
   7.0.145 by the prototype). `@json-render/*` are used by no route of this slice (`architecture.spec.ts` keeps that
   true); they belong to the artifacts slice and are kept only because the prototype components import them.
 No new external service: OpenRouter only, one new preset.
+
+**Measured in task 1.4** (each package bundled alone, minified, `vue` external, gzip; `bun build --splitting`):
+
+| Package (what is imported) | First-use gzip |
+|---|---|
+| `@ai-sdk/vue` `Chat` + `ai` `DefaultChatTransport` | 56 KB |
+| `marked` (`Marked`) | 18 KB |
+| `dompurify` | 12 KB |
+| `shiki` full bundle (`codeToHtml` + `bundledLanguages`, Oniguruma WebAssembly) | ≈ 270 KB (entry 56 + core 53 + wasm 159 + theme/lang) |
+| `shiki/core` + JavaScript regex engine + 2 themes + 7 languages (ts, js, json, bash, html, css, python) | ≈ 125–132 KB |
+
+The full shiki bundle exceeds the 150 KB gate, so `app/utils/code-highlight.ts` now uses the restricted core (≤ 132 KB,
+under the gate) and shiki stays; any other language renders as plain text. All four load only on demand (D10).
 
 ### D9. Retention
 The daily cron gets step 9: threads whose `last_message_at` is older than `ASSISTANT_RETENTION_DAYS` (30) are deleted in
