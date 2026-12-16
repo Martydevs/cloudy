@@ -28,9 +28,10 @@ function onAction(thread: { id: string, title: string }, key: string) {
     <div v-if="threads.status.value === 'idle' || threads.status.value === 'loading'" class="px-2">
       <SkeletonList :rows="5" />
     </div>
+    <!-- La columna es angosta aunque la ventana sea ancha: el aviso va siempre en columna (su `sm:flex-row` mira la ventana). -->
     <ErrorState
       v-else-if="threads.status.value === 'error'"
-      class="mx-1"
+      class="mx-1 sm:flex-col! sm:items-start!"
       :message="messages.assistant.recentsError"
       @retry="threads.load()"
     />
