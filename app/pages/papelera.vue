@@ -4,7 +4,6 @@ import { can } from '#shared/permissions'
 import type { TrashItem, TrashRestoreResult } from '#shared/types/api'
 
 definePageMeta({ layout: 'dashboard', access: 'private', roles: ['admin', 'editor'] })
-useHead({ title: 'Papelera · Cloudy' })
 
 const api = useApi()
 const toast = useToast()
@@ -86,7 +85,7 @@ async function emptyTrash() {
 </script>
 
 <template>
-  <DashboardPage title="Papelera" description="Lo eliminado se guarda aquí 30 días. Después se borra automáticamente.">
+  <DashboardPage>
     <template #actions>
       <button
         v-if="canEmpty && data?.length"

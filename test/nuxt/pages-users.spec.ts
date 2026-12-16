@@ -9,6 +9,7 @@ import ActividadPage from '~/pages/actividad.vue'
 import UsuariosPage from '~/pages/usuarios.vue'
 import { activityDetail, activityIcon, activityLabel } from '~/utils/activity-labels'
 import type { Queryable, QueryableWithGet } from './helpers/api'
+import { selectionBarInset } from './helpers/selection-bar'
 import { buttonsWithText, calls, failWith, flush, mockApi, resetCalls } from './helpers/api'
 
 const { navigateToMock } = vi.hoisted(() => ({ navigateToMock: vi.fn() }))
@@ -297,14 +298,14 @@ describe('Usuarios · selección múltiple', () => {
     await all.setValue(true)
     expect(bar(wrapper)!.get('[role="status"]').text()).toBe('3 seleccionados')
     expect([allState().checked, allState().indeterminate]).toEqual([true, false])
-    // Regresión: con `pb-40` la barra (tres acciones apiladas en teléfono, ~208 px) tapaba 24 px de la última cuenta.
-    expect(wrapper.element.classList).toContain('pb-56')
-    expect(wrapper.element.classList).toContain('sm:pb-24')
+    // Regresión: con un `pb-40` fijo la barra (tres acciones apiladas en teléfono, ~208 px) tapaba 24 px de la última
+    // cuenta. Ahora la barra publica su alto real y `AppShell` lo deja libre.
+    expect(selectionBarInset()).not.toBe('')
 
     await all.setValue(false)
     await flush()
     expect(bar(wrapper)).toBeUndefined()
-    expect(wrapper.element.classList).not.toContain('pb-56')
+    expect(selectionBarInset()).toBe('')
   })
 
   it('Desactivar manda la selección en una petición, sin preguntar si son cuentas ajenas, avisa y limpia la selección', async () => {

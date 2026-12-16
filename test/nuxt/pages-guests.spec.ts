@@ -243,7 +243,7 @@ describe('/solicitudes', () => {
 
   it('se titula Solicitudes y solo lista envíos: ya no hay solicitudes de acceso', async () => {
     mockApi('GET', '/api/submissions', [])
-    const wrapper = await mountSuspended(SolicitudesPage)
+    const wrapper = await mountSuspended(SolicitudesPage, { route: '/solicitudes' })
     await flush()
     expect(wrapper.get('h1').text()).toBe('Solicitudes')
     const headings = wrapper.findAll('h2').map(h => h.text())

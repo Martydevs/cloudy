@@ -54,7 +54,10 @@ describe('/youtube/:id', () => {
     // El iframe es el de toda la app (sigue al cambiar de página): va en una capa de <body>, sobre el hueco de la ficha.
     expect(wrapper.find('[data-youtube-slot]').exists()).toBe(true)
     expect(document.querySelector('[data-media-overlay="youtube"] iframe')?.getAttribute('src')).toContain('/embed/okShortVid1?')
-    expect(wrapper.find('h1').exists()).toBe(false)
+    // Sin datos todavía: el `h1` de la página es solo para lectores de pantalla y no hay título visible bajo el reproductor.
+    expect(wrapper.findAll('h1')).toHaveLength(1)
+    expect(wrapper.get('h1').classes()).toContain('sr-only')
+    expect(wrapper.find('section[aria-label="Datos del video"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

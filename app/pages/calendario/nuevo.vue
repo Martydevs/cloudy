@@ -4,7 +4,6 @@
 import { parseIsoDate } from '#shared/validation/calendar'
 
 definePageMeta({ layout: 'dashboard', access: 'private', roles: ['admin'] })
-useHead({ title: 'Agendar día · Cloudy' })
 
 const route = useRoute()
 const initialDate = typeof route.query.fecha === 'string' && parseIsoDate(route.query.fecha) !== null ? route.query.fecha : ''

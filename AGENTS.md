@@ -274,6 +274,16 @@ Never print or commit their values.
   open dialog, so e2e scope the result to `[data-view="progress"]`. E2E stub ids (`SOUNDBOARD_IMPORT_VIDEOS` in `test/e2e/setup/constants.ts`): `longAudVid1` (40 s MP3),
   `badAudVid01` (not an audio), `bigAudVid01` (announces 150 MB); `botCheckVd1` fails on the probe, so the page never shows the action: use `itemBotChk1`.
   `YT_SOUND_SHOTS=1` saves screenshots.
+- Page frame (change `dashboard-page-layout`): every dashboard page renders `ui/DashboardPage.vue` as its root (in `FileExplorer` and
+  `WorkDayForm` for the pages that delegate to them), which owns the only `<h1>`, the description, the `#back` / `#actions` slots, the
+  spacing (`gap`: `sm` | `md` | `lg` | `xl`), the width inside `<main>` (`width`: `narrow` = `max-w-2xl`, `form` = `max-w-5xl`, `fluid` for the
+  `calendar` layout) and the tab title (`<title> · Cloudy`, or `headTitle`). With no `title` it takes the label **and** description of the
+  active section from `navItems` (`useCurrentNavItem`, same rule as the side menu's highlight); with its own `title` it never inherits the
+  section description. `title=""` or `hideTitle` keeps the `<h1>` for screen readers only (`sr-only`; the section label when empty): detail
+  pages use it while their data loads, and `/youtube/<id>` and `/archivos/ver/<id>` always (their visible name sits under the player / in the
+  side card, and a header title above the instantly visible player would shift it when the data arrives). Never write a page `h1`, root
+  `flex flex-col gap-*` or `useHead` title by hand; exactly one `h1` per page (e2e query headings by name, and Playwright's strict mode fails
+  on two matches, so a visible copy of the `h1` text is not a heading: `aria-hidden` under the YouTube player).
 - Multi-select (Archivos, Usuarios): selection is a `string[]` of ids (`v-model:selected` on `FileGrid`/`FileList`; a local ref in
   `usuarios.vue`) that is pruned to what is on screen and cleared when the folder, search, type filter or page changes. Checkboxes
   are always visible inside a `size-11` label with an `aria-label` naming the item. Their look is the theme default, taken from the
@@ -285,8 +295,8 @@ Never print or commit their values.
   bar (this one, `YoutubeSelectionBar`, `SongSelectionBar`, `PrayerSelectionBar`) sits above the floating navigation bar and **the three** trays, which can be open on any dashboard page:
   `bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+var(--audio-tray-h,0px)+0.5rem)]` below `lg` (the Canciones tray stacks on the YouTube one and the playback tray `MediaTray` on both, `z-40`
   over the bar's `z-30`), then `lg:bottom-4 lg:right-[26rem]` beside them (see "Mobile navigation" below for the whole stack); write the full class literal (Tailwind only sees whole names).
-  While something is selected the page gets bottom padding at least as tall as its bar: `pb-40 sm:pb-24` in Archivos, `pb-56 sm:pb-24`
-  in Usuarios (three stacked actions, ~208 px at 360 px); the layout adds the trays' height on top. Bulk endpoints never fail the whole request for one
+  The padding under the content is set by `AppShell` with `--selection-bar-h`, which each bar publishes (`useSelectionBarInset`: its measured height,
+  removed on unmount); pages never write `pb-*` for it. Below `lg` it is added on top of the bar and trays; from `lg` the larger of trays and bar wins. Bulk endpoints never fail the whole request for one
   item: `POST /api/items/trash` (editor; ≤ 100 ids; one `db.batch`; `{ trashed, skipped }`) reuses `trashFileOps`/`trashFolderOps`
   from the single `DELETE`s, and `POST /api/users/batch` (admin; ≤ 20 ids; `disable` | `remove` | `role`) runs `adminLock()` plus one
   `guardedProfileUpdate` per account in order, so the last-admin guard sees earlier changes of the same batch; it answers
@@ -641,7 +651,8 @@ Never print or commit their values.
   selection bars a card beside them): bar `bottom: max(0.75rem, safe-area)` → YouTube tray `bottom-[calc(var(--mobile-nav-h,0px)+0.5rem)]` → Canciones tray
   `+var(--youtube-tray-h,0px)` → playback tray `MediaTray` `+var(--song-tray-h,0px)` → selection bars `+var(--audio-tray-h,0px)`. The tray variables hold **only their own height plus their gap** (8 px below `lg`, 16 px
   from `lg`; the breakpoint inside both trays is `lg`, not `sm`), so every consumer adds `--mobile-nav-h` exactly once; `AppShell` pads `<main>` with
-  `pb-[calc(var(--mobile-nav-h,0px)+var(--audio-tray-h,0px)+1rem)]` and adds the tray heights when they are open. Tray lists cap at `max-h-[20dvh]` below `lg` (`MediaTray`: `max-h-[30dvh]`, and only with more than one row); selection bars have no
+  `pb-[calc(var(--mobile-nav-h,0px)+var(--audio-tray-h,0px)+var(--selection-bar-h,0px)+1rem)]` and adds the tray heights when they are open
+  (`--selection-bar-h` is the selection bar's own height, see "Multi-select"; from `lg` the padding is the `max()` of trays and bar). Tray lists cap at `max-h-[20dvh]` below `lg` (`MediaTray`: `max-h-[30dvh]`, and only with more than one row); selection bars have no
   `max-h`/`overflow` (their pickers open upward, outside the bar, and would be clipped): on a short screen the trays collapse. Toasts are `sticky top-4 lg:top-20`.
   **Menu**: `AppShell` keeps only `mobileOpen`; «Abrir menú» (`aria-expanded`, `aria-controls="app-mobile-menu"`) opens `ui/BottomDrawer.vue`, a native `<dialog>`
   (`modal modal-bottom`) that owns the focus trap, Escape, scroll lock (daisyUI `:root:has(.modal[open])`) and top layer: no `inert`, `useScrollLock` or key handler in the

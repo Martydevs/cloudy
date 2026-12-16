@@ -78,7 +78,6 @@ const title = computed(() => {
 })
 const isEmpty = computed(() => folders.value.length === 0 && files.value.length === 0)
 
-useHead({ title: computed(() => `${title.value} · Cloudy`) })
 
 async function loadMore() {
   if (!cursor.value || loadingMore.value) return
@@ -163,29 +162,27 @@ const filterPressed = (value: FileKind | undefined) => (value ? kinds.value.incl
 </script>
 
 <template>
-  <div class="flex flex-col gap-4" :class="{ 'pb-40 sm:pb-24': selectable && selectedCount > 0 }">
-    <!-- Con algo marcado, el relleno de abajo deja sitio para que la barra de selección no tape contenido. -->
-    <Breadcrumbs v-if="!q && breadcrumbs.length > 1" :items="breadcrumbs" />
-
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <h1 class="min-w-0 truncate text-2xl font-semibold">{{ title }}</h1>
-      <div class="flex flex-wrap gap-2">
-        <NuxtLink v-if="q" :to="{ path: '/archivos', query: {} }" class="btn">
-          <Icon name="lucide:x" class="size-4" aria-hidden="true" />
-          Limpiar búsqueda
-        </NuxtLink>
-        <template v-else>
-          <button type="button" class="btn" @click="actions.open({ type: 'create', parentId: folderId })">
-            <Icon name="lucide:folder-plus" class="size-4" aria-hidden="true" />
-            Nueva carpeta
-          </button>
-          <button type="button" class="btn btn-primary" @click="upload.open(folderId)">
-            <Icon name="lucide:upload" class="size-4" aria-hidden="true" />
-            Subir
-          </button>
-        </template>
-      </div>
-    </div>
+  <!-- Marco de `/archivos` y `/archivos/:id`: el título (carpeta o búsqueda) también es el de la pestaña; las migas van arriba. -->
+  <DashboardPage :title="title">
+    <template v-if="!q && breadcrumbs.length > 1" #back>
+      <Breadcrumbs :items="breadcrumbs" />
+    </template>
+    <template #actions>
+      <NuxtLink v-if="q" :to="{ path: '/archivos', query: {} }" class="btn">
+        <Icon name="lucide:x" class="size-4" aria-hidden="true" />
+        Limpiar búsqueda
+      </NuxtLink>
+      <template v-else>
+        <button type="button" class="btn" @click="actions.open({ type: 'create', parentId: folderId })">
+          <Icon name="lucide:folder-plus" class="size-4" aria-hidden="true" />
+          Nueva carpeta
+        </button>
+        <button type="button" class="btn btn-primary" @click="upload.open(folderId)">
+          <Icon name="lucide:upload" class="size-4" aria-hidden="true" />
+          Subir
+        </button>
+      </template>
+    </template>
 
     <!-- Consulta de contenedor: la barra pasa a una fila cuando el ancho del contenido (no el del
          viewport) lo permite, así funciona igual con la barra lateral expandida o contraída. -->
@@ -307,5 +304,5 @@ const filterPressed = (value: FileKind | undefined) => (value ? kinds.value.incl
       @trash="trashSelected"
       @clear="selected = []"
     />
-  </div>
+  </DashboardPage>
 </template>

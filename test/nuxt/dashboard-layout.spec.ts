@@ -223,8 +223,10 @@ describe('layout dashboard', () => {
     const wrapper = await mount()
     await flush()
     const classes = wrapper.get('main').classes()
-    expect(classes).toContain('pb-[calc(var(--mobile-nav-h,0px)+var(--audio-tray-h,0px)+1rem)]')
-    expect(classes).toContain('lg:pb-[calc(var(--audio-tray-h,0px)+1rem)]')
+    // La barra de selección (`--selection-bar-h`, 0 sin selección) se suma bajo `lg`; desde `lg` flota junto a las bandejas
+    // y manda la mayor de las dos (su separación `min(alto, 1rem)` vale 0 sin barra: el relleno sin selección es el de antes).
+    expect(classes).toContain('pb-[calc(var(--mobile-nav-h,0px)+var(--audio-tray-h,0px)+var(--selection-bar-h,0px)+1rem)]')
+    expect(classes).toContain('lg:pb-[max(calc(var(--audio-tray-h,0px)+1rem),calc(var(--selection-bar-h,0px)+min(var(--selection-bar-h,0px),1rem)+1rem))]')
     expect(classes).toEqual(expect.arrayContaining(['p-4', 'lg:p-6']))
     wrapper.unmount()
   })
@@ -242,8 +244,8 @@ describe('layout dashboard', () => {
     const padding = wrapper.get('main').classes().join(' ')
     expect(padding).toContain('--song-tray-h')
     // Bajo `lg` la barra flotante se suma una sola vez; desde `lg` el relleno es el de antes.
-    expect(padding).toContain('pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+var(--audio-tray-h,0px)+1.5rem)]')
-    expect(padding).toContain('lg:pb-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+var(--audio-tray-h,0px)+1.5rem)]')
+    expect(padding).toContain('pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+var(--audio-tray-h,0px)+var(--selection-bar-h,0px)+1.5rem)]')
+    expect(padding).toContain('lg:pb-[max(calc(var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+var(--audio-tray-h,0px)+1.5rem),calc(var(--selection-bar-h,0px)+min(var(--selection-bar-h,0px),1rem)+1rem))]')
     useState('songs-presentations').value = []
   })
 
@@ -260,8 +262,8 @@ describe('layout dashboard', () => {
     }
     await vi.waitUntil(() => wrapper.find('ul[aria-label="Mover a soundboard"]').exists(), { timeout: 5000 })
     const padding = wrapper.get('main').classes().join(' ')
-    expect(padding).toContain('pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,18rem)+var(--audio-tray-h,0px)+1.5rem)]')
-    expect(padding).toContain('lg:pb-[calc(var(--youtube-tray-h,18rem)+var(--audio-tray-h,0px)+1.5rem)]')
+    expect(padding).toContain('pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,18rem)+var(--audio-tray-h,0px)+var(--selection-bar-h,0px)+1.5rem)]')
+    expect(padding).toContain('lg:pb-[max(calc(var(--youtube-tray-h,18rem)+var(--audio-tray-h,0px)+1.5rem),calc(var(--selection-bar-h,0px)+min(var(--selection-bar-h,0px),1rem)+1rem))]')
 
     useState('youtube-soundboard-imports').value = {}
     await flush()

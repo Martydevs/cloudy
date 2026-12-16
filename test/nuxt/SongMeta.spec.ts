@@ -17,9 +17,9 @@ const song = (changes: Partial<SongDetail> = {}): SongDetail => ({
 })
 
 describe('SongMeta', () => {
-  it('título, artista, enlace a Letras.com en otra pestaña y «Obtenida hace…»', async () => {
+  it('artista, enlace a Letras.com en otra pestaña y «Obtenida hace…»; el título es el h1 de la página, no de la ficha', async () => {
     const wrapper = await mountSuspended(SongMeta, { props: { song: song() } })
-    expect(wrapper.get('h1').text()).toBe('De Buenas')
+    expect(wrapper.find('h1').exists()).toBe(false)
     expect(wrapper.text()).toContain('Musiko')
     const link = wrapper.get('a')
     expect(link.text()).toContain('Ver en Letras.com')

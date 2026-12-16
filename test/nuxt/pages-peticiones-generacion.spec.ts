@@ -416,7 +416,7 @@ describe('/peticiones/generaciones/<id>', () => {
     it('el aviso del encabezado encola las que faltan ligadas a la generación; al terminar, la imagen aparece', async () => {
       const wrapper = await mountPage(`${PATH}?i=3`)
       reply = held()
-      await buttonsWithText(wrapper.get('header'), 'Generar las faltantes')[0]!.trigger('click')
+      await buttonsWithText(wrapper.get('.alert-info'), 'Generar las faltantes')[0]!.trigger('click')
       await flush()
       expect(imagePosts().map(c => c.body)).toEqual([{ fileIds: ids(4), generationId: GEN }])
       expect(toasts()).toContain('1 imagen en cola')
@@ -661,7 +661,7 @@ describe('/peticiones/generaciones/<id>', () => {
     async function busyPage() {
       const wrapper = await mountPage(`${PATH}?i=3`)
       reply = held()
-      await buttonsWithText(wrapper.get('header'), 'Generar las faltantes')[0]!.trigger('click')
+      await buttonsWithText(wrapper.get('.alert-info'), 'Generar las faltantes')[0]!.trigger('click')
       await flush()
       expect(usePrayerImages().needsLeaveGuard.value).toBe(true)
       return wrapper
@@ -729,7 +729,7 @@ describe('/peticiones/generaciones/<id>', () => {
       expect(idle.defaultPrevented).toBe(false)
 
       reply = held()
-      await buttonsWithText(wrapper.get('header'), 'Generar las faltantes')[0]!.trigger('click')
+      await buttonsWithText(wrapper.get('.alert-info'), 'Generar las faltantes')[0]!.trigger('click')
       await flush()
       const busy = new Event('beforeunload', { cancelable: true })
       window.dispatchEvent(busy)

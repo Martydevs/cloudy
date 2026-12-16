@@ -51,7 +51,7 @@ beforeEach(() => {
 
 describe('/canciones', () => {
   it('encabezado, descripción y campo del enlace', async () => {
-    const wrapper = await mountSuspended(CancionesPage)
+    const wrapper = await mountSuspended(CancionesPage, { route: '/canciones' })
     expect(wrapper.get('h1').text()).toBe('Canciones')
     expect(wrapper.text()).toContain('Pega el enlace de una canción de Letras.com para ver su letra y descargar la presentación.')
     expect(wrapper.find('input[type="url"]').exists()).toBe(true)

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// Datos de la canción (feature 006, contracts/ui.md § Página de canción): título, artista, origen y cuándo se obtuvo la letra.
+// Datos de la canción (feature 006, contracts/ui.md § Página de canción): artista, origen y cuándo se obtuvo la letra. El
+// título es el `h1` de la página (`DashboardPage`).
 import type { SongDetail } from '#shared/types/api'
 
 defineProps<{ song: SongDetail }>()
@@ -9,7 +10,6 @@ const { timeAgo } = useRelativeTime()
 
 <template>
   <section class="flex flex-col gap-2" aria-label="Datos de la canción">
-    <h1 class="break-words text-xl font-semibold sm:text-2xl">{{ song.title }}</h1>
     <p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-base-content/70">
       <span v-if="song.artist" class="flex items-center gap-1">
         <Icon name="lucide:mic-vocal" class="size-4" aria-hidden="true" />

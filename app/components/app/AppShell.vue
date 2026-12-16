@@ -39,10 +39,14 @@ const mediaTray = useMediaTray()
 // Relleno inferior del alto real de las bandejas abiertas para que no tapen el último contenido (la de Canciones se apoya
 // encima de la de YouTube y la del reproductor encima de las dos: su relleno suma las tres; `--audio-tray-h` vale 0 sin ella).
 // Bajo `lg` siempre se suma la barra flotante (`--mobile-nav-h`, que vale 0 desde `lg`): cada alto se cuenta una sola vez.
+// La barra de selección (`--selection-bar-h`, solo su alto, 0 sin selección; `useSelectionBarInset`) se apila sobre todo
+// bajo `lg` y se suma; desde `lg` flota junto a las bandejas (`bottom-4`), así que manda la mayor de las dos. Su separación
+// de 1rem va como `min(alto, 1rem)`: vale 0 sin barra, y sin selección el relleno queda igual que siempre.
+// Clases completas: Tailwind solo ve literales.
 const trayPadding = computed(() => {
-  if (presentations.hasItems.value) return 'pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+var(--audio-tray-h,0px)+1.5rem)] lg:pb-[calc(var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+var(--audio-tray-h,0px)+1.5rem)]'
-  if (youtubeTray.value) return 'pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,18rem)+var(--audio-tray-h,0px)+1.5rem)] lg:pb-[calc(var(--youtube-tray-h,18rem)+var(--audio-tray-h,0px)+1.5rem)]'
-  return 'pb-[calc(var(--mobile-nav-h,0px)+var(--audio-tray-h,0px)+1rem)] lg:pb-[calc(var(--audio-tray-h,0px)+1rem)]'
+  if (presentations.hasItems.value) return 'pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+var(--audio-tray-h,0px)+var(--selection-bar-h,0px)+1.5rem)] lg:pb-[max(calc(var(--youtube-tray-h,0px)+var(--song-tray-h,12rem)+var(--audio-tray-h,0px)+1.5rem),calc(var(--selection-bar-h,0px)+min(var(--selection-bar-h,0px),1rem)+1rem))]'
+  if (youtubeTray.value) return 'pb-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,18rem)+var(--audio-tray-h,0px)+var(--selection-bar-h,0px)+1.5rem)] lg:pb-[max(calc(var(--youtube-tray-h,18rem)+var(--audio-tray-h,0px)+1.5rem),calc(var(--selection-bar-h,0px)+min(var(--selection-bar-h,0px),1rem)+1rem))]'
+  return 'pb-[calc(var(--mobile-nav-h,0px)+var(--audio-tray-h,0px)+var(--selection-bar-h,0px)+1rem)] lg:pb-[max(calc(var(--audio-tray-h,0px)+1rem),calc(var(--selection-bar-h,0px)+min(var(--selection-bar-h,0px),1rem)+1rem))]'
 })
 
 // El menú móvil se cierra al navegar y al pasar a escritorio; volver a un ancho menor no lo reabre.

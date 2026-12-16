@@ -268,14 +268,15 @@ if (import.meta.client) {
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-5xl flex-col gap-5">
-    <header class="flex flex-col items-start gap-2">
-      <NuxtLink :to="backLink" class="btn btn-ghost -ml-3">
+  <!-- Es el marco de `/calendario/nuevo` y `/calendario/[id]/editar`: el encabezado (volver y título) y el título de la
+       pestaña salen de `DashboardPage`. -->
+  <DashboardPage :title="day ? m.editTitle : m.schedule" width="form" gap="lg">
+    <template #back>
+      <NuxtLink :to="backLink" class="btn btn-ghost -ml-3 self-start">
         <Icon name="lucide:arrow-left" class="size-5" aria-hidden="true" />
         {{ m.back }}
       </NuxtLink>
-      <h1 class="text-2xl font-semibold">{{ day ? m.editTitle : m.schedule }}</h1>
-    </header>
+    </template>
 
     <form ref="form" class="flex flex-col gap-5" novalidate @submit.prevent="submit">
       <div class="grid items-start gap-5 lg:grid-cols-2">
@@ -487,5 +488,5 @@ if (import.meta.client) {
       </div>
     </form>
     <p v-if="saving" class="sr-only" role="status">Guardando…</p>
-  </div>
+  </DashboardPage>
 </template>

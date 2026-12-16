@@ -14,7 +14,6 @@ const route = useRoute()
 const id = computed(() => String(route.params.id ?? ''))
 const { data: sound, pending, error, refresh, notFound } = useSoundDetail(id)
 
-useHead({ title: () => `${sound.value?.name ?? m.title} · Cloudy` })
 
 const author = computed(() => (sound.value?.author.active ? sound.value.author.name : messages.youtube.inactiveUser))
 const downloadUrl = computed(() => (sound.value ? `/api/files/${sound.value.fileId}/content?download=1` : ''))
@@ -22,11 +21,18 @@ const packOpen = ref(false)
 </script>
 
 <template>
-  <div class="flex flex-col gap-5">
-    <NuxtLink to="/soundboard" class="btn btn-ghost -ml-2 self-start">
-      <Icon name="lucide:arrow-left" class="size-5" aria-hidden="true" />
-      {{ m.title }}
-    </NuxtLink>
+  <DashboardPage
+    :title="sound?.name ?? ''"
+    :description="sound ? `${sound.category} · ${formatSoundTime(sound.durationMs, 'ceil')}` : undefined"
+    :head-title="sound?.name ?? m.title"
+    gap="lg"
+  >
+    <template #back>
+      <NuxtLink to="/soundboard" class="btn btn-ghost -ml-2 self-start">
+        <Icon name="lucide:arrow-left" class="size-5" aria-hidden="true" />
+        {{ m.title }}
+      </NuxtLink>
+    </template>
 
     <EmptyState v-if="notFound" icon="lucide:audio-lines" :title="d.notFound" :description="d.notFoundHelp">
       <NuxtLink to="/soundboard" class="btn btn-primary">{{ d.backToBoard }}</NuxtLink>
@@ -34,11 +40,6 @@ const packOpen = ref(false)
     <SkeletonList v-else-if="!sound && pending" :rows="3" />
     <ErrorState v-else-if="!sound" :message="d.load" @retry="refresh()" />
     <template v-else>
-      <header class="flex flex-col gap-1">
-        <h1 class="break-words text-2xl font-semibold">{{ sound.name }}</h1>
-        <p class="text-base-content/70">{{ sound.category }} · {{ formatSoundTime(sound.durationMs, 'ceil') }}</p>
-      </header>
-
       <div class="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <SoundLongPlayer :sound="sound" />
 
@@ -84,5 +85,5 @@ const packOpen = ref(false)
 
       <LazySoundPackDialog v-if="packOpen" :sound-ids="[sound.id]" @close="packOpen = false" />
     </template>
-  </div>
+  </DashboardPage>
 </template>

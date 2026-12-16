@@ -2,7 +2,6 @@
 import type { ActivityEntry, Paginated, UsersPage } from '#shared/types/api'
 
 definePageMeta({ layout: 'dashboard', access: 'private', roles: ['admin'] })
-useHead({ title: 'Actividad · Cloudy' })
 
 const api = useApi()
 const action = ref('')
@@ -73,7 +72,7 @@ const usersHintId = useId()
 </script>
 
 <template>
-  <DashboardPage title="Actividad" description="Quién hizo qué en el disco del equipo.">
+  <DashboardPage>
     <div class="flex flex-col gap-2 sm:flex-row">
       <!-- Mismo ancho para ambas etiquetas: los dos selectores quedan alineados en teléfono. -->
       <label class="flex min-w-0 flex-1 items-center gap-2">

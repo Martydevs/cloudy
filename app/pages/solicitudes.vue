@@ -3,7 +3,6 @@ import type { FileItem, Submission, SubmissionStatus } from '#shared/types/api'
 import { POLL_INTERVAL_MS } from '#shared/constants/files'
 
 definePageMeta({ layout: 'dashboard', access: 'private' })
-useHead({ title: 'Solicitudes · Cloudy' })
 
 const TABS: { value: SubmissionStatus, label: string }[] = [
   { value: 'pending', label: 'Por revisar' },
@@ -84,7 +83,7 @@ const EMPTY: Record<SubmissionStatus, string> = {
 </script>
 
 <template>
-  <DashboardPage title="Solicitudes" description="Material que enviaron los invitados, listo para revisar.">
+  <DashboardPage>
     <template #actions>
       <button type="button" class="btn" @click="copyGuestLink">
         <Icon name="lucide:link" class="size-4" aria-hidden="true" />

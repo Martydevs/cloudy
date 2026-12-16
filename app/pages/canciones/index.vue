@@ -5,7 +5,6 @@
 import type { SongHistoryItem } from '#shared/types/api'
 
 definePageMeta({ layout: 'dashboard', access: 'private', roles: ['editor', 'admin'] })
-useHead({ title: 'Canciones · Cloudy' })
 
 // Despierta el servicio de presentaciones al abrir la página y comparte el aviso de YouTube (FR-018, research D11).
 const service = useYoutubeService()
@@ -80,17 +79,14 @@ async function open(url: string) {
 </script>
 
 <template>
-  <div class="flex flex-col gap-8" :class="{ 'pb-56 sm:pb-24': selected.length > 0 }">
-    <DashboardPage
-      title="Canciones"
-      description="Pega el enlace de una canción de Letras.com para ver su letra y descargar la presentación."
-    >
+  <DashboardPage gap="xl">
+    <div class="flex flex-col gap-4">
       <YoutubeServiceBanner v-if="bannerState" :state="bannerState" @retry="service.retry()" />
 
       <SongUrlInput v-model:batch-mode="batchMode" :busy="searching" :error="fetchError" @submit="open" />
 
       <LazySongBatchQueue v-if="queue.visible.value" />
-    </DashboardPage>
+    </div>
 
     <SongCollectionRow
       :collections="collectionList?.items ?? null"
@@ -127,5 +123,5 @@ async function open(url: string) {
       :song-title="dialog.songTitle"
       @close="dialog = null"
     />
-  </div>
+  </DashboardPage>
 </template>

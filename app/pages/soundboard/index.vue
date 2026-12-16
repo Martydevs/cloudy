@@ -9,7 +9,6 @@ import type { ActionMenuItem } from '~/components/ui/ActionMenu.vue'
 import type { SoundChip } from '~/composables/useSounds'
 
 definePageMeta({ layout: 'dashboard', access: 'private', roles: ['editor', 'admin'] })
-useHead({ title: 'Soundboard · Cloudy' })
 
 const m = messages.soundboard
 const route = useRoute()
@@ -128,14 +127,11 @@ async function onPackAction(key: string) {
 </script>
 
 <template>
-  <div class="flex flex-col gap-5" :class="{ 'pb-56 sm:pb-24': selected.length > 0 }">
+  <!-- `m.title` («Panel de sonidos») no es la etiqueta de la sección; la pestaña conserva «Soundboard». -->
+  <DashboardPage :title="m.title" :description="m.description" head-title="Soundboard" gap="lg">
     <!-- La barra global (reproducción, volumen y «Subir sonido») va en la esquina del encabezado desde `lg`; en teléfono y
-         tableta, a todo el ancho bajo el título. -->
-    <header class="flex flex-col gap-4 lg:flex-row lg:items-center">
-      <div class="min-w-0 flex-1">
-        <h1 class="text-2xl font-semibold">{{ m.title }}</h1>
-        <p class="text-base-content/70">{{ m.description }}</p>
-      </div>
+         tableta queda acoplada abajo, sobre la barra flotante (su raíz es `contents` bajo `lg`). -->
+    <template #actions>
       <SoundGlobalBar
         v-model:volume="player.volume.value"
         :any-playing="player.anyPlaying.value"
@@ -146,7 +142,7 @@ async function onPackAction(key: string) {
         @stop="player.stopAll()"
         @upload="uploadOpen = true"
       />
-    </header>
+    </template>
 
     <SoundCategoryChips v-if="library.sounds.value.length > 0" v-model="chip" :categories="library.categories.value" />
 
@@ -233,5 +229,5 @@ async function onPackAction(key: string) {
       @close="packDialog = null"
       @done="onPackDone"
     />
-  </div>
+  </DashboardPage>
 </template>

@@ -4,7 +4,6 @@ import type { Profile, UsersPage } from '#shared/types/api'
 import type { UserBatchAction } from '#shared/validation/users'
 
 definePageMeta({ layout: 'dashboard', access: 'private', roles: ['admin'] })
-useHead({ title: 'Usuarios · Cloudy' })
 
 const PAGE_SIZE = 20
 const page = ref(1)
@@ -72,14 +71,7 @@ const summary = computed(() => {
 </script>
 
 <template>
-  <DashboardPage
-    title="Usuarios"
-    description="Aprueba cuentas nuevas, asigna roles y retira el acceso cuando haga falta."
-    :class="{ 'pb-56 sm:pb-24': selectedUsers.length > 0 }"
-  >
-    <!-- Con algo marcado, el relleno de abajo deja sitio para que la barra de selección no tape contenido. En teléfono la
-         barra apila sus tres acciones (unos 208 px): `pb-56` y no el `pb-40` de Archivos, que dejaba 24 px de la última
-         cuenta debajo. Desde `sm` las acciones caben en una fila (unos 102 px). -->
+  <DashboardPage>
     <SkeletonList v-if="!data && pending" :rows="5" />
     <ErrorState v-else-if="error" :message="messages.load.users" @retry="refresh()" />
     <SearchEmptyState v-else-if="data && data.items.length === 0 && q" :text="q" />
