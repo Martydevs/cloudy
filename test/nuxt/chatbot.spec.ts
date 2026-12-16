@@ -1,4 +1,4 @@
-// Componentes del asistente (`components/ui/chatbot/`, port a Vue + daisyUI de prompt-kit) y su catálogo `/asistente`:
+// Componentes del asistente (`components/ui/chatbot/`, port a Vue + daisyUI de prompt-kit) y su storybook `/storybook/asistente`:
 // entrada de mensaje, mensajes, conversación con scroll pegado al final, Markdown saneado y código resaltado, texto
 // transmitido, desplegables (razonamiento, pasos, cadena de pensamiento, herramientas), fuentes, avisos, cargadores,
 // barras, adjuntos e imágenes.
@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { enableAutoUnmount } from '@vue/test-utils'
 import { defineComponent, h, nextTick, ref } from 'vue'
-import AsistentePage from '~/pages/asistente/index.vue'
+import AsistentePage from '~/pages/storybook/asistente.vue'
 import ChatAction from '~/components/ui/chatbot/ChatAction.vue'
 import ChatChainOfThought from '~/components/ui/chatbot/ChatChainOfThought.vue'
 import ChatChainOfThoughtContent from '~/components/ui/chatbot/ChatChainOfThoughtContent.vue'
@@ -814,14 +814,14 @@ describe('adjuntos e imágenes', () => {
   })
 })
 
-describe('/asistente (catálogo)', () => {
+describe('/storybook/asistente', () => {
   it('muestra cada historia y sus demostraciones funcionan', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     mockApi('GET', '/favicon.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>')
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:logo')
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const wrapper = await mountSuspended(AsistentePage)
-    expect(wrapper.get('h1').text()).toBe('Asistente')
+    expect(wrapper.get('h1').text()).toBe('Storybook del asistente')
     expect(wrapper.findAll('h2').map(h2 => h2.text())).toContain('Entrada de mensaje')
 
     // Enviar con texto: «Enviando…», el botón pasa a «Detener» y vuelve solo.

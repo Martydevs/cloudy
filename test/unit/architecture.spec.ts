@@ -316,7 +316,7 @@ describe('arquitectura de las capas', () => {
     ])
     expect(usersOf(/^@ai-sdk\/vue$/)).toEqual(['app/components/assistant/AssistantGenerativeUiStory.vue'])
     // La página carga la tarjeta como componente perezoso: nunca la importa directamente.
-    expect(files.find(f => f.path === 'app/pages/asistente/index.vue')!.code).toContain('<LazyAssistantGenerativeUiStory')
+    expect(files.find(f => f.path === 'app/pages/storybook/asistente.vue')!.code).toContain('<LazyAssistantGenerativeUiStory')
   })
 
   it('heic-to solo se carga con import() dinámico desde app/utils/heic-to-jpeg.ts', () => {

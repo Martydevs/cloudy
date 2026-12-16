@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// Catálogo de los componentes del asistente (`components/ui/chatbot/`, port a Vue + daisyUI de prompt-kit), a modo de
-// storybook: cada tarjeta muestra un componente con datos de ejemplo. No es la página final del asistente ni llama a
+// Storybook temporal de los componentes del asistente (`components/ui/chatbot/`, port a Vue + daisyUI de prompt-kit),
+// en `/storybook/asistente` mientras se construye el asistente real (`/asistente`); se quita antes de cerrar el cambio: cada tarjeta muestra un componente con datos de ejemplo. No es la página final del asistente ni llama a
 // ningún modelo; todo lo que «responde» aquí es simulado en el navegador.
 import type { ChatToolPart } from '~/utils/chatbot'
 
@@ -158,8 +158,8 @@ onMounted(async () => {
 
 <template>
   <DashboardPage
-    title="Asistente"
-    description="Catálogo de los componentes de la interfaz del asistente (como un storybook). Sirven para construir el asistente real; esta no es la página final y nada aquí llama a un modelo."
+    title="Storybook del asistente"
+    description="Página de referencia temporal con los componentes de la interfaz del asistente. Sirve para construir el asistente real y se quitará antes de publicarlo; nada aquí llama a un modelo."
     gap="sm"
     width="fluid"
   >
