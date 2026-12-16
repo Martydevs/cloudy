@@ -344,7 +344,9 @@ describe('arquitectura de las capas', () => {
       'app/utils/generative-ui.ts',
       'shared/generative-ui.ts',
     ])
-    expect(usersOf(/^@ai-sdk\/vue$/)).toEqual(['app/components/assistant/AssistantGenerativeUiStory.vue'])
+    // El chat real (`useAssistantChat`) carga el AI SDK de Vue con import() en el primer envío, nunca en el JS inicial.
+    expect(usersOf(/^@ai-sdk\/vue$/)).toEqual(['app/components/assistant/AssistantGenerativeUiStory.vue', 'app/composables/useAssistantChat.ts'])
+    expect(files.find(f => f.path === 'app/composables/useAssistantChat.ts')!.code).not.toMatch(/^import (?!type)[^\n]+['"](@ai-sdk\/vue|ai)['"]/m)
     // La página carga la tarjeta como componente perezoso: nunca la importa directamente.
     expect(files.find(f => f.path === 'app/pages/storybook/asistente.vue')!.code).toContain('<LazyAssistantGenerativeUiStory')
   })

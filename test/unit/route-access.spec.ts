@@ -124,3 +124,20 @@ describe('ruta del Calendario', () => {
     }
   })
 })
+
+describe('rutas del asistente (assistant-chat-foundation)', () => {
+  const meta = (path: string) => readFileSync(fileURLToPath(new URL(`../../app/pages/asistente/${path}`, import.meta.url)), 'utf8')
+
+  it.each(['index.vue', '[id].vue'])('%s usa el layout assistant y es privada para editor y admin', (path) => {
+    expect(meta(path)).toMatch(/definePageMeta\(\{[^}]*layout: 'assistant'[^}]*access: 'private'[^}]*roles: \['editor', 'admin'\]/)
+  })
+
+  it('sin sesión va al login, una cuenta pendiente o desactivada a /pendiente, el equipo entra', () => {
+    const rule = { access: 'private' as const, roles: ['editor', 'admin'] as ('editor' | 'admin')[] }
+    expect(resolveAccess(rule, none, '/asistente')).toEqual({ redirect: '/login?redirect=%2Fasistente' })
+    expect(resolveAccess(rule, pending, '/asistente')).toEqual({ redirect: '/pendiente' })
+    expect(resolveAccess(rule, disabled, '/asistente/x')).toEqual({ redirect: '/pendiente' })
+    expect(resolveAccess(rule, editor, '/asistente/x')).toEqual(allow)
+    expect(resolveAccess(rule, admin, '/asistente')).toEqual(allow)
+  })
+})

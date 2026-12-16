@@ -1,5 +1,7 @@
 <script setup lang="ts">
 // `badges`: contador por ruta (`item.to`), p. ej. envíos y solicitudes de acceso en /solicitudes y cuentas por aprobar en /usuarios.
+// La ranura `nav` reemplaza la lista de secciones (el asistente pone la suya, `AssistantSidebar`); el logo, contraer y la
+// cuenta al pie siguen siendo los de aquí. Sin ranura, el menú es el de siempre.
 const props = defineProps<{ collapsed: boolean, badges?: Partial<Record<string, number>> }>()
 const emit = defineEmits<{ navigate: [], toggleCollapse: [] }>()
 
@@ -178,47 +180,56 @@ useEventListener('scroll', closeAccountMenu, { passive: true, capture: true })
       </template>
     </div>
 
-    <nav aria-label="Secciones" class="min-h-0 flex-1 overflow-x-clip overflow-y-auto" @scroll="hideTip()">
-      <ul class="menu w-full gap-1 p-0" :class="{ 'items-center': props.collapsed }">
-        <li
-          v-for="item in items"
-          :key="item.to"
-          @mouseenter="showTip($event, item.label)"
-          @mouseleave="hideTip()"
-          @focusin="showTip($event, item.label)"
-          @focusout="hideTip"
-        >
-          <NuxtLink
-            :to="item.to"
-            :class="[
-              FOCUS_RING,
-              props.collapsed
-                ? 'size-11 place-content-center! p-0!'
-                : '!flex min-h-11 items-center gap-3 px-3',
-              { 'menu-active': isNavActive(item, route.path) },
-            ]"
-            :aria-current="isNavActive(item, route.path) ? 'page' : undefined"
-            :aria-label="props.collapsed ? item.label : undefined"
-            @click="emit('navigate')"
+    <slot
+      name="nav"
+      :collapsed="props.collapsed"
+      :focus-ring="FOCUS_RING"
+      :show-tip="showTip"
+      :hide-tip="hideTip"
+      :navigate="() => emit('navigate')"
+    >
+      <nav aria-label="Secciones" class="min-h-0 flex-1 overflow-x-clip overflow-y-auto" @scroll="hideTip()">
+        <ul class="menu w-full gap-1 p-0" :class="{ 'items-center': props.collapsed }">
+          <li
+            v-for="item in items"
+            :key="item.to"
+            @mouseenter="showTip($event, item.label)"
+            @mouseleave="hideTip()"
+            @focusin="showTip($event, item.label)"
+            @focusout="hideTip"
           >
-            <span class="relative flex shrink-0 items-center">
-              <Icon :name="item.icon" :class="props.collapsed ? 'size-6!' : 'size-5!'" aria-hidden="true" />
-              <span
-                v-if="props.collapsed && (props.badges?.[item.to] ?? 0) > 0"
-                class="badge badge-primary badge-xs absolute -right-1 -top-1"
-              >{{ props.badges![item.to] }}</span>
-            </span>
-            <template v-if="!props.collapsed">
-              <span class="nav-label flex-1">{{ item.label }}</span>
-              <span
-                v-if="(props.badges?.[item.to] ?? 0) > 0"
-                class="badge badge-primary"
-              >{{ props.badges![item.to] }}</span>
-            </template>
-          </NuxtLink>
-        </li>
-      </ul>
-    </nav>
+            <NuxtLink
+              :to="item.to"
+              :class="[
+                FOCUS_RING,
+                props.collapsed
+                  ? 'size-11 place-content-center! p-0!'
+                  : '!flex min-h-11 items-center gap-3 px-3',
+                { 'menu-active': isNavActive(item, route.path) },
+              ]"
+              :aria-current="isNavActive(item, route.path) ? 'page' : undefined"
+              :aria-label="props.collapsed ? item.label : undefined"
+              @click="emit('navigate')"
+            >
+              <span class="relative flex shrink-0 items-center">
+                <Icon :name="item.icon" :class="props.collapsed ? 'size-6!' : 'size-5!'" aria-hidden="true" />
+                <span
+                  v-if="props.collapsed && (props.badges?.[item.to] ?? 0) > 0"
+                  class="badge badge-primary badge-xs absolute -right-1 -top-1"
+                >{{ props.badges![item.to] }}</span>
+              </span>
+              <template v-if="!props.collapsed">
+                <span class="nav-label flex-1">{{ item.label }}</span>
+                <span
+                  v-if="(props.badges?.[item.to] ?? 0) > 0"
+                  class="badge badge-primary"
+                >{{ props.badges![item.to] }}</span>
+              </template>
+            </NuxtLink>
+          </li>
+        </ul>
+      </nav>
+    </slot>
 
     <div class="divider my-0 shrink-0" />
     <div class="flex shrink-0" :class="{ 'justify-center': props.collapsed }">

@@ -1,12 +1,14 @@
 <script setup lang="ts">
 // Armazón de las páginas del equipo: menú, barra, avisos, bandejas y el contenido. Lo usan los layouts `dashboard`
-// (contenido centrado, hasta `max-w-7xl`) y `calendar` (`fluid`: todo el ancho de la columna).
+// (contenido centrado, hasta `max-w-7xl`), `calendar` (`fluid`: todo el ancho de la columna) y `assistant` (`chat`: la
+// columna entera, sin relleno y a todo el alto, para que el hilo se desplace dentro y la caja de mensaje quede abajo; con
+// las ranuras `sidebar` y `menu` pone su propio menú lateral y su hoja móvil). Sin ranuras, los menús son los de siempre.
 // Desde `lg`: menú lateral (`AppSidebar`) y barra superior. Bajo `lg`: la barra flota abajo (`AppTopbar`) y su
 // «Abrir menú» abre el menú móvil (`AppMobileMenu`) en una hoja inferior (`BottomDrawer`, un `<dialog>` nativo: el
 // foco atrapado, Esc y el bloqueo del scroll son suyos; aquí solo se guarda si está abierto).
 import { breakpointsTailwind } from '@vueuse/core'
 
-const props = withDefaults(defineProps<{ fluid?: boolean }>(), { fluid: false })
+const props = withDefaults(defineProps<{ fluid?: boolean, chat?: boolean }>(), { fluid: false, chat: false })
 
 const router = useRouter()
 const mobileOpen = ref(false)
@@ -69,12 +71,25 @@ onNuxtReady(() => {
 })
 
 const drawer = useTemplateRef<{ focusContent: () => void }>('drawer')
+const closeMenu = () => { mobileOpen.value = false }
+const menuReady = () => drawer.value?.focusContent()
+const toggleCollapse = () => { collapsed.value = !collapsed.value }
+
+// Con `chat`, el armazón mide el alto de la ventana y el contenido no hace crecer la página: el hilo se desplaza dentro.
+const mainClass = computed(() => {
+  if (props.chat) return 'flex min-h-0 flex-col'
+  return props.fluid ? 'p-3 lg:p-4' : 'mx-auto max-w-7xl p-4 lg:p-6'
+})
 </script>
 
 <template>
-  <div class="flex min-h-dvh flex-col bg-base-200 lg:grid lg:grid-cols-[auto_minmax(0,1fr)]" :style="{ '--app-sidebar-w': sidebarWidth }">
+  <div
+    class="flex flex-col bg-base-200 lg:grid lg:grid-cols-[auto_minmax(0,1fr)]"
+    :class="props.chat ? 'h-dvh overflow-hidden' : 'min-h-dvh'"
+    :style="{ '--app-sidebar-w': sidebarWidth }"
+  >
     <!-- En el DOM el contenido va antes que el menú lateral (así se tabula desde siempre); la rejilla los coloca desde `lg`. -->
-    <div class="relative flex min-w-0 flex-1 flex-col lg:col-start-2 lg:row-start-1">
+    <div class="relative flex min-w-0 flex-1 flex-col lg:col-start-2 lg:row-start-1" :class="{ 'min-h-0': props.chat }">
       <a
         href="#contenido"
         class="btn btn-primary absolute left-2 top-2 z-50 -translate-y-20 focus:translate-y-0"
@@ -89,7 +104,7 @@ const drawer = useTemplateRef<{ focusContent: () => void }>('drawer')
         id="contenido"
         tabindex="-1"
         class="w-full flex-1 outline-none"
-        :class="[props.fluid ? 'p-3 lg:p-4' : 'mx-auto max-w-7xl p-4 lg:p-6', trayPadding]"
+        :class="[mainClass, trayPadding]"
       >
         <!-- Filtro de texto puesto desde el panel de búsqueda (`?buscar=`), con «Quitar filtro». -->
         <PageSearchNotice />
@@ -98,11 +113,13 @@ const drawer = useTemplateRef<{ focusContent: () => void }>('drawer')
     </div>
     <!-- Solo desde `lg`: `hidden` lo saca del orden de tabulación y del árbol de accesibilidad en pantallas angostas. -->
     <div class="z-40 hidden lg:sticky lg:top-0 lg:col-start-1 lg:row-start-1 lg:block lg:h-dvh lg:overflow-hidden">
-      <AppSidebar
-        :collapsed="collapsed && isDesktop"
-        :badges="badges"
-        @toggle-collapse="collapsed = !collapsed"
-      />
+      <slot name="sidebar" :collapsed="collapsed && isDesktop" :toggle-collapse="toggleCollapse">
+        <AppSidebar
+          :collapsed="collapsed && isDesktop"
+          :badges="badges"
+          @toggle-collapse="toggleCollapse"
+        />
+      </slot>
     </div>
     <BottomDrawer
       id="app-mobile-menu"
@@ -113,7 +130,11 @@ const drawer = useTemplateRef<{ focusContent: () => void }>('drawer')
       fallback-focus="#contenido"
       @close="mobileOpen = false"
     >
-      <LazyAppMobileMenu v-if="menuOpened" :badges="badges" @navigate="mobileOpen = false" @ready="drawer?.focusContent()" />
+      <template v-if="menuOpened">
+        <slot name="menu" :navigate="closeMenu" :ready="menuReady">
+          <LazyAppMobileMenu :badges="badges" @navigate="closeMenu" @ready="menuReady" />
+        </slot>
+      </template>
     </BottomDrawer>
     <LazyUploadDialog v-if="upload.isOpen.value" :folder-id="upload.folderId.value" @close="upload.close()" @uploaded="upload.notifyUploaded()" />
     <LazyYoutubeDownloadTray v-if="youtubeTray" />
