@@ -15,6 +15,17 @@
     "vibe-annotations": {
       "type": "http",
       "url": "http://127.0.0.1:3846/mcp"
+    },
+    "prompt-kit": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "shadcn@canary",
+        "mcp"
+      ],
+      "env": {
+        "REGISTRY_URL": "https://www.prompt-kit.com/c/registry.json"
+      }
     }
   }
 }

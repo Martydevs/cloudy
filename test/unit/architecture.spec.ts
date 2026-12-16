@@ -143,7 +143,7 @@ describe('arquitectura de las capas', () => {
       'consultarCalendario', 'buscarCanciones', 'listarColeccionesDeCanciones', 'buscarSonidos', 'listarPacksDeSonidos', 'buscarVideos', 'listarPlaylistsDeYoutube',
     ])
     // El chat nunca nombra un modelo: solo el preset.
-    expect(files.find(f => f.path === 'server/ai/providers/openrouter.ts')!.code).toContain(`'@preset/cloudy-assistant-chat'`)
+    expect(files.find(f => f.path === 'server/ai/providers/openrouter.ts')!.code).toContain(`'@preset/cloudy-assistant'`)
     expect(files.find(f => f.path === 'server/ai/assistant/chat.ts')!.code).not.toMatch(/['"][\w-]+\/[\w.-]+['"]/)
   })
 

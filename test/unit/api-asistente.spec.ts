@@ -13,7 +13,7 @@ vi.mock('#server/ai', async importOriginal => ({ ...await importOriginal<typeof 
 
 const MSG = 'c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f'
 const body = { threadId: UUID, messageId: MSG, text: 'Hola' }
-const model = { modelId: '@preset/cloudy-assistant-chat' }
+const model = { modelId: '@preset/cloudy-assistant' }
 
 beforeEach(() => {
   ai.resolveAssistantChatModel.mockReset().mockReturnValue(model)

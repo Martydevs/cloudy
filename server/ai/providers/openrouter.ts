@@ -47,7 +47,7 @@ export function resolvePrayerTranscriptModel(config: RuntimeConfig): LanguageMod
 }
 
 /** Preset del chat del asistente: elige modelo y enrutado y lleva el prompt de sistema (se edita en OpenRouter). */
-export const OPENROUTER_ASSISTANT_CHAT_MODEL = '@preset/cloudy-assistant-chat'
+export const OPENROUTER_ASSISTANT_CHAT_MODEL = '@preset/cloudy-assistant'
 
 /** Chat del asistente (change `assistant-chat-foundation`): solo el preset, nunca un nombre de modelo. */
 export function resolveAssistantChatModel(config: RuntimeConfig): LanguageModel | null {

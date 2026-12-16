@@ -85,7 +85,7 @@ endpoint (a round trip before the first token; the client-generated id removes i
 ### D4. AI layer: tool schemas in `server/ai/`, executors injected from `server/utils/`
 New folder `server/ai/assistant/` (`chat.ts` = `streamAssistantReply`, `tools.ts` = zod schemas and descriptions,
 `prompt.ts`) and `resolveAssistantChatModel(config)` in `providers/openrouter.ts` →
-`openrouterClient(config)('@preset/cloudy-assistant-chat')`. **No model name in code.** `server/ai` stays free of the
+`openrouterClient(config)('@preset/cloudy-assistant')`. **No model name in code.** `server/ai` stays free of the
 database: `streamAssistantReply` receives a `lookups` object whose functions are implemented in
 `server/utils/assistant-lookups.ts` (calls existing utils, maps to minimal fields). `server/utils/assistant-chat.ts` is
 the only importer of `#server/ai` for this use case (`architecture.spec.ts` gains that line) and
@@ -220,7 +220,7 @@ a skeleton). Verified with `bun run analyze` and extended in `performance.spec.t
 
 ## Risks / Trade-offs
 
-- [Presets cannot be created from code] → a person creates `@preset/cloudy-assistant-chat` in OpenRouter before QA; the
+- [Presets cannot be created from code] → a person creates `@preset/cloudy-assistant` in OpenRouter before QA; the
   change hands over the system-prompt text; with no preset the assistant shows «no disponible», never a fallback model.
 - [A reply is bounded by one request (≤ 120 s)] → five lookups and a `toolChoice: 'none'` final step; a 504 is a
   retryable failure; documented in the spec, no background jobs.
@@ -240,7 +240,7 @@ a skeleton). Verified with `bun run analyze` and extended in `performance.spec.t
    never discards uncommitted work (agents do not delete or discard files in this project).
 2. Generate migration `0022` with `bun run db:generate`; **for a person:** apply to dev (`bun run db:migrate`), then test
    (`db:migrate:test`) before e2e, then prod at release (`db:migrate:prod`).
-3. **For a person:** create the OpenRouter preset `@preset/cloudy-assistant-chat` (model, routing and the system prompt
+3. **For a person:** create the OpenRouter preset `@preset/cloudy-assistant` (model, routing and the system prompt
    from the change) in the development, test and production accounts.
 4. Deploy; no new env variable. Rollback = revert the deploy; the three tables are only read by this feature (dropping
    them, if ever wanted, is a hand-run step for a person).

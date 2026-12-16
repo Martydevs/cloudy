@@ -91,7 +91,7 @@ describe('resolveAssistantChatModel', () => {
     const model = resolveAssistantChatModel({ openrouterApikey: 'k', openrouterBaseUrl: '' } as never)
     expect(model).not.toBeNull()
     expect((model as { modelId: string }).modelId).toBe(OPENROUTER_ASSISTANT_CHAT_MODEL)
-    expect(OPENROUTER_ASSISTANT_CHAT_MODEL).toBe('@preset/cloudy-assistant-chat')
+    expect(OPENROUTER_ASSISTANT_CHAT_MODEL).toBe('@preset/cloudy-assistant')
   })
 })
 

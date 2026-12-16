@@ -67,7 +67,7 @@ persistence and its guardrails.
   `app/pages/asistente/[id].vue`, sidebar and greeting components, composables for threads and the chat, and
   `server/api/asistente/**` with the chat endpoint, thread and feedback endpoints.
 - **AI layer**: a new use case folder under `server/ai/` and a new resolver in `server/ai/providers/openrouter.ts`
-  (`@preset/cloudy-assistant-chat`), imported only through `#server/ai`; new `server/utils/assistant-*.ts` for the SQL.
+  (`@preset/cloudy-assistant`), imported only through `#server/ai`; new `server/utils/assistant-*.ts` for the SQL.
 - **Database**: migration with `assistant_threads`, `assistant_messages` and `assistant_feedback`. Applying it to dev, test
   and prod is a step for a person.
 - **Dependencies**: no new package. `@ai-sdk/vue`, `marked`, `dompurify` and `shiki` are already added (uncommitted) for

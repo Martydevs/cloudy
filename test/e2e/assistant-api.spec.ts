@@ -73,7 +73,7 @@ describe('chat del asistente (API)', () => {
     expect(list.items[0]!.id).toBe(threadId)
     // El modelo recibe el preset, las siete consultas, ningún mensaje de sistema y nada de correos ni ids.
     const [call] = await assistantCalls()
-    expect(call).toMatchObject({ model: '@preset/cloudy-assistant-chat', stream: true, system: false, leaks: false })
+    expect(call).toMatchObject({ model: '@preset/cloudy-assistant', stream: true, system: false, leaks: false })
     expect(call!.tools).toHaveLength(7)
   })
 

@@ -34,7 +34,7 @@ export const TRANSCRIPT_PRESET = '@preset/pray-requests-transcription'
  */
 export const PRAYER_SCENARIOS = ['sin-imagen', 'sin-credito', 'clave-rechazada', 'lento', 'falla-una-vez', 'sin-texto', 'lectura-falla'] as const
 /** Preset del chat del asistente (`OPENROUTER_ASSISTANT_CHAT_MODEL`). */
-export const ASSISTANT_PRESET = '@preset/cloudy-assistant-chat'
+export const ASSISTANT_PRESET = '@preset/cloudy-assistant'
 /**
  * Escenarios del asistente (además de `sin-credito`, `clave-rechazada` y `falla-una-vez`, que también le aplican):
  * - `consulta`: la primera llamada pide `consultarCalendario` y la siguiente (con el resultado) responde con texto.
