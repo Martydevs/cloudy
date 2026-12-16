@@ -1072,6 +1072,7 @@ export const messages = {
     greetingHelp: '¿En qué te ayudo hoy con Cloudy?',
     promptLabel: 'Mensaje para el asistente',
     promptPlaceholder: 'Pregunta sobre el calendario, canciones, sonidos o YouTube…',
+    unavailablePlaceholder: 'El asistente no está disponible',
     send: 'Enviar',
     stop: 'Detener',
     suggestionsLabel: 'Sugerencias para empezar',
@@ -1086,6 +1087,8 @@ export const messages = {
     counter: (n: number) => `${n.toLocaleString('es-MX')} de ${ASSISTANT_MESSAGE_MAX.toLocaleString('es-MX')} caracteres`,
     notConfigured: 'El asistente no está disponible por ahora. Avisa a un administrador.',
     replyFailed: 'El asistente no pudo responder.',
+    /** Chat guardado cuyo último mensaje de la persona se quedó sin respuesta (falló y se recargó). */
+    unanswered: 'Tu último mensaje se quedó sin respuesta.',
     retry: 'Reintentar',
     rateLimited: (minutes: number | null) => minutes
       ? `Llegaste al límite de mensajes por hora. Podrás seguir en unos ${pluralize(minutes, 'minuto', 'minutos')}. Tu texto sigue en la caja.`

@@ -3,7 +3,14 @@
 // subió; mientras está oculto es `inert` (ni foco ni lectores de pantalla). Va en la ranura `overlay` del contenedor.
 withDefaults(defineProps<{ label?: string }>(), { label: 'Ir al último mensaje' })
 
-const { isAtBottom, scrollToBottom } = injectChat(CHAT_SCROLL, 'ChatScrollButton', 'ChatContainer')
+const { isAtBottom, scrollToBottom, focusLog } = injectChat(CHAT_SCROLL, 'ChatScrollButton', 'ChatContainer')
+
+// Al llegar al final el botón se vuelve `inert` y el foco caería al `<body>`: pasa al registro de mensajes.
+function jump(event: MouseEvent) {
+  const hadFocus = event.currentTarget === document.activeElement
+  scrollToBottom()
+  if (hadFocus) focusLog()
+}
 </script>
 
 <template>
@@ -13,7 +20,7 @@ const { isAtBottom, scrollToBottom } = injectChat(CHAT_SCROLL, 'ChatScrollButton
     :class="isAtBottom ? 'pointer-events-none translate-y-4 scale-95 opacity-0' : 'translate-y-0 scale-100 opacity-100'"
     :inert="isAtBottom"
     :aria-label="label"
-    @click="scrollToBottom()"
+    @click="jump"
   >
     <Icon name="lucide:chevron-down" class="size-5" aria-hidden="true" />
   </button>

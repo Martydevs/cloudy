@@ -9,7 +9,12 @@ const props = withDefaults(defineProps<{
   label?: string
   /** Distancia al final (px) que todavía cuenta como «al final». */
   threshold?: number
-}>(), { label: 'Conversación', threshold: 70 })
+  /**
+   * `role="log"` anuncia cada cambio (implícito `aria-live="polite"`). Con `false` no lo hace: útil cuando el texto llega
+   * a trozos y quien la usa anuncia la respuesta terminada en su propia región.
+   */
+  live?: boolean
+}>(), { label: 'Conversación', threshold: 70, live: true })
 
 const scroller = useTemplateRef<HTMLElement>('scroller')
 const content = shallowRef<HTMLElement | null>(null)
@@ -53,6 +58,7 @@ onMounted(() => scrollToBottom('auto'))
 provide(CHAT_SCROLL, {
   isAtBottom,
   scrollToBottom,
+  focusLog: () => scroller.value?.focus({ preventScroll: true }),
   setContent: (el) => { content.value = el },
 })
 
@@ -68,6 +74,7 @@ defineExpose({ scrollToBottom, isAtBottom })
       ref="scroller"
       role="log"
       :aria-label="label"
+      :aria-live="live ? undefined : 'off'"
       tabindex="0"
       class="block min-h-0 flex-1 overflow-y-auto rounded-box outline-offset-2 focus-visible:outline-2 focus-visible:outline-primary"
       @scroll.passive="onScroll"

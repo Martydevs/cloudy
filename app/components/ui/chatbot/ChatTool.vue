@@ -33,7 +33,10 @@ const inputEntries = computed(() => Object.entries(props.toolPart.input ?? {}))
     >
       <span class="flex min-w-0 items-center gap-2">
         <Icon :name="state.icon" class="size-4 shrink-0" :class="state.tone" aria-hidden="true" />
-        <span class="truncate font-mono text-sm font-medium">{{ toolPart.type }}</span>
+        <!-- Ranura `title`: un nombre legible en lugar del tipo técnico (el asistente de Cloudy pone el de su consulta). -->
+        <slot name="title">
+          <span class="truncate font-mono text-sm font-medium">{{ toolPart.type }}</span>
+        </slot>
         <span class="badge badge-soft badge-sm shrink-0" :class="state.badge">{{ state.label }}</span>
       </span>
       <Icon

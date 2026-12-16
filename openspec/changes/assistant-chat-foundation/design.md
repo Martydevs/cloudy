@@ -153,6 +153,19 @@ Usage notes taken from the storybook, so this section is enough to build from wi
   `ChatSourceContent title description`.
 - `ChatPromptSuggestion :text` (optional `:highlight`) emits click.
 
+**As built in group 5** (deviations from the table above, and why):
+- The source of a lookup is a plain `NuxtLink` «Ver en Cloudy» under its row (`AssistantLookup`), not `ChatSource`:
+  `ChatSource` is built for external URLs (it shows the domain and opens a new tab), and `pagina` is always an internal
+  path, checked by `internalPage()`. The link sits outside the row's toggle button, because a link inside a button can't be used.
+- Small additions to the generic components, each off by default: `ChatTool` has a `title` slot (the Spanish name of the
+  lookup instead of the technical type); `ChatCodeBlockCopy` takes `label` and `copiedLabel` («Copiar respuesta»);
+  `ChatContainer` takes `live` (`false` sets `aria-live="off"` on its `role="log"`, so the streamed chunks are not
+  read one by one; the thread announces «El asistente respondió» in its own polite region instead); and its scroll context
+  gains `focusLog()`, so «Ir al final» moves focus to the log instead of dropping it when the button becomes `inert`.
+- Per-thread UI state (the error banner, and the text restored to the box) lives in a module-level reactive map next to
+  the `Chat` map (written only in the browser). The first send can fail after the person is already on
+  `/asistente/<id>`, so a page-local ref would lose it.
+
 New in-style components (same conventions: `<script setup lang="ts">`, daisyUI, ≥ 44 px, Spanish copy from
 `app/utils/messages.ts`): `AssistantSidebar` (header block, «Recientes», account row, collapsible rail reusing the
 `cloudy-sidebar-collapsed` pattern), `AssistantMenu` (same content inside `BottomDrawer`), `AssistantRecents`

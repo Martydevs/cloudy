@@ -26,6 +26,8 @@ export const CHAT_COLLAPSIBLE: InjectionKey<ChatCollapsibleContext> = Symbol('ch
 export interface ChatScrollContext {
   isAtBottom: Readonly<Ref<boolean>>
   scrollToBottom: (behavior?: ScrollBehavior) => void
+  /** Lleva el foco al registro (sin desplazarlo): «Ir al final» se vuelve inerte al llegar y no debe soltar el foco. */
+  focusLog: () => void
   setContent: (el: HTMLElement | null) => void
 }
 export const CHAT_SCROLL: InjectionKey<ChatScrollContext> = Symbol('chat-scroll')
