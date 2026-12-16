@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AssistantReplyEnd } from '../../server/ai/assistant/chat'
 import { assistantErrorCode, hasReplyContent, streamAssistantReply } from '../../server/ai/assistant/chat'
 import type { AssistantLookups } from '../../server/ai/assistant/tools'
-import { ASSISTANT_TOOL_NAMES } from '../../server/ai/assistant/tools'
+import { ASSISTANT_TOOL_NAMES, buildAssistantTools } from '../../server/ai/assistant/tools'
 import { OPENROUTER_ASSISTANT_CHAT_MODEL, resolveAssistantChatModel } from '../../server/ai/providers/openrouter'
 
 type Part = Record<string, unknown>
@@ -185,6 +185,19 @@ describe('streamAssistantReply', () => {
     await reading.catch(() => '')
     await vi.waitFor(() => expect(ends).toHaveLength(1))
     expect(ends[0]).toMatchObject({ status: 'aborted', hasContent: true })
+  })
+})
+
+describe('buildAssistantTools', () => {
+  it('cada herramienta tiene descripción y delega en su consulta', async () => {
+    const lookups = fakeLookups()
+    const tools = buildAssistantTools(lookups)
+    expect(Object.keys(tools)).toEqual(ASSISTANT_TOOL_NAMES)
+    for (const name of ASSISTANT_TOOL_NAMES) {
+      expect(tools[name].description).toBeTruthy()
+      await tools[name].execute!({} as never, { toolCallId: 'c', messages: [] } as never)
+    }
+    expect(lookups.calls).toEqual(ASSISTANT_TOOL_NAMES)
   })
 })
 
