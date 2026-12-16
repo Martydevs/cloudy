@@ -4,6 +4,7 @@ import type { Role } from '../permissions'
 import type { YoutubeBlockReason, YoutubeFormat } from '../constants/youtube'
 import type { SongPresentationItemError } from '../constants/songs'
 import type { WorkDayKind, WorkDayMaterialType, WorkDayStatus } from '../constants/calendar'
+import type { AssistantRatingValue } from '../constants/assistant'
 
 export type UserStatus = 'pending' | 'active' | 'disabled' | 'removed'
 export type FileOrigin = 'team' | 'guest'
@@ -558,3 +559,39 @@ export interface WorkDayDetail extends WorkDay {
 
 /** Persona que se puede asignar a un día (cuentas activas). */
 export interface CalendarMember { id: string, name: string, role: Role }
+
+// ---------------------------------------------------------------- asistente (`/asistente`)
+
+/** Un chat en «Recientes». */
+export interface AssistantThreadSummary {
+  id: string
+  title: string
+  lastMessageAt: string
+}
+
+export interface AssistantThreadPage { items: AssistantThreadSummary[], nextCursor: string | null }
+
+/**
+ * Parte de un mensaje guardado: la misma forma que las `parts` del `UIMessage` del AI SDK (texto, razonamiento, consultas
+ * `tool-*`). Se pinta sin el AI SDK.
+ */
+export type AssistantMessagePart = { type: string } & Record<string, unknown>
+
+export interface AssistantStoredMessage {
+  id: string
+  role: 'user' | 'assistant'
+  parts: AssistantMessagePart[]
+  createdAt: string
+  /** Valoración de quien pide (solo en respuestas del asistente). */
+  rating: AssistantRatingValue | null
+}
+
+export interface AssistantThreadDetail extends AssistantThreadSummary {
+  createdAt: string
+  /** Hay una respuesta en curso (otra pestaña o una que se cortó hace menos de 130 s). */
+  replying: boolean
+  messages: AssistantStoredMessage[]
+}
+
+/** `available: false` = sin clave de OpenRouter: la caja se desactiva con el motivo. */
+export interface AssistantStatus { available: boolean }

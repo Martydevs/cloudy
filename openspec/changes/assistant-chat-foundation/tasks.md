@@ -17,13 +17,13 @@
 
 ## 2. Data model and conversation storage
 
-- [ ] 2.1 Add `assistant_threads`, `assistant_messages` and `assistant_feedback` to `server/db/schema.ts` (D2) with the indexes and cascades, and run `bun run db:generate` to produce migration `0022`; verify the generated SQL matches the design and creates only these three tables.
+- [x] 2.1 Add `assistant_threads`, `assistant_messages` and `assistant_feedback` to `server/db/schema.ts` (D2) with the indexes and cascades, and run `bun run db:generate` to produce migration `0022`; verify the generated SQL matches the design and creates only these three tables.
 - [ ] 2.2 **For a person:** apply the migration to the development branch (`bun run db:migrate`) and later to test (`bun run db:migrate:test`) before the e2e run; production (`db:migrate:prod`) only at release.
-- [ ] 2.3 Add shared rules in `shared/validation/assistant.ts` and `shared/constants/assistant.ts` (message ≤ 4 000 characters, chat ≤ 200 messages, title ≤ 60, 60 messages/hour, 30-day retention, thread/message/rating zod inputs) and the API types in `shared/types`; verify with unit tests for each limit and for the title shortening.
-- [ ] 2.4 Implement `server/utils/assistant-threads.ts` (all SQL): create-or-reuse a thread by client id with owner check, claim/clear the reply slot, idempotent user-message upsert, store the assistant message, list (keyset, 30), read one thread with its messages and the caller's ratings, delete, set/clear a rating. Every statement filters by `user_id` so a non-owner gets the not-found result. Verify with unit tests of the pure parts and an e2e later in group 3.
-- [ ] 2.5 Add cron step 9 to `server/api/cron/cleanup.get.ts` deleting threads inactive for `ASSISTANT_RETENTION_DAYS` in batches of 500; verify with a unit test of the cutoff and the batching (execution of the cron itself is not run by agents).
-- [ ] 2.6 Add the architecture-test line that keeps assistant SQL inside `server/utils/assistant-threads.ts` and Spanish copy for this group in `app/utils/messages.ts`; verify `bun run test:unit` passes.
-- [ ] 2.7 Definition of done: `bun run typecheck`, `bun run test:unit`, `bun run test:nuxt` green; report. No browser step (no UI yet).
+- [x] 2.3 Add shared rules in `shared/validation/assistant.ts` and `shared/constants/assistant.ts` (message ≤ 4 000 characters, chat ≤ 200 messages, title ≤ 60, 60 messages/hour, 30-day retention, thread/message/rating zod inputs) and the API types in `shared/types`; verify with unit tests for each limit and for the title shortening.
+- [x] 2.4 Implement `server/utils/assistant-threads.ts` (all SQL): create-or-reuse a thread by client id with owner check, claim/clear the reply slot, idempotent user-message upsert, store the assistant message, list (keyset, 30), read one thread with its messages and the caller's ratings, delete, set/clear a rating. Every statement filters by `user_id` so a non-owner gets the not-found result. Verify with unit tests of the pure parts and an e2e later in group 3.
+- [x] 2.5 Add cron step 9 to `server/api/cron/cleanup.get.ts` deleting threads inactive for `ASSISTANT_RETENTION_DAYS` in batches of 500; verify with a unit test of the cutoff and the batching (execution of the cron itself is not run by agents).
+- [x] 2.6 Add the architecture-test line that keeps assistant SQL inside `server/utils/assistant-threads.ts` and Spanish copy for this group in `app/utils/messages.ts`; verify `bun run test:unit` passes.
+- [x] 2.7 Definition of done: `bun run typecheck`, `bun run test:unit`, `bun run test:nuxt` green; report. No browser step (no UI yet).
 
 ## 3. Assistant AI layer, lookups and chat endpoints
 

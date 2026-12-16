@@ -41,7 +41,7 @@ describe('GET /api/cron/cleanup', () => {
       [{ key: 'a' }, { key: 'b' }],
     ])
     const handler = await loadHandler('api/cron/cleanup.get.ts')
-    expect(await handler(authorized())).toEqual({ purgedTrash: 0, expiredSubmissions: 1, orphanUploads: 2, rateLimitRows: 2, orphanVideos: 0, orphanSongs: 0, expiredPrayerImages: 0, emptyPrayerGenerations: 0 })
+    expect(await handler(authorized())).toEqual({ purgedTrash: 0, expiredSubmissions: 1, orphanUploads: 2, rateLimitRows: 2, orphanVideos: 0, orphanSongs: 0, expiredPrayerImages: 0, emptyPrayerGenerations: 0, inactiveAssistantThreads: 0 })
     // La limpieza ya no toca solicitudes de acceso (se retiraron).
     expect(fake.calls.some(c => c.method === 'where' && sqlText(c.args[0]).includes('guest_access_requests'))).toBe(false)
     expect(fake.calls.find(c => c.method === 'set')?.args[0]).toEqual({ status: 'expired' })
@@ -52,7 +52,8 @@ describe('GET /api/cron/cleanup', () => {
       ['pre/guest/s2/b'],
     ])
     // + el paso de videos huérfanos, el de canciones huérfanas (feature 006) el de imágenes de peticiones (feature 007) y el de generaciones vacías.
-    expect(fake.calls.filter(c => c.method === 'delete')).toHaveLength(9)
+    // + los chats del asistente sin actividad (paso 9).
+    expect(fake.calls.filter(c => c.method === 'delete')).toHaveLength(10)
   })
 
   it('borra los videos de YouTube huérfanos en lotes y conserva los que tienen historial, lista o menos de 24 h', async () => {
@@ -85,10 +86,23 @@ describe('GET /api/cron/cleanup', () => {
     expect(orphan[0]).toContain('500')
   })
 
+  it('borra en lotes de 500 los chats del asistente sin mensajes en 30 días y conserva los recientes (paso 9)', async () => {
+    const batch = Array.from({ length: 500 }, (_, i) => ({ id: `t${i}` }))
+    // Papelera, envíos, subidas, envíos vacíos, rate limits, videos, canciones, imágenes y generaciones: nada.
+    const fake = installNitro([{ rows: [] }, [], [], [], [], [], [], [], [], [], batch, [{ id: 'ultimo' }]])
+    const handler = await loadHandler('api/cron/cleanup.get.ts')
+    expect(await handler(authorized())).toMatchObject({ inactiveAssistantThreads: 501 })
+    const purged = fake.calls.filter(c => c.method === 'where').map(c => sqlText(c.args[0])).filter(text => text.includes('FROM assistant_threads t'))
+    expect(purged).toHaveLength(2)
+    // Solo los chats cuyo último mensaje pasó de 30 días: uno de hace 29 días no entra.
+    expect(purged[0]).toContain('t.last_message_at < now() - make_interval(days => $1::int)')
+    expect(purged[0]).toContain('[30,500]')
+  })
+
   it('sin nada que limpiar devuelve ceros', async () => {
     installNitro([{ rows: [] }, [], [], [], [], []])
     const handler = await loadHandler('api/cron/cleanup.get.ts')
-    expect(await handler(authorized())).toEqual({ purgedTrash: 0, expiredSubmissions: 0, orphanUploads: 0, rateLimitRows: 0, orphanVideos: 0, orphanSongs: 0, expiredPrayerImages: 0, emptyPrayerGenerations: 0 })
+    expect(await handler(authorized())).toEqual({ purgedTrash: 0, expiredSubmissions: 0, orphanUploads: 0, rateLimitRows: 0, orphanVideos: 0, orphanSongs: 0, expiredPrayerImages: 0, emptyPrayerGenerations: 0, inactiveAssistantThreads: 0 })
     expect(s3.deleteMany).not.toHaveBeenCalled()
   })
 

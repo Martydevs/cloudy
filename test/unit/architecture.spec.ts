@@ -289,6 +289,20 @@ describe('arquitectura de las capas', () => {
     expect(endpoints.filter(f => imports(f.code).some(spec => spec.startsWith('drizzle-orm') || spec.includes('db/schema'))).map(f => f.path)).toEqual([])
   })
 
+  // Asistente: los chats son privados y su SQL vive en un solo archivo, que filtra por dueño en cada sentencia.
+  it('el SQL de assistant_threads, assistant_messages y assistant_feedback solo vive en assistant-threads.ts; los endpoints del asistente no tocan drizzle', () => {
+    const withoutComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+    const tables = /\b(assistantThreads|assistantMessages|assistantFeedback)\b|\bassistant_(threads|messages|feedback)\b/
+    const users = files
+      .filter(f => f.path !== 'server/db/schema.ts')
+      .filter(f => tables.test(withoutComments(f.code)))
+      .map(f => f.path)
+      .sort()
+    expect(users).toEqual(['server/utils/assistant-threads.ts'])
+    const endpoints = files.filter(f => f.path.startsWith('server/api/asistente/'))
+    expect(endpoints.filter(f => imports(f.code).some(spec => spec.startsWith('drizzle-orm') || spec.includes('db/schema'))).map(f => f.path)).toEqual([])
+  })
+
   it('howler solo se carga con import() dinámico desde app/utils/sound-engine.ts', () => {
     const users = files.filter(f => imports(f.code).some(spec => spec === 'howler' || spec.startsWith('howler/'))).map(f => f.path)
     expect(users).toEqual(['app/utils/sound-engine.ts'])
