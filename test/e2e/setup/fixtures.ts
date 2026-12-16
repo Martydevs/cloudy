@@ -281,13 +281,15 @@ async function stubRequest<T>(path: string, body?: unknown): Promise<T> {
   return res.json() as Promise<T>
 }
 
-export type { PrayerCall, StubCalls, StubMode, TranscriptCall } from './openrouter-stub'
+export type { AssistantCall, PrayerCall, StubCalls, StubMode, TranscriptCall } from './openrouter-stub'
 
 const stubCalls = () => stubRequest<StubCalls>('/__stub/calls')
 /** Generaciones de imágenes de peticiones (feature 007) que recibió el stub, en orden. */
 export const prayerCalls = async () => (await stubCalls()).prayer
 /** Lecturas de fotos de peticiones (revisión antes de generar) que recibió el stub, en orden de respuesta. */
 export const transcriptCalls = async () => (await stubCalls()).transcript
+/** Llamadas del chat del asistente que recibió el stub, en orden (preset, herramientas, roles, si hubo fugas). */
+export const assistantCalls = async () => (await stubCalls()).assistant
 /** Máximo de lecturas que el stub atendió a la vez desde el último `resetStub()`. */
 export const transcriptPeak = async () => (await stubCalls()).transcriptPeak
 /**

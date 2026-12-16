@@ -8,6 +8,8 @@ import type { SQL } from 'drizzle-orm'
 import { PgDialect } from 'drizzle-orm/pg-core'
 import { vi } from 'vitest'
 import * as activity from '../../../server/utils/activity'
+import * as assistantChat from '../../../server/utils/assistant-chat'
+import * as assistantLookups from '../../../server/utils/assistant-lookups'
 import * as assistantThreads from '../../../server/utils/assistant-threads'
 import * as auth from '../../../server/utils/auth'
 import * as background from '../../../server/utils/background'
@@ -70,6 +72,8 @@ export function installNitro(results: unknown[] = [], overrides: Record<string, 
   const globals: Record<string, unknown> = {
     ...h3,
     ...activity,
+    ...assistantChat,
+    ...assistantLookups,
     ...assistantThreads,
     ...auth,
     ...background,

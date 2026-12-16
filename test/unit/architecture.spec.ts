@@ -52,10 +52,11 @@ describe('arquitectura de las capas', () => {
     expect(files.map(f => f.path)).toContain('server/ai/index.ts')
   })
 
-  // Los dos casos de uso de IA son de Peticiones: generar la imagen (prayer-images.ts) y leer la foto (prayer-transcripts.ts).
-  const AI_IMPORTERS = ['server/utils/prayer-images.ts', 'server/utils/prayer-transcripts.ts']
+  // Casos de uso de IA: generar la imagen de peticiones (prayer-images.ts), leer la foto (prayer-transcripts.ts) y el chat
+  // del asistente (assistant-chat.ts).
+  const AI_IMPORTERS = ['server/utils/prayer-images.ts', 'server/utils/prayer-transcripts.ts', 'server/utils/assistant-chat.ts']
 
-  it('fuera de server/ai solo las capas de aplicación de Peticiones importan la IA, y solo como #server/ai', () => {
+  it('fuera de server/ai solo las capas de aplicación de cada caso de uso importan la IA, y solo como #server/ai', () => {
     const offenders = files
       .filter(f => !inAi(f.path))
       .flatMap(f => imports(f.code)
@@ -129,6 +130,21 @@ describe('arquitectura de las capas', () => {
       'server/ai/prayer-image/generate.ts', 'server/ai/prayer-image/prompt.ts',
       'server/ai/prayer-transcript/transcribe.ts', 'server/ai/prayer-transcript/prompt.ts',
     ]))
+  })
+
+  it('el asistente: sus consultas no importan la IA ni la base directamente, sus herramientas son las siete de solo lectura y no hay ninguna de Peticiones, invitados ni archivos', () => {
+    const lookups = files.find(f => f.path === 'server/utils/assistant-lookups.ts')!.code
+    expect(imports(lookups).filter(spec => touchesAi('server/utils/assistant-lookups.ts', spec))).toEqual([])
+    const code = lookups.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+    expect(code).not.toMatch(/db\/schema|drizzle-orm|presign|storageKey|email|prayer|guest|peticion/i)
+    const tools = files.find(f => f.path === 'server/ai/assistant/tools.ts')!.code
+    const names = [...tools.matchAll(/^ {2}(\w+): z\.object/gm)].map(m => m[1])
+    expect(names).toEqual([
+      'consultarCalendario', 'buscarCanciones', 'listarColeccionesDeCanciones', 'buscarSonidos', 'listarPacksDeSonidos', 'buscarVideos', 'listarPlaylistsDeYoutube',
+    ])
+    // El chat nunca nombra un modelo: solo el preset.
+    expect(files.find(f => f.path === 'server/ai/providers/openrouter.ts')!.code).toContain(`'@preset/cloudy-assistant-chat'`)
+    expect(files.find(f => f.path === 'server/ai/assistant/chat.ts')!.code).not.toMatch(/['"][\w-]+\/[\w.-]+['"]/)
   })
 
   it('server/ai no importa la base de datos, server/utils ni h3', () => {

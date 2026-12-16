@@ -1,5 +1,5 @@
-// Único proveedor de IA: OpenRouter con un preset por caso de uso (la lectura de la foto de una petición y la generación de
-// las imágenes de peticiones) que decide el modelo y el enrutado. Sin clave no hay modelo y no se llama a nadie.
+// Único proveedor de IA: OpenRouter con un preset por caso de uso (la lectura de la foto de una petición, la generación de
+// las imágenes de peticiones y el chat del asistente) que decide el modelo y el enrutado. Sin clave no hay modelo y no se llama a nadie.
 import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 import type { LanguageModel } from 'ai'
 import { wrapLanguageModel } from 'ai'
@@ -44,4 +44,13 @@ export function resolvePrayerImageModel(config: RuntimeConfig): LanguageModel | 
 export function resolvePrayerTranscriptModel(config: RuntimeConfig): LanguageModel | null {
   if (!config.openrouterApikey.trim()) return null
   return withSignedImageUrls(openrouterClient(config)(OPENROUTER_PRAY_TRANSCRIPTION_MODEL))
+}
+
+/** Preset del chat del asistente: elige modelo y enrutado y lleva el prompt de sistema (se edita en OpenRouter). */
+export const OPENROUTER_ASSISTANT_CHAT_MODEL = '@preset/cloudy-assistant-chat'
+
+/** Chat del asistente (change `assistant-chat-foundation`): solo el preset, nunca un nombre de modelo. */
+export function resolveAssistantChatModel(config: RuntimeConfig): LanguageModel | null {
+  if (!config.openrouterApikey.trim()) return null
+  return openrouterClient(config)(OPENROUTER_ASSISTANT_CHAT_MODEL)
 }
