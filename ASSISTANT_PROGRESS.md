@@ -2,9 +2,8 @@
 
 Branch `assistant-chat-foundation` (from `development`). Spec: `openspec/changes/assistant-chat-foundation/`.
 
-**Status: the group 6 implementation is ready for release verification.** Tasks 6.1 and 6.2 have UI and performance
-tests in place, 6.3 is complete, and the test cleanup in 6.4(a) is complete. The Neon-backed runs and the seven-file
-removal in 6.4(b) are pending. Keep 6.5 open until both are verified on the branch.
+**Status: assistant UI e2e (6.1), both assistant performance cases (6.2), Storybook removal (6.4), and the authenticated
+browser pass are verified.** Keep 6.5 open until the full e2e suite is confirmed.
 
 The branch is pushed to `origin` (GitHub). It includes this file and `.mcp.json`, which adds the `prompt-kit` MCP
 server. The preset was renamed to `@preset/cloudy-assistant`, and code, tests, stub and docs all use that name. The
@@ -13,8 +12,9 @@ lives only in the OpenRouter preset.
 
 ## Where to pick up
 
-The Neon-backed e2e runs are deferred. Resume 6.1 and 6.2 when the isolated test environment is available, and use the
-command below to finish the file removal in 6.4 before the final checks in 6.5.
+`.env.test` is present and its database target differs from development and production. Run `bun run test:e2e --run`
+yourself: its setup migrates and truncates the isolated test database, and teardown deletes only that run's storage
+objects. Leave about five minutes after any login-heavy run.
 
 The release changes make the greeting the largest paint on `/asistente` and render saved chats on the server with
 `Cache-Control: private, no-store`. Markdown still loads after hydration. The performance checks measure each
@@ -22,10 +22,28 @@ route's initial chunks and layout shift while «Recientes» loads.
 
 ## Group 6 verification
 
+- After the seven Storybook files were removed, `bun run typecheck`, `bun run build` and all 36 architecture tests passed.
+  The retired names and paths appear only in the architecture assertions under `app/`, `server/`, `shared/` and `test/`.
+- `bun run test:coverage` ran the full unit and Nuxt suites: 3,536 tests across 212 files passed. All four 92% thresholds
+  passed: statements 96.76%, branches 92.17%, functions 94.98%, lines 97.82%.
+- Chromium confirmed that `/storybook/asistente` returns HTTP 404. Signed-out visits to both assistant routes redirected to
+  `/login` with the original destination preserved at 360 px and 1280 px in both themes, without horizontal overflow.
+- The user reported successful assistant UI and performance runs with `.env.test`. The performance filter ran both
+  assistant cases (2 passed, 11 unrelated cases skipped). The full e2e run is not yet confirmed.
+- Authenticated Chromium QA on `http://localhost:3000` passed at 360 px and 1280 px in both themes: greeting, suggestion
+  focus without sending, no horizontal overflow, persistent desktop sidebar collapse, mobile menu content and keyboard
+  focus (including reduced motion), and the dashboard menu's assistant entry. A real saved chat rendered at both widths
+  in both themes with `Cache-Control: private, no-store` and its current-page marker in Recientes.
+- With browser fixtures, first send navigated to the thread, streamed a reply and showed the calendar lookup. Ratings could
+  be set, changed and cleared; retry kept one copy of the user message; stopping kept partial text. Recientes showed
+  loading, error with retry, empty and content states. A missing thread showed its not-found state. No uncaught page
+  errors were observed in the completed checks. The chat checks made no real model calls or assistant writes to development.
+- The pre-removal Sonda build's static import graph puts both assistant routes under budget with none of the five heavy
+  packages in it (D10). This does not verify live Web Vitals.
+
 - `bun run typecheck` passed. The five assistant unit suites passed 54 tests, and `assistant-chat.spec.ts` and
   `assistant-shell.spec.ts` passed 45 Nuxt component tests. The new e2e spec also passed a separate TypeScript check.
-- The Neon-backed UI and performance suites are deferred. Migration `0022` is in the repository. The runner applies
-  it and resets the isolated Neon branch once `.env.test` is configured.
+- Migration `0022` is in the repository. The e2e runner applies it before resetting the isolated Neon test branch.
 - `bun run analyze` and a Chromium smoke check with synthetic data found 202.1 KiB of initial JS for `/asistente`
   and 211.2 KiB for a saved thread. The assistant SDK and renderers load separately. The smoke check covered 360 px
   and 1280 px, both themes, the greeting and suggestion focus, the stored thread, and the mobile sheet's initial
@@ -39,23 +57,10 @@ route's initial chunks and layout shift while «Recientes» loads.
 
 ## Open handoffs (for you, not the agent)
 
-1. **OpenRouter preset `@preset/cloudy-assistant`.** The model and the system prompt are set by you. Make sure it exists
-   in the **dev** and **test** accounts, and in **prod** at release. Only real-model QA needs it; unit, component and
-   e2e tests use the stub. Task 1.3 is still unticked until you confirm the preset answers one manual
-   chat-completions call.
+1. **OpenRouter preset `@preset/cloudy-assistant` in production** at release. Manual chat-completions calls with both
+   the development and test keys returned HTTP 200 and a non-empty Spanish reply about Cloudy (task 1.3 complete).
+   Unit, component and e2e tests use the stub.
 2. **Production migration** (`bun run db:migrate:prod`) at release.
-3. **6.4 file removals:** the assistant tests now use fixtures independent of the storybook. The release copy passed
-   the architecture checks. The same checks fail on this branch until the following files are removed:
-
-   ```sh
-   git rm -- app/pages/storybook/asistente.vue \
-     app/components/assistant/AssistantStory.vue \
-     app/components/assistant/AssistantGenerativeUiStory.vue \
-     app/utils/generative-ui-demo.ts \
-     app/components/ui/chatbot/ChatResponseStream.vue \
-     app/components/ui/chatbot/ChatFeedbackBar.vue \
-     app/composables/useTextStream.ts
-   ```
 
 ## Commits on the branch
 
@@ -148,30 +153,9 @@ Each task follows the DoD in `AGENTS.md` (typecheck → tests → browser last �
   menu") against `AssistantMenu`, and fix any drift.
 - Verify that every env variable, preset and test hook the gotcha names exists in the code.
 
-### 6.4 Remove the storybook (two parts)
-- **(a) Agent:** remove every reference first.
-  - `test/nuxt/chatbot.spec.ts`: drop the imports of `ChatFeedbackBar`, `ChatResponseStream` and `useTextStream`, the
-    `ChatResponseStream y useTextStream` describe, any `ChatFeedbackBar` cases, and the `/storybook/asistente` describe
-    and import.
-  - `test/nuxt/generative-ui.spec.ts`: drop the `transporte simulado` and `AssistantGenerativeUiStory` cases and their
-    imports.
-  - `test/unit/architecture.spec.ts`: `@ai-sdk/vue` may be imported only by `app/composables/useAssistantChat.ts`, and
-    `@json-render/*` by no route.
-  - Add a test that these paths **do not exist**:
-    - `app/pages/storybook/asistente.vue`
-    - `app/components/assistant/AssistantStory.vue`
-    - `app/components/assistant/AssistantGenerativeUiStory.vue`
-    - `app/utils/generative-ui-demo.ts`
-    - `app/components/ui/chatbot/ChatResponseStream.vue`
-    - `app/components/ui/chatbot/ChatFeedbackBar.vue`
-    - `app/composables/useTextStream.ts`. Only `ChatResponseStream` uses it, so it goes too; its tests live in
-      `chatbot.spec.ts`.
-  - This test fails until (b) is done. That is expected; say so.
-- **(b) For you:** one `git rm` with those seven paths. If `app/pages/storybook/` is then empty, git drops it by itself.
-- **Verify:** search `app`, `server`, `shared` and `test` for the retired names and paths. The only expected matches
-  are the path assertions in `test/unit/architecture.spec.ts`. Run that suite, `bun run typecheck` and `bun run build`.
-- **Coverage watch:** the deleted files had tests, so the ratio moves. Re-run `bun run test:coverage` (branches must
-  stay ≥ 92 %).
+### 6.4 Remove the storybook (complete)
+The app route and all six supporting files are gone. The architecture suite enforces their absence, the single
+`@ai-sdk/vue` consumer, and the `@json-render/*` import boundary.
 
 ### 6.5 Full DoD
 - Run `bun run typecheck`, `bun run build`, `bun run test:unit`, `bun run test:nuxt`, `bun run test:e2e` and

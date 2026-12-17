@@ -59,7 +59,7 @@ bun run storage:setup    # bucket CORS, development · storage:setup:test · sto
 ## Project layout
 
 ```text
-app/        pages · layouts (auth = access frame, public, dashboard, calendar, player) · components · composables · middleware · utils
+app/        pages · layouts (auth = access frame, public, dashboard, calendar, assistant, player) · components · composables · middleware · utils
 shared/     rules used by BOTH client and server: validation, permissions, file constants, API types
 server/     db/schema.ts · utils/ (db, auth, session, storage, …) · middleware/ · api/ · routes/api/auth
             ai/ (providers/, one folder per AI use case, index.ts = only public API; imported as #server/ai)
@@ -198,15 +198,37 @@ Never print or commit their values.
   The seven read-only lookups in `server/utils/assistant-lookups.ts` return up to 20 items, 31 days and about 6 KB,
   with an internal `pagina` path, `hoy` on calendar results, and no emails, IDs or external URLs. Questions about
   Peticiones point to `/peticiones`. Limits are 4 000 characters per prompt, 200 messages per thread, 60 sends per hour
-  (`assistant:<userId>`) and up to five lookups per reply.
+  (`assistant:<userId>`) and up to five lookups per reply. That cap is counted where lookups run (`buildAssistantTools`,
+  one counter per reply, `toolCallConcurrency: 1`), because a model can ask for several in one step; `isStepCount(6)` only
+  bounds steps. A person's display name that is an e-mail (a profile created without a name) leaves as «Integrante».
+  `capResult` slims nested detail before dropping items and never drops the last one (an empty list reads as "nothing
+  found"). Tool errors raised by the AI SDK itself (unknown tool, invalid input) are shown and stored as a fixed Spanish
+  text (`shownToolError`); our own lookup errors are thrown with an empty `name`, so they arrive without a prefix.
+  **End of a turn**: only an abort of the request's own signal («Detener», or the person left) is a stop and stores the
+  partial text; a timeout (60 s per step, 110 s in total) also ends with the SDK's `abort` chunk, so `streamAssistantReply`
+  turns it into `reply_failed` (nothing stored, error chunk, «Reintentar»). The stream closes only after the reply is
+  saved (`onEnd` awaits it). Unfinished lookup parts are never stored. The `close` listener is attached before the first
+  `await`. A retry of a message that already has a stored reply answers 409 `message_conflict`, and the browser shows the
+  stored thread instead of retrying again. Whether a Vercel function sees the client disconnect is not verified: test
+  «Detener» on a preview.
   The `@preset/cloudy-assistant` preset picks the model and holds the system prompt, including scope, refusals,
   instructions to treat lookup results as data, the Peticiones redirect and the calendar date from `hoy`. The app sends
-  no system message. `useAssistantChat` lazily imports `@ai-sdk/vue` on first send, navigates to the thread immediately
+  no system message. `useAssistantChat` lazily imports `app/utils/lazy/assistant-sdk.ts` on first send (it statically
+  re-exports only `Chat` and `DefaultChatTransport`: a dynamic `import('ai')` ships the whole package, 159 KiB gzip
+  instead of 36.5; the subfolder keeps it out of Nuxt's auto-imports), navigates to the thread immediately
   and keeps the `Chat` instances and per-thread UI state in module maps. Direct visits to stored chats render in SSR
-  with `Cache-Control: private, no-store`. Markdown loads on the client without the chat SDK. The session epoch clears
-  the maps. The stub supports `consulta`, `razonamiento`, `asistente-falla`, `sin-credito`,
-  `clave-rechazada` and `falla-una-vez`, with `assistantDelayMs` for streamed chunks. `assistantCalls()` exposes the
-  recorded model calls. `test/nuxt/assistant-chat.spec.ts` mocks `@ai-sdk/vue` and `ai` with a fake `Chat`.
+  with `Cache-Control: private, no-store`. Markdown loads on the client without the chat SDK
+  (`marked` and `dompurify` only through `app/utils/markdown.ts`, `shiki` only through `app/utils/code-highlight.ts`, all
+  with `import()`). **Chats are private per session**: the session epoch clears the maps, `signOut` and the 401/403
+  handler call `resetAssistantChats()`, deleting a chat calls `dropAssistantChat(id)`, and «Recientes» and the ratings
+  keep an `owner` epoch in their `useState` (another session reads them as empty and reloads; late responses of the
+  previous session are dropped). In the mobile sheet «Recientes» does not scroll on its own (the sheet's body does), or
+  the row menu would be clipped. **Dev QA**: a `.env.development` with an OpenRouter key makes every send a real, paid
+  call; mock `POST /api/asistente/chat` with `page.route` in browser QA. The stub supports `consulta`, `razonamiento`, `asistente-falla`, `sin-credito`,
+  `clave-rechazada` and `falla-una-vez`, with `assistantDelayMs` for streamed chunks and `assistantText` to choose the
+  reply (hostile Markdown for the sanitizer e2e). `assistantCalls()` exposes the recorded model calls, with `toolContent`
+  (what the model read from the lookups). `E2E_BUILD=1` (set by the e2e global setup) builds with hidden source maps so
+  `performance.spec.ts` can tell which packages each chunk holds. `test/nuxt/assistant-chat.spec.ts` mocks `@ai-sdk/vue` and `ai` with a fake `Chat`.
 - Regle: `useRegleSchema` only exposes `$validate`/`$pending` at the root (fields keep `$touch`, `$reset`, `$errors`). The plugin
   `@regle/nuxt` registers loads normally, so Regle travels in the shared entry chunk of every route (heaviest route ≈ 158 KiB gzip).
   `zod/mini` keeps the Regle + zod code small.

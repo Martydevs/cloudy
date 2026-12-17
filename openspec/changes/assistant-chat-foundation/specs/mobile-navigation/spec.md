@@ -18,6 +18,28 @@ other dashboard page the menu SHALL list «Asistente» among the team sections.
 
 ## MODIFIED Requirements
 
+### Requirement: Navigation parity in the mobile menu
+Outside the assistant screens, the mobile menu SHALL list, as labeled icon links at least 44 px high, exactly the
+sections the same person sees in the desktop sidebar for their role, with the same pending counts and with the current
+section marked as the current page. It SHALL add no destination and apply no other permission rule. Inside the assistant
+screens the sheet shows the assistant menu instead (see «Assistant menu content»).
+
+#### Scenario: Editor
+- **WHEN** an editor opens the menu outside the assistant screens
+- **THEN** it shows «Archivos» and the other team sections and does not show «Usuarios» or «Actividad»
+
+#### Scenario: Admin
+- **WHEN** an admin opens the menu outside the assistant screens
+- **THEN** it also shows «Usuarios» and «Actividad»
+
+#### Scenario: Pending counts
+- **WHEN** there are 3 pending submissions and, for an admin, 2 accounts waiting for approval
+- **THEN** «Solicitudes» shows 3 and «Usuarios» shows 2, and both counts are available to assistive technology
+
+#### Scenario: Active section
+- **WHEN** the menu is opened on `/archivos` or one of its subpages
+- **THEN** «Archivos» is marked as the current page and no other link is
+
 ### Requirement: Keyboard focus in the mobile menu
 When the sheet opens, focus SHALL move to its first section link (inside the assistant screens, to «Nuevo chat»), and
 keyboard focus SHALL stay inside the sheet until it closes; the page behind SHALL NOT be reachable by keyboard, pointer

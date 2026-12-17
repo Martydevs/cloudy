@@ -19,6 +19,11 @@ created it. Any other person, including an administrator, SHALL get the same ans
 - **WHEN** an administrator requests another person's chat
 - **THEN** the answer is the same as for a missing chat
 
+#### Scenario: Another account on the same tab
+- **WHEN** a person signs out and someone else signs in on the same browser tab, without reloading
+- **THEN** «Recientes» shows only the second person's chats and none of the first person's titles, ratings or open conversations
+- **AND** a reply of the first person that was still arriving is stopped
+
 ### Requirement: Messages are stored
 Each message the person sends and each reply the assistant produces SHALL be stored in its chat in order. A reply that
 the person stopped SHALL be stored with the text received up to that point. Reloading the page SHALL show the same
@@ -137,6 +142,14 @@ Retrying SHALL produce the reply for that same message without duplicating it.
 #### Scenario: Retry
 - **WHEN** the person activates «Reintentar»
 - **THEN** a reply is produced for the same message and the thread shows that message only once
+
+#### Scenario: Reply timed out
+- **WHEN** the provider stops answering and the reply runs out of time, with or without partial text
+- **THEN** the thread shows an error banner with «Reintentar» and no assistant message is stored for that turn
+
+#### Scenario: Connection dropped after the reply was stored
+- **WHEN** the connection drops while a reply is arriving, the server stores the reply, and the person activates «Reintentar»
+- **THEN** the thread shows the stored reply, no error banner remains and no second reply is produced
 
 ### Requirement: Old chats are removed
 A chat with no new message for 30 days SHALL be deleted automatically together with its messages and ratings. A chat

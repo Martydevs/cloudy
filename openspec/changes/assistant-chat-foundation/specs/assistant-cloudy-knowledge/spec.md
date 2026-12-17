@@ -82,6 +82,10 @@ the limit of lookups is reached, the assistant SHALL answer with what it already
 - **WHEN** answering would need a sixth lookup
 - **THEN** the reply is completed from the first five lookups and states that it may be incomplete
 
+#### Scenario: Several lookups requested at once
+- **WHEN** the model asks for seven lookups in a single step
+- **THEN** only five run, the other two are refused without touching Cloudy's data, and the reply still completes
+
 ### Requirement: Per-person rate limit
 Each person SHALL be able to send at most 60 assistant messages per hour. Beyond that, the system SHALL refuse the
 message without calling the model, keep the person's text in the box and say, in Spanish, roughly when they can try again.

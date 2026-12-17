@@ -54,14 +54,25 @@ migration per feature. Tool outputs are already reduced to minimal fields (D5), 
 `POST /api/asistente/chat { threadId, messageId, text }` (editor+). The browser uses `Chat` from `@ai-sdk/vue` with a
 `DefaultChatTransport` whose `prepareSendMessagesRequest` sends **only the new message**; the server loads the stored
 history, so a client can never forge earlier turns or exceed the 200-message cap. Order inside the handler:
-1. validate (4 000 chars), `requireRole`, `hitRateLimit('assistant:<userId>', 60/h)`, no key → `503 not_configured`;
-2. one batch: create the thread if the id is new (title = first 60 chars; if the id exists but belongs to another
+1. validate (4 000 chars), `requireRole`, no key → `503 not_configured` (before the rate limit, so an unavailable
+   assistant costs no sends), then `hitRateLimit('assistant:<userId>', 60/h)`. The connection's `close` listener is
+   attached before these waits, and a sender who is already gone when the turn is claimed gets no model call;
+2. two batches (the claim must commit before the insert can be judged; if the second fails the slot is released):
+   create the thread if the id is new (title = first 60 chars; if the id exists but belongs to another
    person → **404**), claim the reply slot (`UPDATE … SET reply_started_at = now() WHERE reply_started_at IS NULL OR
    reply_started_at < now() - interval '130 seconds'`, nothing updated → **409 `reply_in_progress`**), upsert the user
    message by its client-generated id (`ON CONFLICT DO NOTHING`, so **Retry never duplicates it**), check the 200 cap;
 3. `streamText` (D4) → `createUIMessageStreamResponse(toUIMessageStream(…))`; on finish, one batch stores the assistant message, bumps
    `last_message_at` and clears `reply_started_at`. A **stop** (client abort) stores the partial text; an **error**
-   stores nothing and clears the slot, so no empty or half-written message remains.
+   stores nothing and clears the slot, so no empty or half-written message remains. The stream does not close until
+   that batch finished (`onEnd` awaits it), so a reply the browser sees as finished can be rated and followed up at
+   once; if the save itself fails the slot is still released and the log says `save_failed`.
+   A **timeout** (60 s per step, 110 s in total) is a failure, not a stop: the SDK ends both with an `abort` chunk,
+   so only an abort of the caller's own signal counts as a stop; any other abort stores nothing and reaches the
+   browser as `{ type: 'error', errorText: 'reply_failed' }` with «Reintentar». A lookup that never finished (stopped
+   mid-call) is not stored: reloaded, its row would read «consultando» forever.
+   A retry of a message that already has a stored reply (the connection dropped before the browser saw it) answers
+   **409 `message_conflict`**; the browser then reads the stored thread and shows it instead of offering another retry.
 The user message is stored before the model call, so a failure keeps it in the thread (spec: failures leave the chat
 usable).
 
@@ -77,14 +88,17 @@ usable).
   therefore always called.
 - **Error before any text**: the stream emits `{ type: 'error', errorText }` (our `onError` returns a code, never the
   message) and `responseMessage` has no text: the handler stores nothing and clears the slot.
-- `isStepCount(6)` + `prepareStep` returning `toolChoice: 'none'` on step index 5 executes at most five tools; a tool
-  name outside the set executes nothing, becomes an `output-error` tool part and the reply continues.
+- `isStepCount(6)` + `prepareStep` returning `toolChoice: 'none'` on step index 5 bounds the **steps**; a tool
+  name outside the set executes nothing, becomes an `output-error` tool part and the reply continues. Steps are not
+  lookups: a model may ask for several tools in one step, so the five-lookup cap is counted where the tools execute
+  (`buildAssistantTools`, one counter per reply, `toolCallConcurrency: 1`); the sixth gets a Spanish tool error and
+  the model answers with what it has.
 *Alternatives:* sending the whole history from the client (forgeable, bigger bodies); a separate "create thread"
 endpoint (a round trip before the first token; the client-generated id removes it and makes the URL known at once).
 
 ### D4. AI layer: tool schemas in `server/ai/`, executors injected from `server/utils/`
-New folder `server/ai/assistant/` (`chat.ts` = `streamAssistantReply`, `tools.ts` = zod schemas and descriptions,
-`prompt.ts`) and `resolveAssistantChatModel(config)` in `providers/openrouter.ts` →
+New folder `server/ai/assistant/` (`chat.ts` = `streamAssistantReply`, `tools.ts` = zod schemas and descriptions;
+no `prompt.ts`, since task 1.5 decided to send no system message) and `resolveAssistantChatModel(config)` in `providers/openrouter.ts` →
 `openrouterClient(config)('@preset/cloudy-assistant')`. **No model name in code.** `server/ai` stays free of the
 database: `streamAssistantReply` receives a `lookups` object whose functions are implemented in
 `server/utils/assistant-lookups.ts` (calls existing utils, maps to minimal fields). `server/utils/assistant-chat.ts` is
@@ -100,8 +114,9 @@ the only importer of `#server/ai` for this use case (`architecture.spec.ts` gain
   persona and the scope rules. Instead (the planned fallback) `consultarCalendario` takes optional dates, defaults to
   today + 30 days in `CALENDAR_TIME_ZONE`, and every result carries `hoy` (`AAAA-MM-DD`, weekday), so the model learns
   the date from the lookup it needs it for.
-- A key or preset OpenRouter rejects (401/403/404) maps to `503 not_configured` without retry, like the Peticiones
-  use cases. Logs: `[assistant] call status=ok|failed steps=… tools=… ms=…`, never text.
+- A key or preset OpenRouter rejects (401/403/404) maps to `not_configured` without retry, like the Peticiones
+  use cases. A missing key is known before streaming and answers `503 not_configured`; a rejection by OpenRouter is
+  only known once the stream started, so it arrives inside the 200 stream as `errorText: 'not_configured'`. Logs: `[assistant] call status=ok|failed steps=… tools=… ms=…`, never text.
 
 ### D5. Lookups: seven read-only tools, minimal output
 `consultarCalendario({ desde, hasta })`, `buscarCanciones({ consulta })`, `listarColeccionesDeCanciones()`,
@@ -196,11 +211,18 @@ No new external service: OpenRouter only, one new preset.
 
 | Package (what is imported) | First-use gzip |
 |---|---|
-| `@ai-sdk/vue` `Chat` + `ai` `DefaultChatTransport` | 56 KB |
+| `@ai-sdk/vue` `Chat` + `ai` `DefaultChatTransport` | 56 KB (see the note under the table) |
 | `marked` (`Marked`) | 18 KB |
 | `dompurify` | 12 KB |
 | `shiki` full bundle (`codeToHtml` + `bundledLanguages`, Oniguruma WebAssembly) | ≈ 270 KB (entry 56 + core 53 + wasm 159 + theme/lang) |
 | `shiki/core` + JavaScript regex engine + 2 themes + 7 languages (ts, js, json, bash, html, css, python) | ≈ 125–132 KB |
+
+The 56 KB only holds when the two names are imported statically. The first implementation loaded them with
+`import('@ai-sdk/vue')` and `import('ai')`; a dynamic import of a whole package cannot be tree-shaken, so the emitted
+chunk held all of `ai` (629 KB raw, about 159 KiB gzip, with `streamText` and `generateImage` inside). The browser now
+loads `app/utils/lazy/assistant-sdk.ts`, which statically re-exports only `Chat` and `DefaultChatTransport`, and
+`useAssistantChat` imports that file with `import()`: the chunk is 132 KB raw, **36.5 KB gzip** (production build,
+2026-12-17). `architecture.spec.ts` keeps both halves true (named re-exports only; one dynamic importer).
 
 The full shiki bundle exceeds the 150 KB gate, so `app/utils/code-highlight.ts` now uses the restricted core (≤ 132 KB,
 under the gate) and shiki stays; any other language renders as plain text. All four load only on demand (D10).
@@ -234,7 +256,22 @@ contain these libraries weigh 5.9 KiB for `@ai-sdk/vue`, 158.9 KiB for `ai`, 17.
 on first use. Chromium requested the two Markdown chunks separately after the initial scripts on the saved thread.
 With synthetic data and mobile 4G throttling, the greeting was the largest paint on the landing page (1.48–2.10 s
 across both themes). Saved threads measured 1.48–2.37 s. Observed CLS was below 0.013 on both routes at 360 and 1280 px.
-The Neon-backed cold-load median for LCP and CLS still needs the e2e environment.
+The user confirmed both Neon-backed assistant performance cases passed with `.env.test` and `-t '/asistente'`.
+The filter skipped the other 11 cases in the performance file. Raw timings from that run were not supplied.
+
+Release preflight on the checkout with the storybook still present: the Sonda build's manifest, traversing only
+static imports from the assistant layout and each page, gives 203.6 KiB gzip for `/asistente` and 212.7 KiB for
+`/asistente/<id>` (55 chunks each). Source maps show none of the five packages above in either static import graph.
+The whole emitted chunks containing them weigh 5.9, 160.4, 17.9, 11.9 and 138.1 KiB gzip, respectively. This is a
+static bundle check, not a replacement for the browser's request timing or Web Vitals.
+
+**How `performance.spec.ts` counts initial JS (changed by this change, for every route it measures).** `initialJs`
+reads the module scripts and `modulepreload` links of the **SSR response**. It used to read them from the DOM after
+hydration, which also counted preloads injected by `import()` calls made while hydrating. The SSR list is the
+definition the budget states (what the route needs to open), but it means a chunk a page always imports right after
+mounting is no longer counted. A saved thread does exactly that with Markdown, so that test also asserts initial JS
+**plus** the `marked` / `dompurify` chunks ≤ 250 KB (about 241 KiB by the numbers above). After the `ai` chunk fix the
+figure of 158.9 / 160.4 KiB for `ai` above no longer applies (36.5 KiB).
 
 ## Risks / Trade-offs
 
@@ -275,5 +312,16 @@ The Neon-backed cold-load median for LCP and CLS still needs the e2e environment
 
 - `ChatChainOfThought*` and `ChatImage` ship unused in this slice and are kept for later slices (decided: only
   `ChatResponseStream` and `ChatFeedbackBar` are pruned, see Migration plan step 5).
+- **Open after the release audit:** with the storybook gone, more ports have no consumer in the product:
+  `ChatFileUpload*` (3), `ChatSource*` (3), `ChatThinkingBar`, `ChatGenerativeMessage`, `ChatGenerativeUi`,
+  `app/utils/generative-ui.ts`, `shared/generative-ui.ts`, and with them the runtime dependencies `@json-render/core`
+  and `@json-render/vue`. They are kept for the attachments and artifacts slices, like the two groups above, but
+  `AGENTS.md` principle IV says no dead code: the team decides whether they stay until those slices or are removed now
+  and ported again later. Until then `architecture.spec.ts` asserts that no page, layout or assistant component uses
+  the generative UI, so none of it can reach a route.
+- **Open after the release audit:** every turn sends the whole stored history, old lookup results included (up to
+  5 × 6 KB per reply). Cost grows with the length of a chat, and a chat that outgrows the model's context fails with
+  `reply_failed` on every retry. Bounding what is sent (old lookup outputs replaced by a stub, or a character budget
+  that answers `chat_full`) is not summarization, but it is a behaviour decision and was left out of the audit fixes.
 - Exact suggestion chip texts (draft in `messages.ts`, adjusted in review).
 - Which model the preset routes to is the team's choice in OpenRouter; nothing in code depends on it.
