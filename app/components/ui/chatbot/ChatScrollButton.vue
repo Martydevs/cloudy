@@ -16,8 +16,8 @@ function jump(event: MouseEvent) {
 <template>
   <button
     type="button"
-    class="btn btn-circle border-base-300 bg-base-100 shadow-md transition-all duration-150 ease-out motion-reduce:transition-none"
-    :class="isAtBottom ? 'pointer-events-none translate-y-4 scale-95 opacity-0' : 'translate-y-0 scale-100 opacity-100'"
+    class="btn btn-circle min-h-11 min-w-11 border-base-300 bg-base-100 shadow-md transition-[translate,opacity] duration-150 ease-out motion-reduce:transition-none"
+    :class="isAtBottom ? 'pointer-events-none translate-y-4 opacity-0' : 'translate-y-0 opacity-100'"
     :inert="isAtBottom"
     :aria-label="label"
     @click="jump"

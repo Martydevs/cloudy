@@ -487,48 +487,48 @@ describe('US9 · recorrido de rutas (T151)', () => {
 
     it('los enlaces de la barra lateral muestran el anillo de foco al tabular: ambos temas, activo e inactivo, expandida y contraída', async () => {
       const { page } = await pool.get('desktop')
-      // Shift+Tab desde el inicio del documento va al último elemento tabulable (la cuenta); otro más, al último enlace del menú.
-      const ringOnLastLink = async () => {
-        await page.keyboard.press('Shift+Tab')
-        await page.keyboard.press('Shift+Tab')
-        return page.evaluate(() => {
-          const el = document.activeElement
-          if (!(el instanceof HTMLElement) || !el.closest('nav[aria-label="Secciones"]')) return null
+      const nav = page.getByRole('navigation', { name: 'Secciones', exact: true })
+      const soundboard = nav.getByRole('link', { name: 'Soundboard', exact: true })
+      const auditFocus = async (path: string, current: string | null, theme: Theme, sidebar: string) => {
+        await page.goto(`${E2E_URL}${path}`)
+        await waitForHydration(page)
+        const label = `${path} · ${theme} · ${sidebar}`
+        // Desde el inicio del documento se retrocede por la cuenta y los enlaces del menú.
+        // El enlace que se prueba no depende de cuál sea el último.
+        const steps = await nav.getByRole('link').count() + 3
+        for (let i = 0; i < steps; i++) {
+          await page.keyboard.press('Shift+Tab')
+          if (await soundboard.evaluate(el => el === document.activeElement)) break
+        }
+        const ring = await soundboard.evaluate((el) => {
           const style = getComputedStyle(el)
           return {
-            label: el.getAttribute('aria-label') ?? el.textContent?.trim(),
+            focused: el.matches(':focus-visible'),
             current: el.getAttribute('aria-current'),
             outline: style.outlineStyle,
             width: Number.parseFloat(style.outlineWidth),
             sameAsText: style.outlineColor === style.color,
           }
         })
-      }
-      const expectRing = (ring: Awaited<ReturnType<typeof ringOnLastLink>>, label: string) => {
-        expect(ring, `${label}: el foco no llegó al menú`).not.toBeNull()
-        expect(ring!.outline, `${label}: sin anillo`).not.toBe('none')
-        expect(ring!.width, `${label}: anillo sin ancho`).toBeGreaterThan(0)
-        expect(ring!.sameAsText, `${label}: el anillo no toma el color del texto`).toBe(true)
+        expect(ring.focused, `${label}: el foco no llegó a Soundboard`).toBe(true)
+        expect(ring.current, label).toBe(current)
+        expect(ring.outline, `${label}: sin anillo`).not.toBe('none')
+        expect(ring.width, `${label}: anillo sin ancho`).toBeGreaterThan(0)
+        expect(ring.sameAsText, `${label}: el anillo no toma el color del texto`).toBe(true)
       }
 
-      for (const theme of THEMES) {
-        await page.context().addCookies([{ name: 'cloudy-theme', value: theme, url: E2E_URL }])
-        // El último enlace del menú de la administradora es Soundboard.
-        for (const [path, current] of [['/', null], ['/soundboard', 'page']] as const) {
-          await page.goto(`${E2E_URL}${path}`)
-          await waitForHydration(page)
-          const ring = await ringOnLastLink()
-          expectRing(ring, `${path} · ${theme}`)
-          expect(ring!.label).toBe('Soundboard')
-          expect(ring!.current).toBe(current)
+      const auditThemes = async (sidebar: string) => {
+        for (const theme of THEMES) {
+          await page.context().addCookies([{ name: 'cloudy-theme', value: theme, url: E2E_URL }])
+          await auditFocus('/', null, theme, sidebar)
+          await auditFocus('/soundboard', 'page', theme, sidebar)
         }
       }
 
+      await auditThemes('expandida')
       await page.getByRole('button', { name: 'Contraer barra lateral' }).click()
       try {
-        await page.goto(`${E2E_URL}/actividad`)
-        await waitForHydration(page)
-        expectRing(await ringOnLastLink(), 'contraída · /actividad')
+        await auditThemes('contraída')
       }
       finally {
         await page.getByRole('button', { name: 'Expandir barra lateral' }).click()
