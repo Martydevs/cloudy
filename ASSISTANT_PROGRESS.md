@@ -1,8 +1,10 @@
 # `assistant-chat-foundation`: progress and plan for the rest
 
-Branch `assistant-chat-foundation` (from `development`). Nothing is pushed. Spec: `openspec/changes/assistant-chat-foundation/`.
+Branch `assistant-chat-foundation` (from `development`). Spec: `openspec/changes/assistant-chat-foundation/`.
 
-**Status: groups 1–5 are done and committed. Group 6 (release checks) is next; nothing of it has started.**
+**Status: the group 6 implementation is ready for release verification.** Tasks 6.1 and 6.2 have UI and performance
+tests in place, 6.3 is complete, and the test cleanup in 6.4(a) is complete. The Neon-backed runs and the seven-file
+removal in 6.4(b) are pending. Keep 6.5 open until both are verified on the branch.
 
 The branch is pushed to `origin` (GitHub). It includes this file and `.mcp.json`, which adds the `prompt-kit` MCP
 server. The preset was renamed to `@preset/cloudy-assistant`, and code, tests, stub and docs all use that name. The
@@ -11,12 +13,29 @@ lives only in the OpenRouter preset.
 
 ## Where to pick up
 
-Start with **6.1**, then 6.2 → 6.3 → 6.4 → 6.5 (the full plan is below). Before starting:
-1. `git status` should show only the three files above.
-2. Run `bun run typecheck` and the assistant suites: `test/nuxt/assistant-chat.spec.ts`,
-   `test/nuxt/assistant-shell.spec.ts` and `test/unit/assistant-*.spec.ts`. They are the regression net for 6.4.
-3. Check that the e2e test branch has migration `0022`. `bun run test:e2e` resets and migrates its own test branch, so
-   this normally needs no action.
+The Neon-backed e2e runs are deferred. Resume 6.1 and 6.2 when the isolated test environment is available, and use the
+command below to finish the file removal in 6.4 before the final checks in 6.5.
+
+The release changes make the greeting the largest paint on `/asistente` and render saved chats on the server with
+`Cache-Control: private, no-store`. Markdown still loads after hydration. The performance checks measure each
+route's initial chunks and layout shift while «Recientes» loads.
+
+## Group 6 verification
+
+- `bun run typecheck` passed. The five assistant unit suites passed 54 tests, and `assistant-chat.spec.ts` and
+  `assistant-shell.spec.ts` passed 45 Nuxt component tests. The new e2e spec also passed a separate TypeScript check.
+- The Neon-backed UI and performance suites are deferred. Migration `0022` is in the repository. The runner applies
+  it and resets the isolated Neon branch once `.env.test` is configured.
+- `bun run analyze` and a Chromium smoke check with synthetic data found 202.1 KiB of initial JS for `/asistente`
+  and 211.2 KiB for a saved thread. The assistant SDK and renderers load separately. The smoke check covered 360 px
+  and 1280 px, both themes, the greeting and suggestion focus, the stored thread, and the mobile sheet's initial
+  focus, tab order and return focus. See D10 for the bundle measurements. Full persistence and auth QA need Neon.
+- In a release copy that excludes the seven retired files, typecheck, the production build and 1,814 unit tests passed.
+  OpenSpec validation passed in strict mode. The combined coverage run measured
+  96.76% statements, 92.17% branches, 94.98% functions and 97.82% lines. Three Soundboard cases timed out during that
+  run and passed on the one-worker rerun. The Soundboard, assistant, chatbot and generative UI rerun passed 116 tests.
+- The rejected-preset case is in the new e2e spec. The runner always injects a stub key, so the missing-key UI remains
+  covered by the unavailable-state cases in `test/nuxt/assistant-chat.spec.ts`.
 
 ## Open handoffs (for you, not the agent)
 
@@ -25,7 +44,18 @@ Start with **6.1**, then 6.2 → 6.3 → 6.4 → 6.5 (the full plan is below). B
    e2e tests use the stub. Task 1.3 is still unticked until you confirm the preset answers one manual
    chat-completions call.
 2. **Production migration** (`bun run db:migrate:prod`) at release.
-3. **6.4 file removals:** the agent hands you the exact `git rm` command and never runs it itself.
+3. **6.4 file removals:** the assistant tests now use fixtures independent of the storybook. The release copy passed
+   the architecture checks. The same checks fail on this branch until the following files are removed:
+
+   ```sh
+   git rm -- app/pages/storybook/asistente.vue \
+     app/components/assistant/AssistantStory.vue \
+     app/components/assistant/AssistantGenerativeUiStory.vue \
+     app/utils/generative-ui-demo.ts \
+     app/components/ui/chatbot/ChatResponseStream.vue \
+     app/components/ui/chatbot/ChatFeedbackBar.vue \
+     app/composables/useTextStream.ts
+   ```
 
 ## Commits on the branch
 
@@ -41,6 +71,8 @@ Start with **6.1**, then 6.2 → 6.3 → 6.4 → 6.5 (the full plan is below). B
 | `c691b83` feat | Group 4: assistant layout, sidebar, mobile sheet, Recientes, base pages. |
 | `152295b` fix | Group 4: Recientes error card layout in the narrow sidebar (found in browser QA). |
 | `6e9110e` feat | Group 5: greeting, composer, live thread, lookups, ratings, banners (+ `design.md` D7 "As built"). |
+| `c01ee85` chore | OpenRouter preset rename, `prompt-kit` MCP configuration and the group 6 handoff. |
+| `feat(asistente): preparar las verificaciones de lanzamiento` | Group 6: UI and performance tests, stored-chat SSR, mobile navigation docs and Storybook test cleanup. |
 
 ## Plan for group 6: release checks
 
@@ -136,8 +168,8 @@ Each task follows the DoD in `AGENTS.md` (typecheck → tests → browser last �
       `chatbot.spec.ts`.
   - This test fails until (b) is done. That is expected; say so.
 - **(b) For you:** one `git rm` with those seven paths. If `app/pages/storybook/` is then empty, git drops it by itself.
-- **Verify:** `grep -rn "AssistantStory\|AssistantGenerativeUiStory\|generative-ui-demo\|createDemoUiTransport\|ChatResponseStream\|ChatFeedbackBar\|storybook/asistente\|useTextStream" app server shared test`
-  returns nothing, and the architecture test, `bun run typecheck` and `bun run build` are green.
+- **Verify:** search `app`, `server`, `shared` and `test` for the retired names and paths. The only expected matches
+  are the path assertions in `test/unit/architecture.spec.ts`. Run that suite, `bun run typecheck` and `bun run build`.
 - **Coverage watch:** the deleted files had tests, so the ratio moves. Re-run `bun run test:coverage` (branches must
   stay ≥ 92 %).
 

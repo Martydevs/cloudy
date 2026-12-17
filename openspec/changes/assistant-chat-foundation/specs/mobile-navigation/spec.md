@@ -9,7 +9,8 @@ other dashboard page the menu SHALL list «Asistente» among the team sections.
 
 #### Scenario: Assistant menu
 - **WHEN** a person opens the menu on `/asistente` or `/asistente/<id>` below `lg`
-- **THEN** the sheet shows «Nuevo chat», «Volver a Cloudy» and «Recientes» (the open chat marked as current), and none of the dashboard section links
+- **THEN** the sheet shows «Nuevo chat», «Volver a Cloudy», «Recientes» and the account controls («Mi perfil», the theme toggle and «Cerrar sesión»), and none of the dashboard section links
+- **AND** on `/asistente/<id>` its «Recientes» link is marked as the current page
 
 #### Scenario: Entry from the dashboard
 - **WHEN** an editor opens the menu on any dashboard page outside the assistant
@@ -23,11 +24,11 @@ keyboard focus SHALL stay inside the sheet until it closes; the page behind SHAL
 or assistive technology meanwhile.
 
 #### Scenario: Initial focus
-- **WHEN** the person opens the menu with the keyboard
+- **WHEN** the person opens the menu with the keyboard outside the assistant screens
 - **THEN** focus is on the first section link («Inicio»)
 
 #### Scenario: Initial focus in the assistant
-- **WHEN** the person opens the menu with the keyboard on `/asistente`
+- **WHEN** the person opens the menu with the keyboard on `/asistente` or `/asistente/<id>`
 - **THEN** focus is on «Nuevo chat»
 
 #### Scenario: Focus stays inside

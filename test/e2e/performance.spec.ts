@@ -1,6 +1,9 @@
 // Constitución I / R18 — Presupuestos de rendimiento en móvil 4G: LCP ≤ 2,5 s y CLS ≤ 0,1 en el
 // Inicio (50 archivos sembrados), una carpeta con 200 elementos y /upload. Chromium a 360×740 con
 // red 4G y CPU ×4 vía CDP; mediana de 3 cargas en frío (caché del navegador desactivada).
+import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { createPage, setup } from '@nuxt/test-utils/e2e'
 import type { BrowserContext, Page } from 'playwright-core'
@@ -124,7 +127,7 @@ function measure(p: Page): Promise<Vitals> {
 
     setTimeout(() => {
       const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-      const api = performance.getEntriesByType('resource')
+      const api = (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
         .filter(r => new URL(r.name).pathname.startsWith('/api/'))
         .map(r => `${new URL(r.name).pathname.replace(/[0-9a-f-]{36}/g, ':id')} ${Math.round(r.startTime)}→${Math.round(r.responseEnd)}`)
       resolve({
@@ -156,12 +159,13 @@ async function warm(p: Page, path: string): Promise<void> {
   await (await fetch(`${E2E_URL}${path}`, { headers: { cookie } })).arrayBuffer()
 }
 
-async function load(p: Page, path: string): Promise<Vitals> {
+async function load(p: Page, path: string, ready?: (page: Page) => Promise<void>): Promise<Vitals> {
   await warm(p, path)
   await p.goto(`${E2E_URL}${path}`, { waitUntil: 'load' })
   await waitForHydration(p)
   // Se mide el estado con contenido, no el skeleton: el LCP real llega con los datos.
   await expect.poll(() => p.locator('[aria-busy="true"]').count(), { message: `${path}: sigue cargando` }).toBe(0)
+  await ready?.(p)
   return measure(p)
 }
 
@@ -177,34 +181,44 @@ type Annotate = TestContext['annotate']
  * JS inicial de una ruta en KB gzip: los módulos que la página ejecuta al abrir (script de entrada + `modulepreload`), no los
  * `prefetch` de los `Lazy*` ni los `import()` posteriores. No depende de la red simulada: se reporta aunque luego falle el LCP.
  */
-async function initialJsKb(p: Page, path: string, annotate: Annotate): Promise<number> {
-  await p.goto(`${E2E_URL}${path}`)
-  await waitForHydration(p)
-  const urls = await p.evaluate(() => [...new Set([
-    ...[...document.querySelectorAll<HTMLScriptElement>('script[type="module"][src]')].map(s => s.src),
-    ...[...document.querySelectorAll<HTMLLinkElement>('link[rel="modulepreload"][href]')].map(l => l.href),
-  ])])
+async function initialJs(p: Page, path: string, annotate: Annotate): Promise<{ kb: number, urls: string[], html: string }> {
+  const response = await p.goto(`${E2E_URL}${path}`)
+  expect(response?.ok(), `${path}: respuesta SSR`).toBe(true)
+  const html = await response!.text()
+  const urls = await p.evaluate((html) => {
+    const ssr = new DOMParser().parseFromString(html, 'text/html')
+    const scripts = ssr.querySelectorAll('script[type="module"][src], link[rel="modulepreload"][href]')
+    return [...new Set([...scripts].map(script => new URL((script.getAttribute('src') ?? script.getAttribute('href'))!, location.href).href))]
+  }, html)
   let gzip = 0
-  for (const url of urls) gzip += gzipSync(Buffer.from(await (await fetch(url)).arrayBuffer())).byteLength
-  const kb = Math.round(gzip / 1024)
-  await annotate(`${path}: JS inicial ${kb} KB gzip en ${urls.length} módulos`, 'perf')
-  process.stdout.write(`[perf] ${path} · JS inicial ${kb} KB gzip en ${urls.length} módulos\n`)
+  for (const url of urls) {
+    const module = await fetch(url)
+    expect(module.ok, `${path}: no se pudo medir ${url}`).toBe(true)
+    gzip += gzipSync(Buffer.from(await module.arrayBuffer())).byteLength
+  }
+  const kb = gzip / 1024
+  await annotate(`${path}: JS inicial ${kb.toFixed(1)} KB gzip en ${urls.length} módulos`, 'perf')
+  process.stdout.write(`[perf] ${path} · JS inicial ${kb.toFixed(1)} KB gzip en ${urls.length} módulos\n`)
   expect(urls.length).toBeGreaterThan(0)
-  return kb
+  return { kb, urls, html }
 }
 
 /**
  * Los números se anotan en la prueba (el reporter los muestra también cuando pasa) y se escriben
  * directo a stdout: `console.*` dentro del worker puede quedar oculto para las pruebas que pasan.
  */
-async function audit(path: string, annotate: Annotate, { assertLcp = true }: { assertLcp?: boolean } = {}): Promise<{ lcp: number, cls: number }> {
+async function audit(path: string, annotate: Annotate, { assertLcp = true, lcpElement, ready }: {
+  assertLcp?: boolean
+  lcpElement?: RegExp
+  ready?: (page: Page) => Promise<void>
+} = {}): Promise<{ lcp: number, cls: number }> {
   const p = await throttledPage()
   // Una carga de calentamiento que no cuenta: la primera SSR de cada ruta tras arrancar el servidor
   // paga el código de la ruta y la conexión TLS a Neon (+200–500 ms de TTFB), un artefacto del
   // laboratorio y no del producto. Solo calienta servidor y BD: la caché del navegador sigue apagada.
-  await load(p, path)
+  await load(p, path, ready)
   const runs: Vitals[] = []
-  for (let i = 0; i < LOADS; i++) runs.push(await load(p, path))
+  for (let i = 0; i < LOADS; i++) runs.push(await load(p, path, ready))
   const lcp = median(runs.map(r => r.lcp))
   const cls = median(runs.map(r => r.cls))
   const summary = `LCP ${lcp} ms · CLS ${cls} · cargas: ${runs.map(r => `${r.lcp} ms / ${r.cls}`).join(', ')}`
@@ -213,8 +227,64 @@ async function audit(path: string, annotate: Annotate, { assertLcp = true }: { a
   await annotate(summary, 'perf')
   for (const d of detail) await annotate(d, 'perf')
   if (assertLcp) expect(lcp, `${path}: LCP ${lcp} ms supera ${LCP_BUDGET_MS} ms`).toBeLessThanOrEqual(LCP_BUDGET_MS)
+  if (lcpElement) for (const run of runs) expect(run.lcpElement).toMatch(lcpElement)
   expect(cls, `${path}: CLS ${cls} supera ${CLS_BUDGET}`).toBeLessThanOrEqual(CLS_BUDGET)
   return { lcp, cls }
+}
+
+const ASSISTANT_PACKAGES = ['@ai-sdk/vue', 'ai', 'marked', 'dompurify', 'shiki'] as const
+const ASSISTANT_PERF_TITLE = 'Chat de rendimiento'
+const ASSISTANT_PERF_ANSWER = 'El equipo llega temprano.'
+let assistantThreadId: string | undefined
+
+async function seedAssistantThread() {
+  if (assistantThreadId) return assistantThreadId
+  const id = randomUUID()
+  const owner = await profileUserId(email(ADMIN))
+  const sql = testSql()
+  await sql`INSERT INTO assistant_threads (id, user_id, title) VALUES (${id}, ${owner}, ${ASSISTANT_PERF_TITLE})`
+  await sql`INSERT INTO assistant_messages (id, thread_id, role, parts, seq) VALUES
+    (${randomUUID()}, ${id}, 'user', ${JSON.stringify([{ type: 'text', text: '¿A qué hora llega el equipo?' }])}::jsonb, 1),
+    (${randomUUID()}, ${id}, 'assistant', ${JSON.stringify([{ type: 'text', text: `**${ASSISTANT_PERF_ANSWER}**` }])}::jsonb, 2)`
+  assistantThreadId = id
+  return id
+}
+
+/** Los mapas del build de e2e identifican los módulos aunque cambien sus nombres o el minificador. */
+async function assistantPackagesIn(urls: string[]) {
+  const sources = await Promise.all(urls.map(async (url) => {
+    const path = new URL(url).pathname.slice(1)
+    try {
+      const map: { sources: string[] } = JSON.parse(await readFile(join('.output/public', `${path}.map`), 'utf8'))
+      return map.sources.map(source => source.replaceAll('\\', '/'))
+    }
+    catch (error) {
+      // Rolldown también emite módulos de runtime sin fuentes ni mapa.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
+  }))
+  const modules = sources.flat()
+  expect(modules.length, 'Usa un build con mapas (e2e, o bun run analyze con E2E_SKIP_BUILD=1)').toBeGreaterThan(0)
+  return ASSISTANT_PACKAGES.filter(pkg => modules.some(source =>
+    source.includes(`/node_modules/${pkg}/`) || (pkg === 'shiki' && source.includes('/node_modules/@shikijs/'))))
+}
+
+function waitForAssistantRecents(p: Page) {
+  // En móvil la barra lateral está oculta, pero su lista se monta y carga igual.
+  return p.locator('a').getByText(ASSISTANT_PERF_TITLE, { exact: true }).waitFor({ state: 'attached' })
+}
+
+async function auditVisibleRecents(p: Page, path: string, annotate: Annotate) {
+  await p.setViewportSize(viewports.desktop)
+  try {
+    const { cls } = await load(p, path, p => p.getByRole('link', { name: ASSISTANT_PERF_TITLE, exact: true }).waitFor())
+    await annotate(`${path}: CLS con Recientes visible ${cls}`, 'perf')
+    expect(cls, `${path}: CLS con Recientes visible`).toBeLessThanOrEqual(CLS_BUDGET)
+  }
+  finally {
+    await p.setViewportSize(viewports.phone)
+  }
 }
 
 describe('Constitución I · Web Vitals en móvil 4G (T155)', () => {
@@ -240,6 +310,42 @@ describe('Constitución I · Web Vitals en móvil 4G (T155)', () => {
   it('/solicitudes (feature 003)', async ({ annotate }) => {
     await seeded()
     await audit('/solicitudes', annotate)
+  })
+
+  it('/asistente pinta el saludo y difiere las dependencias del chat', async ({ annotate }) => {
+    const p = await throttledPage()
+    await seedAssistantThread()
+    const path = '/asistente'
+    const { kb, urls } = await initialJs(p, path, annotate)
+    expect(await assistantPackagesIn(urls)).toEqual([])
+    expect(kb, `${path}: ${kb} KB de JS inicial`).toBeLessThanOrEqual(JS_BUDGET_KB)
+    await audit(path, annotate, { lcpElement: /^<h1[.>].*"Hola, /, ready: waitForAssistantRecents })
+    await auditVisibleRecents(p, path, annotate)
+  })
+
+  it('/asistente/<id> pinta el hilo guardado en SSR y carga Markdown aparte', async ({ annotate }) => {
+    const p = await throttledPage()
+    const id = await seedAssistantThread()
+    const path = `/asistente/${id}`
+    const { kb, urls: initialUrls, html } = await initialJs(p, path, annotate)
+    expect(html).toContain('**El equipo llega temprano.**')
+    expect(html).toContain('data-role="assistant"')
+    expect(await assistantPackagesIn(initialUrls)).toEqual([])
+    expect(kb, `/asistente/<id>: ${kb} KB de JS inicial`).toBeLessThanOrEqual(JS_BUDGET_KB)
+    await audit(path, annotate, { ready: async p => {
+      await waitForAssistantRecents(p)
+      await p.getByRole('log', { name: 'Conversación' }).locator('strong').getByText(ASSISTANT_PERF_ANSWER).waitFor()
+    } })
+
+    const laterUrls = await p.evaluate((initialUrls) => {
+      const entries = performance.getEntriesByType('resource') as PerformanceResourceTiming[]
+      const lastInitialResponse = Math.max(...entries.filter(entry => initialUrls.includes(entry.name)).map(entry => entry.responseEnd))
+      if (!Number.isFinite(lastInitialResponse)) throw new Error('No se registraron los módulos iniciales')
+      return entries.filter(entry => entry.startTime >= lastInitialResponse && /^\/_nuxt\/.*\.js$/.test(new URL(entry.name).pathname))
+        .map(entry => entry.name)
+    }, initialUrls)
+    expect(await assistantPackagesIn(laterUrls.filter(url => !initialUrls.includes(url)))).toEqual(['marked', 'dompurify'])
+    await auditVisibleRecents(p, path, annotate)
   })
 
   // Calendario: el LCP es texto de la franja superior (SSR); SVAR llega después de hidratar, en su propio trozo, y su
@@ -303,7 +409,7 @@ describe('Constitución I · Web Vitals en móvil 4G (T155)', () => {
       await seedPrayerRequest(owner, { senderName: `Perf ${i + 1} ${runId()}`, reviewedAt: new Date(Date.now() - i * 1000) })
     }
     // JS inicial primero (no depende de la red simulada).
-    const kb = await initialJsKb(p, '/peticiones', annotate)
+    const { kb } = await initialJs(p, '/peticiones', annotate)
     expect(kb, `/peticiones: ${kb} KB de JS inicial`).toBeLessThanOrEqual(JS_BUDGET_KB)
 
     // Con fotos: solo se reporta (excepción aceptada). CLS sí se afirma: las cajas de las fotos tienen proporción fija.
@@ -333,11 +439,11 @@ describe('Constitución I · Web Vitals en móvil 4G (T155)', () => {
       SELECT 'Efecto ' || n, 'Categoría ' || (n % 5), id, 1000 + n * 100, ${owner}
       FROM unnest(${fileIds}::uuid[]) WITH ORDINALITY AS t(id, n)
     `
-    const kb = await initialJsKb(p, '/soundboard', annotate)
+    const { kb } = await initialJs(p, '/soundboard', annotate)
     expect(kb, `/soundboard: ${kb} KB de JS inicial`).toBeLessThanOrEqual(JS_BUDGET_KB)
     // La página de un sonido: el reproductor y sus acciones también caben en el presupuesto (no pide audio hasta reproducir).
     const [sound] = await testSql()`SELECT s.id FROM sounds s WHERE s.file_id = ${fileIds[0]!}`
-    const soundKb = await initialJsKb(p, `/soundboard/${sound!.id}`, annotate)
+    const { kb: soundKb } = await initialJs(p, `/soundboard/${sound!.id}`, annotate)
     expect(soundKb, `/soundboard/<id>: ${soundKb} KB de JS inicial`).toBeLessThanOrEqual(JS_BUDGET_KB)
     await p.route('**/api/files/*/content', route => route.abort())
     try {

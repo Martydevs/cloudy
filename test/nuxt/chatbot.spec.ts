@@ -1,12 +1,11 @@
-// Componentes del asistente (`components/ui/chatbot/`, port a Vue + daisyUI de prompt-kit) y su storybook `/storybook/asistente`:
-// entrada de mensaje, mensajes, conversación con scroll pegado al final, Markdown saneado y código resaltado, texto
-// transmitido, desplegables (razonamiento, pasos, cadena de pensamiento, herramientas), fuentes, avisos, cargadores,
+// Componentes del asistente (`components/ui/chatbot/`, port a Vue + daisyUI de prompt-kit):
+// entrada de mensaje, mensajes, conversación con scroll pegado al final, Markdown saneado y código resaltado,
+// desplegables (razonamiento, pasos, cadena de pensamiento, herramientas), fuentes, avisos, cargadores,
 // barras, adjuntos e imágenes.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { enableAutoUnmount } from '@vue/test-utils'
 import { defineComponent, h, nextTick, ref } from 'vue'
-import AsistentePage from '~/pages/storybook/asistente.vue'
 import ChatAction from '~/components/ui/chatbot/ChatAction.vue'
 import ChatChainOfThought from '~/components/ui/chatbot/ChatChainOfThought.vue'
 import ChatChainOfThoughtContent from '~/components/ui/chatbot/ChatChainOfThoughtContent.vue'
@@ -18,7 +17,6 @@ import ChatCodeBlockCopy from '~/components/ui/chatbot/ChatCodeBlockCopy.vue'
 import ChatCollapsibleContent from '~/components/ui/chatbot/ChatCollapsibleContent.vue'
 import ChatContainer from '~/components/ui/chatbot/ChatContainer.vue'
 import ChatContainerContent from '~/components/ui/chatbot/ChatContainerContent.vue'
-import ChatFeedbackBar from '~/components/ui/chatbot/ChatFeedbackBar.vue'
 import ChatFileUpload from '~/components/ui/chatbot/ChatFileUpload.vue'
 import ChatFileUploadContent from '~/components/ui/chatbot/ChatFileUploadContent.vue'
 import ChatFileUploadTrigger from '~/components/ui/chatbot/ChatFileUploadTrigger.vue'
@@ -36,7 +34,6 @@ import ChatPromptSuggestion from '~/components/ui/chatbot/ChatPromptSuggestion.v
 import ChatReasoning from '~/components/ui/chatbot/ChatReasoning.vue'
 import ChatReasoningContent from '~/components/ui/chatbot/ChatReasoningContent.vue'
 import ChatReasoningTrigger from '~/components/ui/chatbot/ChatReasoningTrigger.vue'
-import ChatResponseStream from '~/components/ui/chatbot/ChatResponseStream.vue'
 import ChatScrollButton from '~/components/ui/chatbot/ChatScrollButton.vue'
 import ChatSource from '~/components/ui/chatbot/ChatSource.vue'
 import ChatSourceContent from '~/components/ui/chatbot/ChatSourceContent.vue'
@@ -49,12 +46,10 @@ import ChatSystemMessage from '~/components/ui/chatbot/ChatSystemMessage.vue'
 import ChatTextShimmer from '~/components/ui/chatbot/ChatTextShimmer.vue'
 import ChatThinkingBar from '~/components/ui/chatbot/ChatThinkingBar.vue'
 import ChatTool from '~/components/ui/chatbot/ChatTool.vue'
-import { textSegments, useTextStream } from '~/composables/useTextStream'
 import { CHAT_LOADER_VARIANTS, CHAT_SCROLL, codeLanguage, formatToolValue, highlightParts, injectChat, sourceDomain } from '~/utils/chatbot'
 import type { ChatToolPart } from '~/utils/chatbot'
 import { highlightCode } from '~/utils/code-highlight'
 import { renderMarkdown } from '~/utils/markdown'
-import { flush, mockApi } from './helpers/api'
 
 // happy-dom no tiene media queries ni dispara ResizeObserver: el movimiento reducido y el crecimiento del contenido se
 // controlan a mano.
@@ -93,32 +88,9 @@ mockNuxtImport('useResizeObserver', () => (_target: unknown, callback: () => voi
 
 enableAutoUnmount(afterEach)
 
-// Cuadros de animación a mano: cada `step(ms)` ejecuta los pendientes con el reloj avanzado.
-let frames: { id: number, cb: FrameRequestCallback }[] = []
-let clock = 0
-let frameId = 0
-function step(ms = 1000) {
-  clock += ms
-  const pending = frames
-  frames = []
-  for (const frame of pending) frame.cb(clock)
-}
-function runFrames(max = 200) {
-  for (let i = 0; i < max && frames.length; i++) step()
-}
-
 beforeEach(() => {
   motion.value = 'no-preference'
   resizes.length = 0
-  frames = []
-  clock = 0
-  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-    frames.push({ id: ++frameId, cb })
-    return frameId
-  })
-  vi.stubGlobal('cancelAnimationFrame', (id: number) => {
-    frames = frames.filter(frame => frame.id !== id)
-  })
 })
 
 afterEach(() => {
@@ -147,13 +119,7 @@ describe('reglas puras del asistente', () => {
     expect(codeLanguage('')).toBe('plaintext')
     expect(codeLanguage(undefined)).toBe('plaintext')
 
-    expect(textSegments('hola  mundo').map(s => s.text)).toEqual(['hola', '  ', 'mundo'])
     expect(CHAT_LOADER_VARIANTS).toHaveLength(12)
-  })
-
-  it('separa palabras sin Intl.Segmenter', () => {
-    vi.stubGlobal('Intl', { ...Intl, Segmenter: undefined })
-    expect(textSegments('a b').map(s => s.text)).toEqual(['a', ' ', 'b'])
   })
 
   it('un componente compuesto fuera de su raíz falla con un mensaje claro', async () => {
@@ -387,143 +353,6 @@ describe('ChatContainer', () => {
   })
 })
 
-describe('ChatResponseStream y useTextStream', () => {
-  const TEXT = 'Hola equipo'
-
-  it('escribe como máquina de escribir y avisa al terminar', async () => {
-    const wrapper = await mountSuspended(ChatResponseStream, { props: { textStream: TEXT, speed: 100 } })
-    expect(wrapper.text()).toBe('')
-    step()
-    await nextTick()
-    expect(wrapper.text().length).toBeGreaterThan(0)
-    runFrames()
-    await nextTick()
-    expect(wrapper.text()).toBe(TEXT)
-    expect(wrapper.emitted('complete')).toHaveLength(1)
-  })
-
-  it('respeta la pausa entre cuadros, se pausa, se reanuda y reinicia con un texto nuevo', async () => {
-    const wrapper = await mountSuspended(ChatResponseStream, { props: { textStream: TEXT, characterChunkSize: 2, segmentDelay: 50 } })
-    step(10) // aún no pasó la pausa
-    await nextTick()
-    expect(wrapper.text()).toBe('')
-    step(50)
-    await nextTick()
-    expect(wrapper.text()).toBe('Ho')
-    const api = wrapper.vm as unknown as { pause: () => void, resume: () => void, restart: () => void }
-    api.pause()
-    expect(frames).toHaveLength(0)
-    api.resume()
-    api.resume() // dos veces no arranca dos animaciones
-    expect(frames).toHaveLength(1)
-    runFrames()
-    await nextTick()
-    expect(wrapper.text()).toBe(TEXT)
-    api.resume() // completo: no hace nada
-    expect(frames).toHaveLength(0)
-    await wrapper.setProps({ textStream: 'Otro' })
-    runFrames()
-    await nextTick()
-    expect(wrapper.text()).toBe('Otro')
-  })
-
-  it('en modo fade hace aparecer cada palabra con su retraso', async () => {
-    const wrapper = await mountSuspended(ChatResponseStream, { props: { textStream: TEXT, mode: 'fade', fadeDuration: 200, segmentDelay: 0 } })
-    runFrames()
-    await nextTick()
-    const spans = wrapper.findAll('span')
-    expect(spans.map(s => s.text())).toEqual(['Hola', '', 'equipo'])
-    expect(spans[1]!.classes()).toContain('whitespace-pre')
-    expect(spans[2]!.attributes('style')).toContain('animation-duration: 200ms')
-  })
-
-  it('calcula trozos, pausas y duraciones a partir de la velocidad', async () => {
-    let api!: ReturnType<typeof useTextStream>
-    const Host = defineComponent({
-      setup() {
-        api = useTextStream(TEXT, { speed: 4, mode: 'fade' })
-        return () => null
-      },
-    })
-    await mountSuspended(Host)
-    expect(api.segmentDelay()).toBe(50)
-    expect(api.fadeDuration()).toBe(500)
-    runFrames()
-    expect(api.segments.value.map(s => s.text).join('')).toBe(TEXT)
-  })
-
-  it('con movimiento reducido muestra el texto de una vez', async () => {
-    motion.value = 'reduce'
-    const wrapper = await mountSuspended(ChatResponseStream, { props: { textStream: TEXT } })
-    expect(wrapper.text()).toBe(TEXT)
-    expect(wrapper.emitted('complete')).toHaveLength(1)
-  })
-
-  it('consume un flujo por partes, ignora uno viejo y termina igual si el flujo falla', async () => {
-    async function* chunks(fail = false) {
-      yield 'Hola '
-      await Promise.resolve()
-      if (fail) throw new Error('corte')
-      yield 'equipo'
-    }
-    const onError = vi.fn()
-    let api!: ReturnType<typeof useTextStream>
-    const source = ref<string | AsyncIterable<string>>(chunks())
-    const Host = defineComponent({
-      setup() {
-        api = useTextStream(source, { onError })
-        return () => h('p', api.displayedText.value)
-      },
-    })
-    const wrapper = await mountSuspended(Host)
-    await flush()
-    expect(wrapper.text()).toBe('Hola equipo')
-    expect(api.isComplete.value).toBe(true)
-
-    source.value = chunks(true)
-    await flush()
-    expect(wrapper.text()).toBe('Hola')
-    expect(onError).toHaveBeenCalledOnce()
-
-    // Un flujo reemplazado a mitad de camino ya no escribe ni avisa.
-    async function* slow() {
-      await new Promise(resolve => setTimeout(resolve, 20))
-      yield 'viejo'
-      throw new Error('tarde')
-    }
-    source.value = slow()
-    await nextTick()
-    source.value = 'nuevo'
-    await nextTick()
-    runFrames()
-    await new Promise(resolve => setTimeout(resolve, 40))
-    expect(wrapper.text()).toBe('nuevo')
-    expect(onError).toHaveBeenCalledOnce()
-    api.reset()
-    expect(api.displayedText.value).toBe('')
-  })
-
-  it('un flujo que termina después de reemplazarlo no lo marca completo', async () => {
-    async function* slow() {
-      yield 'a'
-      await new Promise(resolve => setTimeout(resolve, 20))
-    }
-    let api!: ReturnType<typeof useTextStream>
-    const source = ref<string | AsyncIterable<string>>(slow())
-    const Host = defineComponent({
-      setup() {
-        api = useTextStream(source)
-        return () => null
-      },
-    })
-    await mountSuspended(Host)
-    await flush(1)
-    api.reset()
-    await new Promise(resolve => setTimeout(resolve, 40))
-    expect(api.isComplete.value).toBe(false)
-  })
-})
-
 describe('desplegables', () => {
   it('ChatReasoning se abre al empezar a transmitir, se cierra al terminar y el botón lo alterna', async () => {
     const streaming = ref(false)
@@ -683,13 +512,6 @@ describe('fuentes, avisos y barras', () => {
     expect(quiet.get('[role="status"]').text()).toBe('Pensando')
   })
 
-  it('ChatFeedbackBar emite útil, no útil y cerrar', async () => {
-    const wrapper = await mountSuspended(ChatFeedbackBar)
-    expect(wrapper.text()).toContain('¿Te sirvió esta respuesta?')
-    for (const name of ['Útil', 'No útil', 'Cerrar']) await wrapper.get(`[aria-label="${name}"]`).trigger('click')
-    expect(Object.keys(wrapper.emitted())).toEqual(expect.arrayContaining(['helpful', 'notHelpful', 'close']))
-  })
-
   it('ChatPromptSuggestion: píldora, fila con coincidencia y fila sin ella', async () => {
     const pill = await mountSuspended(ChatPromptSuggestion, { props: { text: 'Hola' } })
     expect(pill.classes()).toContain('rounded-full')
@@ -811,123 +633,5 @@ describe('adjuntos e imágenes', () => {
     revoke.mockRestore()
     const empty = await mountSuspended(ChatImage, { props: { alt: 'Generando' } })
     expect(empty.get('[role="img"]').attributes('aria-label')).toBe('Generando')
-  })
-})
-
-describe('/storybook/asistente', () => {
-  it('muestra cada historia y sus demostraciones funcionan', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
-    mockApi('GET', '/favicon.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>')
-    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:logo')
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    const wrapper = await mountSuspended(AsistentePage)
-    expect(wrapper.get('h1').text()).toBe('Storybook del asistente')
-    expect(wrapper.findAll('h2').map(h2 => h2.text())).toContain('Entrada de mensaje')
-
-    // Enviar con texto: «Enviando…», el botón pasa a «Detener» y vuelve solo.
-    const textarea = wrapper.get('textarea')
-    await textarea.setValue('  ')
-    expect(wrapper.get('button[aria-label="Enviar"]').attributes('disabled')).toBeDefined()
-    await textarea.trigger('keydown', { key: 'Enter' })
-    expect(wrapper.text()).not.toContain('Enviando…')
-    await textarea.setValue('Hola')
-    await wrapper.get('button[aria-label="Enviar"]').trigger('click')
-    expect(wrapper.text()).toContain('Enviando…')
-    await textarea.trigger('keydown', { key: 'Enter' }) // mientras responde no se reenvía
-    await wrapper.get('button[aria-label="Detener"]').trigger('click')
-    expect(wrapper.text()).toContain('Último envío: «Hola»')
-
-    // Adjuntar y quitar.
-    const input = wrapper.get('input[type="file"]')
-    Object.defineProperty(input.element, 'files', { configurable: true, value: [new File(['abc'], 'nota.txt')] })
-    await input.trigger('change')
-    expect(wrapper.get('[aria-label="Adjuntos"]').text()).toContain('nota.txt')
-    await wrapper.get('button[aria-label="Quitar nota.txt"]').trigger('click')
-    expect(wrapper.find('[aria-label="Adjuntos"]').exists()).toBe(false)
-    await input.trigger('change')
-    await wrapper.get('button[aria-label="Enviar"]').trigger('click')
-    expect(wrapper.text()).toContain('Enviando…')
-    vi.advanceTimersByTime(1500)
-    await nextTick()
-    expect(wrapper.find('button[aria-label="Detener"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('Último envío: «1 adjunto(s)»')
-
-    // Sugerencias: filtrar, sin coincidencias y elegir.
-    const filter = wrapper.get('input[aria-label="Filtrar sugerencias"]')
-    expect(wrapper.text()).toContain('Escribe arriba para ver la lista')
-    await filter.setValue('zzz')
-    expect(wrapper.text()).toContain('Ninguna sugerencia coincide.')
-    await filter.setValue('domingo')
-    await wrapper.get('[aria-label="Sugerencias que coinciden"] button').trigger('click')
-    expect((filter.element as HTMLInputElement).value).toBe('¿Qué canciones tenemos para el domingo?')
-    // Solo las píldoras de la tarjeta «Sugerencias»: la de UI generativa tiene las suyas antes en la página.
-    const suggestions = wrapper.findAll('section').find(s => s.find('h2').text() === 'Sugerencias')!
-    await suggestions.findAll('button.rounded-full')[1]!.trigger('click')
-    expect((filter.element as HTMLInputElement).value).toBe('Resume las peticiones de oración de esta semana')
-
-    // Valorar el mensaje.
-    const up = wrapper.findAll('button[aria-label="Útil"]')[0]!
-    await up.trigger('click')
-    expect(up.attributes('aria-pressed')).toBe('true')
-    await up.trigger('click')
-    expect(up.attributes('aria-pressed')).toBe('false')
-    const down = wrapper.findAll('button[aria-label="No útil"]')[0]!
-    await down.trigger('click')
-    await down.trigger('click')
-    expect(down.attributes('aria-pressed')).toBe('false')
-
-    // Conversación: el mensaje de prueba se transmite palabra a palabra.
-    const ask = wrapper.findAll('button').find(b => b.text() === 'Enviar un mensaje de prueba')!
-    await ask.trigger('click')
-    expect(ask.attributes('disabled')).toBeDefined()
-    await ask.trigger('click')
-    vi.advanceTimersByTime(90 * 60)
-    await nextTick()
-    expect(wrapper.text()).toContain('pueda revisar el material con tiempo.')
-    expect(ask.attributes('disabled')).toBeUndefined()
-
-    // Respuesta transmitida: cambiar de modo y repetir.
-    for (const text of ['Desvanecer', 'Máquina de escribir', 'Repetir']) {
-      await wrapper.findAll('button').find(b => b.text() === text)!.trigger('click')
-    }
-
-    // Razonamiento simulado.
-    const think = wrapper.findAll('button').find(b => b.text() === 'Simular razonamiento')!
-    await think.trigger('click')
-    expect(wrapper.text()).toContain('Razonando…')
-    vi.advanceTimersByTime(3000)
-    await nextTick()
-    expect(wrapper.text()).toContain('Ver razonamiento')
-
-    // Pasos cerrados que se abren.
-    const closed = wrapper.findAll('button').find(b => b.text() === 'Pasos cerrados por defecto')!
-    await closed.trigger('click')
-    expect(closed.attributes('aria-expanded')).toBe('true')
-
-    // Avisos y barras: última acción y cerrar la valoración.
-    await wrapper.findAll('button').find(b => b.text() === 'Reintentar')!.trigger('click')
-    expect(wrapper.text()).toContain('Última acción: Reintentar')
-    await wrapper.findAll('button').find(b => b.text() === 'Responder ahora')!.trigger('click')
-    expect(wrapper.text()).toContain('Última acción: Responder ahora')
-    const bar = wrapper.findAll('button').find(b => b.text().startsWith('Pensando'))!
-    await bar.trigger('click')
-    expect(wrapper.text()).toContain('Última acción: Ver razonamiento')
-    const feedback = wrapper.findAll('button[aria-label="Útil"]').at(-1)!
-    await feedback.trigger('click')
-    expect(wrapper.text()).toContain('Última acción: Útil')
-    await wrapper.findAll('button[aria-label="No útil"]').at(-1)!.trigger('click')
-    expect(wrapper.text()).toContain('Última acción: No útil')
-    await wrapper.findAll('button[aria-label="Cerrar"]').at(-1)!.trigger('click')
-    await wrapper.findAll('button').find(b => b.text() === 'Volver a mostrar')!.trigger('click')
-    expect(wrapper.find('button[aria-label="Cerrar"]').exists()).toBe(true)
-  })
-
-  it('sin la imagen de ejemplo deja los esqueletos', async () => {
-    mockApi('GET', '/favicon.svg', () => {
-      throw new Error('sin imagen')
-    })
-    const wrapper = await mountSuspended(AsistentePage)
-    await flush()
-    expect(wrapper.findAll('[role="img"].skeleton').length).toBeGreaterThanOrEqual(1)
   })
 })

@@ -1,7 +1,7 @@
 // Reglas de capas (Constitución IV): la IA solo se usa por su superficie pública y solo desde su capa de
 // aplicación; el SQL de cada feature vive donde le toca; los endpoints no lo tocan; `@vercel/functions` solo
 // desde `background.ts`. Lee los fuentes reales.
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, posix, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -334,21 +334,33 @@ describe('arquitectura de las capas', () => {
     expect(files.find(f => f.path === 'app/utils/code-highlight.ts')!.code).not.toMatch(/^import[^\n]+['"]shiki(\/[^'"]*)?['"]/m)
   })
 
-  it('json-render y el AI SDK de Vue solo se usan desde las piezas de la UI generativa (que se cargan bajo demanda)', () => {
-    const usersOf = (pkg: RegExp) => files.filter(f => imports(f.code).some(spec => pkg.test(spec))).map(f => f.path).sort()
-    expect(usersOf(/^@json-render\//)).toEqual([
-      'app/components/assistant/AssistantGenerativeUiStory.vue',
+  it('json-render se usa en los componentes y utilidades de UI generativa, fuera de las rutas', () => {
+    const users = files.filter(f => imports(f.code).some(spec => spec.startsWith('@json-render/'))).map(f => f.path).sort()
+    expect(users).toEqual([
       'app/components/ui/chatbot/ChatGenerativeMessage.vue',
       'app/components/ui/chatbot/ChatGenerativeUi.vue',
-      'app/utils/generative-ui-demo.ts',
       'app/utils/generative-ui.ts',
       'shared/generative-ui.ts',
     ])
-    // El chat real (`useAssistantChat`) carga el AI SDK de Vue con import() en el primer envío, nunca en el JS inicial.
-    expect(usersOf(/^@ai-sdk\/vue$/)).toEqual(['app/components/assistant/AssistantGenerativeUiStory.vue', 'app/composables/useAssistantChat.ts'])
+  })
+
+  it('useAssistantChat es el único consumidor del AI SDK de Vue y lo carga con import()', () => {
+    const users = files.filter(f => imports(f.code).some(spec => /^@ai-sdk\/vue(?:\/|$)/.test(spec))).map(f => f.path)
+    expect(users).toEqual(['app/composables/useAssistantChat.ts'])
     expect(files.find(f => f.path === 'app/composables/useAssistantChat.ts')!.code).not.toMatch(/^import (?!type)[^\n]+['"](@ai-sdk\/vue|ai)['"]/m)
-    // La página carga la tarjeta como componente perezoso: nunca la importa directamente.
-    expect(files.find(f => f.path === 'app/pages/storybook/asistente.vue')!.code).toContain('<LazyAssistantGenerativeUiStory')
+  })
+
+  it('el catálogo temporal del asistente y sus archivos exclusivos quedan fuera de la aplicación', () => {
+    const retired = [
+      'app/pages/storybook/asistente.vue',
+      'app/components/assistant/AssistantStory.vue',
+      'app/components/assistant/AssistantGenerativeUiStory.vue',
+      'app/utils/generative-ui-demo.ts',
+      'app/components/ui/chatbot/ChatResponseStream.vue',
+      'app/components/ui/chatbot/ChatFeedbackBar.vue',
+      'app/composables/useTextStream.ts',
+    ]
+    expect(retired.filter(path => existsSync(join(ROOT, path)))).toEqual([])
   })
 
   it('heic-to solo se carga con import() dinámico desde app/utils/heic-to-jpeg.ts', () => {

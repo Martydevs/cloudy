@@ -47,7 +47,10 @@ async function submit(text: string) {
           <ChatPromptSuggestion :text="text" @click="suggest(text)" />
         </li>
       </ul>
-      <ChatSystemMessage icon="lucide:shield-check">{{ messages.assistant.privacy }}</ChatSystemMessage>
+      <ChatSystemMessage icon="lucide:shield-check">
+        <p>{{ messages.assistant.privacyProcessor }}</p>
+        <p>{{ messages.assistant.privacyRetention }}</p>
+      </ChatSystemMessage>
     </div>
   </AssistantGreeting>
 </template>

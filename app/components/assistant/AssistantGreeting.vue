@@ -14,7 +14,7 @@ const greeting = computed(() => (firstName.value ? messages.assistant.greeting(f
     :head-title="messages.assistant.assistantName"
     width="fluid"
     gap="lg"
-    class="mx-auto min-h-0 w-full max-w-3xl flex-1 justify-center overflow-y-auto p-4 text-center lg:p-6"
+    class="mx-auto min-h-0 w-full max-w-3xl flex-1 justify-center overflow-y-auto p-4 text-center lg:p-6 [&_h1]:text-5xl"
   >
     <slot />
   </DashboardPage>

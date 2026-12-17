@@ -13,6 +13,7 @@ users and roles (admin / editor), YouTube downloads and playlists, Canciones (Le
 Peticiones (approved guest prayer-request photos whose text a model reads, an editor corrects and verifies, and an OpenRouter preset
 then draws onto a template; editors can also add a request themselves from the page, approved on upload) and Calendario (the team's work days:
 admins schedule them with time ranges, members and attached material; each time range is a shift with its own status, which only the people assigned to the day change, and finishing a shift needs a photo that is kept in a drive folder; every dashboard page shows the day that is in progress) and Soundboard (`/soundboard`: sound effects that play instantly during activities, grouped by category, with personal favorites, global play / pause / stop and volume, and team sound packs that admins attach to a work day; the audio is a normal drive file; sounds longer than 30 s, up to 2 h, are streamed in their own page `/soundboard/<id>`). Media keeps playing across dashboard navigation (YouTube, drive audio/video, long sounds and short effects) and a playback tray (`MediaTray`) shows its controls on the other pages; see "Continuous playback" in Known gotchas. How each area behaves in detail, and the decisions that shaped it, are recorded in "Known gotchas" below.
+Asistente (`/asistente`) provides private chats about Cloudy's data through seven read-only lookups.
 The old background image-text extraction (`files.text_*`) was removed (migration `0011`); Peticiones reads photos on demand into its own table.
 
 ## Stack
@@ -29,7 +30,7 @@ The old background image-text extraction (`files.text_*`) was removed (migration
 | Audio | howler.js (`howler`, **exact version**, Web Audio), loaded with a dynamic `import()` only inside `app/utils/sound-engine.ts` (Soundboard) |
 | Forms | Regle (`@regle/schemas`) over zod schemas (`zod/mini`) in `app/utils/form-schemas.ts`, always through `useFormSchema` (`app/utils/form-schema.ts`) · `@regle/nuxt` (auto-imports and its plugin, loaded normally) |
 | Tests | Vitest projects `unit` / `nuxt` / `e2e` · `@nuxt/test-utils` · `playwright-core` (Chromium) |
-| AI | AI SDK v7 (`generateText`) · OpenRouter as the only provider via `@openrouter/ai-sdk-provider`, two use cases, both in Peticiones, each with its own preset that picks model and routing and carries the system prompt (edited in OpenRouter): `@preset/pray-requests-transcription` reads one guest photo (signed URL, structured output `{ hasText, text }`, `server/ai/prayer-transcript/`) and `@preset/pray-requests-image-generation` draws the verified texts on the template (no guest photos, `server/ai/prayer-image/`); the code sends only the short user prompt · isolated in `server/ai/` |
+| AI | AI SDK v7 (`generateText`, `streamText`) · OpenRouter via `@openrouter/ai-sdk-provider` · `@preset/pray-requests-transcription` reads one guest photo (signed URL, structured output `{ hasText, text }`), `@preset/pray-requests-image-generation` draws verified text onto a template, and `@preset/cloudy-assistant` streams chat replies with read-only lookups. Each preset picks the model and holds its system prompt in OpenRouter. Integration code is isolated in `server/ai/` |
 | Deploy | Vercel (Nitro `vercel` preset, SSR, Vercel Cron) |
 
 Do not add dependencies or external services without a justification in the change's design document
@@ -164,7 +165,7 @@ files: set the same names per environment in the project settings.
 `NUXT_DATABASE_URL`, `NUXT_NEON_AUTH_BASE_URL`,
 `NUXT_NEON_AUTH_COOKIE_SECRET`, `NUXT_AWS_ENDPOINT_URL_S3`, `NUXT_AWS_ACCESS_KEY_ID`,
 `NUXT_AWS_SECRET_ACCESS_KEY`, `NUXT_AWS_REGION`, `NUXT_S3_BUCKET`, `NUXT_PUBLIC_SITE_URL`,
-`NUXT_OPENROUTER_APIKEY` (empty = Peticiones answers "not configured"), `NUXT_OPENROUTER_BASE_URL` (empty = OpenRouter; e2e only),
+`NUXT_OPENROUTER_APIKEY` (empty = Peticiones and Asistente report that AI is unavailable), `NUXT_OPENROUTER_BASE_URL` (empty = OpenRouter; e2e only),
 `NUXT_CLOUDY_API_URL` + `NUXT_CLOUDY_API_KEY` (YouTube downloads, lyrics extraction and lyrics presentations; empty = the pages answer "not configured"; e2e point the URL
 at `test/e2e/setup/cloudy-api-stub.ts`), `CRON_SECRET`, `NUXT_RATE_LIMIT_SALT`. `NUXT_NEON_JWKS_URL` is present but intentionally unused in v1. There is no Neon Realtime
 config: "realtime" is client polling (`/api/realtime/pulse`).
@@ -186,9 +187,26 @@ Never print or commit their values.
   Back-to-back e2e runs share that lockout: leave ~5 min between runs that log in a lot.
 - The Neon auth client *throws* its own normalized codes (`bad_jwt`, `invalid_credentials`, …), not Better
   Auth's; `useAuthClient` maps what pages need (e.g. a used reset link → `INVALID_TOKEN`).
-- AI: OpenRouter is the only provider and Peticiones has the only two use cases (reading a request's photo and generating
-  the prayer image); there is no fallback. With no key nothing is called. E2E run against a local chat-completions stub
+- AI: OpenRouter serves the two Peticiones use cases (reading a request's photo and generating the prayer image) and the
+  assistant chat. With an empty `NUXT_OPENROUTER_APIKEY` no model is called. E2E run against a local chat-completions stub
   (`test/e2e/setup/openrouter-stub.ts`) through `NUXT_OPENROUTER_BASE_URL`, so they never call OpenRouter.
+- Asistente (change `assistant-chat-foundation`): `app/layouts/assistant.vue` uses `AppShell chat` with `sidebar` and
+  `menu` slots. The mobile sheet focuses «Nuevo chat» and shows «Recientes» and the account controls. Migration `0022`
+  creates `assistant_threads`, `assistant_messages` (parts as `jsonb`) and `assistant_feedback`. Each statement in
+  `server/utils/assistant-threads.ts` scopes access to the owner's `user_id`; another person's chat returns 404 for
+  editors and admins alike. The reply slot expires after 130 s. Cron cleanup step 9 removes threads inactive for 30 days.
+  The seven read-only lookups in `server/utils/assistant-lookups.ts` return up to 20 items, 31 days and about 6 KB,
+  with an internal `pagina` path, `hoy` on calendar results, and no emails, IDs or external URLs. Questions about
+  Peticiones point to `/peticiones`. Limits are 4 000 characters per prompt, 200 messages per thread, 60 sends per hour
+  (`assistant:<userId>`) and up to five lookups per reply.
+  The `@preset/cloudy-assistant` preset picks the model and holds the system prompt, including scope, refusals,
+  instructions to treat lookup results as data, the Peticiones redirect and the calendar date from `hoy`. The app sends
+  no system message. `useAssistantChat` lazily imports `@ai-sdk/vue` on first send, navigates to the thread immediately
+  and keeps the `Chat` instances and per-thread UI state in module maps. Direct visits to stored chats render in SSR
+  with `Cache-Control: private, no-store`. Markdown loads on the client without the chat SDK. The session epoch clears
+  the maps. The stub supports `consulta`, `razonamiento`, `asistente-falla`, `sin-credito`,
+  `clave-rechazada` and `falla-una-vez`, with `assistantDelayMs` for streamed chunks. `assistantCalls()` exposes the
+  recorded model calls. `test/nuxt/assistant-chat.spec.ts` mocks `@ai-sdk/vue` and `ai` with a fake `Chat`.
 - Regle: `useRegleSchema` only exposes `$validate`/`$pending` at the root (fields keep `$touch`, `$reset`, `$errors`). The plugin
   `@regle/nuxt` registers loads normally, so Regle travels in the shared entry chunk of every route (heaviest route ≈ 158 KiB gzip).
   `zod/mini` keeps the Regle + zod code small.

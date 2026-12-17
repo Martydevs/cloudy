@@ -214,9 +214,27 @@ conversations from piling up; artifacts (slice 2) are the shared, durable output
 `/asistente` and `/asistente/<id>` ship the layout, sidebar, composer and thread components only. Heavy parts load on
 demand: `@ai-sdk/vue` on first send (D6), `marked`/`dompurify` on the first rendered answer, `shiki` on the first code
 block, `ChatReasoning`, `ChatSteps` and the rating/delete dialogs as `Lazy*` behind `v-if`, and the mobile menu through
-the existing `LazyAppMobileMenu` pattern. The greeting and composer render in the SSR (LCP is the heading), and the
-composer box has fixed min-height so nothing shifts when «Recientes» arrives (client-only fetch, `server: false`, behind
-a skeleton). Verified with `bun run analyze` and extended in `performance.spec.ts`.
+the existing `LazyAppMobileMenu` pattern. The greeting and composer render in SSR. The greeting is the largest paint,
+with the privacy notice laid out as two short paragraphs. Direct visits to a saved thread render its plain text in SSR
+using the owner-scoped endpoint and `Cache-Control: private, no-store`. Hydration upgrades the answer to Markdown
+without fetching the thread again. Navigating to a live chat continues to reuse the existing `Chat` instance.
+«Recientes» remains client-only and loads into the reserved sidebar space. `performance.spec.ts` measures both routes,
+waits for the recents, and uses hidden source maps from the test build to verify what each JavaScript request contains.
+
+The Sonda build and Chromium requests with synthetic chat data gave these initial JS totals:
+
+| Route | Initial JS (KiB gzip) | Initial chunks |
+| --- | ---: | ---: |
+| `/asistente` | 202.1 | 55 |
+| `/asistente/<id>` | 211.2 | 55 |
+
+None of the initial chunks contains `@ai-sdk/vue`, `ai`, `marked`, `dompurify` or `shiki`. Whole emitted chunks that
+contain these libraries weigh 5.9 KiB for `@ai-sdk/vue`, 158.9 KiB for `ai`, 17.8 KiB for `marked`, 11.8 KiB for
+`dompurify` and 137.0 KiB across 11 Shiki chunks. The code highlighter loads its engine, two themes and supported languages
+on first use. Chromium requested the two Markdown chunks separately after the initial scripts on the saved thread.
+With synthetic data and mobile 4G throttling, the greeting was the largest paint on the landing page (1.48–2.10 s
+across both themes). Saved threads measured 1.48–2.37 s. Observed CLS was below 0.013 on both routes at 360 and 1280 px.
+The Neon-backed cold-load median for LCP and CLS still needs the e2e environment.
 
 ## Risks / Trade-offs
 
