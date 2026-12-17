@@ -3,7 +3,9 @@
 // avatar y, en orden: el razonamiento (solo si el preset lo manda; plegable, carga diferida), las consultas a Cloudy (una
 // fila; desde dos, dentro de `ChatSteps`), el texto en Markdown saneado (`ChatMarkdown`: sin HTML ni scripts, enlaces en
 // otra pestaña con `rel="noopener noreferrer"`) y las acciones (copiar, «Útil» / «No útil»), que no se ofrecen mientras
-// transmite. Pinta igual un mensaje guardado que uno que llega del AI SDK: tienen la misma forma.
+// transmite. Pinta igual un mensaje guardado que uno que llega del AI SDK: tienen la misma forma. Una consulta que no
+// terminó solo se pinta mientras la respuesta llega: en una respuesta detenida o fallida se quedaría «consultando» para
+// siempre (el servidor tampoco la guarda).
 import type { AssistantRatingValue } from '#shared/constants/assistant'
 import type { AssistantViewMessage } from '~/utils/assistant-chat'
 import { messageText, reasoningText, toolViews } from '~/utils/assistant-chat'
@@ -20,8 +22,11 @@ const emit = defineEmits<{ rate: [value: AssistantRatingValue] }>()
 
 const text = computed(() => messageText(props.message))
 const reasoning = computed(() => reasoningText(props.message))
-const tools = computed(() => toolViews(props.message))
-const toolParts = computed(() => props.message.parts.filter(part => part.type.startsWith('tool-') || part.type === 'dynamic-tool'))
+const settled = (part: object) => ['output-available', 'output-error'].includes(String((part as { state?: unknown }).state))
+const toolParts = computed(() => props.message.parts
+  .filter(part => part.type.startsWith('tool-') || part.type === 'dynamic-tool')
+  .filter(part => props.streaming || settled(part)))
+const tools = computed(() => toolViews({ parts: toolParts.value }))
 /** Todavía no llegó nada que mostrar: los puntos de «escribiendo». */
 const empty = computed(() => !text.value && !reasoning.value && tools.value.length === 0)
 const stepsOpen = ref(true)

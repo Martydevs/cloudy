@@ -223,7 +223,7 @@ describe('lo demás', () => {
     await post('/__stub/reset', {})
     expect(await calls()).toEqual({ prayer: [], transcript: [], transcriptPeak: 0, assistant: [] })
     expect((await read()).status).toBe(200)
-    expect(await (await setMode({})).json()).toEqual({ prayerDelayMs: 4000, transcriptDelayMs: 0, transcriptText: null, scenario: null, match: null, assistantDelayMs: 40 })
+    expect(await (await setMode({})).json()).toEqual({ prayerDelayMs: 4000, transcriptDelayMs: 0, transcriptText: null, scenario: null, match: null, assistantDelayMs: 40, assistantText: null })
   })
 })
 
@@ -245,7 +245,7 @@ describe('chat del asistente (preset del asistente)', () => {
     expect(events.at(-1)!.finish_reason).toBe('stop')
     expect((await calls()).assistant).toEqual([{
       model: ASSISTANT_PRESET, stream: true, tools: ['consultarCalendario', 'buscarCanciones'], roles: ['user'],
-      system: false, lastUser: 'Hola', toolResults: 0, leaks: false, status: 200,
+      system: false, lastUser: 'Hola', toolResults: 0, toolContent: '', leaks: false, status: 200,
     }])
   })
 
@@ -261,6 +261,14 @@ describe('chat del asistente (preset del asistente)', () => {
     ]))
     expect(second.map(e => e.delta.content ?? '').join('')).toContain('Según el calendario')
     expect((await calls()).assistant.map(c => c.toolResults)).toEqual([0, 1])
+    // Lo que el modelo lee de Cloudy queda registrado, para afirmar qué viaja.
+    expect((await calls()).assistant[1]!.toolContent).toBe('{"dias":[]}')
+  })
+
+  it('assistantText cambia el texto de la respuesta (Markdown hostil para probar el saneado)', async () => {
+    await setMode({ assistantText: 'Hola <script>x</script> [a](javascript:1)', assistantDelayMs: 0 })
+    const events = await deltas(await chat([{ role: 'user', content: 'Hola' }]))
+    expect(events.map(e => e.delta.content ?? '').join('')).toBe('Hola <script>x</script> [a](javascript:1)')
   })
 
   it('razonamiento antes del texto; marca fugas de correos o UUID y mensajes de sistema', async () => {

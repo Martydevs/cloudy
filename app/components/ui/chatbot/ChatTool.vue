@@ -24,9 +24,10 @@ const inputEntries = computed(() => Object.entries(props.toolPart.input ?? {}))
 
 <template>
   <div class="overflow-hidden rounded-box border border-base-300 bg-base-100">
+    <!-- El foco va por dentro: el botón llena la caja y `overflow-hidden` recortaría un contorno exterior. -->
     <button
       type="button"
-      class="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-base-200"
+      class="flex min-h-11 w-full items-center justify-between gap-2 rounded-box px-3 py-2 text-left transition-colors hover:bg-base-200 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-primary"
       :aria-expanded="open"
       :aria-controls="contentId"
       @click="open = !open"

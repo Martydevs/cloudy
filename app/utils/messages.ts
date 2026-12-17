@@ -1088,6 +1088,7 @@ export const messages = {
     counter: (n: number) => `${n.toLocaleString('es-MX')} de ${ASSISTANT_MESSAGE_MAX.toLocaleString('es-MX')} caracteres`,
     notConfigured: 'El asistente no está disponible por ahora. Avisa a un administrador.',
     replyFailed: 'El asistente no pudo responder.',
+    alreadyAnswered: 'Este mensaje ya tiene respuesta, pero no pudimos mostrarla. Recarga la página para verla.',
     /** Chat guardado cuyo último mensaje de la persona se quedó sin respuesta (falló y se recargó). */
     unanswered: 'Tu último mensaje se quedó sin respuesta.',
     retry: 'Reintentar',

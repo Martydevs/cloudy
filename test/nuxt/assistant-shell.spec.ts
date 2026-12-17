@@ -69,7 +69,8 @@ describe('layout assistant', () => {
     const links = aside.findAll('nav a').map(a => a.attributes('href'))
     expect(links.slice(0, 2)).toEqual(['/asistente', '/'])
     expect(links).toEqual(expect.arrayContaining([`/asistente/${T1}`, `/asistente/${T2}`]))
-    expect(links).not.toEqual(expect.arrayContaining(['/archivos', '/calendario', '/soundboard']))
+    // Una por una: `not` + `arrayContaining` solo fallaría si estuvieran TODAS.
+    for (const href of ['/archivos', '/calendario', '/soundboard', '/canciones', '/youtube', '/peticiones']) expect(links).not.toContain(href)
     expect(aside.text()).toContain('Recientes')
     expect(aside.text()).not.toMatch(/Artefactos|Espacios/)
     // La cuenta al pie sigue ahí.
@@ -116,8 +117,14 @@ describe('AssistantMenu (hoja móvil)', () => {
     expect(first.text()).toContain('Nuevo chat')
     const hrefs = wrapper.findAll('a').map(a => a.attributes('href'))
     expect(hrefs).toEqual(expect.arrayContaining(['/', '/perfil', `/asistente/${T1}`]))
-    expect(hrefs).not.toEqual(expect.arrayContaining(['/archivos', '/calendario']))
+    for (const href of ['/archivos', '/calendario', '/soundboard', '/canciones', '/youtube', '/peticiones']) expect(hrefs).not.toContain(href)
+    // La cuenta: tema y salir, como en el menú del panel.
+    expect(wrapper.get('section[aria-label="Cuenta"]').findAll('button').length).toBeGreaterThanOrEqual(2)
     expect(wrapper.text()).toContain('Cerrar sesión')
+    // Regresión: en la hoja la lista no se desplaza por su cuenta (recortaría el menú de la fila, que se pinta dentro).
+    const list = wrapper.get(`a[href="/asistente/${T1}"]`).element.closest('ul')!
+    expect(list.className).not.toContain('overflow-y-auto')
+    expect(list.closest('section')!.className).not.toContain('max-h-')
     // Dentro del diálogo los menús de fila no se pintan en `body`.
     await wrapper.get(`button[aria-label="Acciones del chat «Chat 1»"]`).trigger('click')
     expect(wrapper.find('ul[role="menu"]').exists()).toBe(true)
@@ -200,6 +207,75 @@ describe('AssistantRecents', () => {
   })
 })
 
+// Regresión (privacidad): la lista vivía en `useState` sin dueño; quien entraba después en la misma pestaña veía los
+// títulos de la persona anterior y no los suyos.
+describe('Recientes y otra sesión en la misma pestaña', () => {
+  it('con otra sesión la lista empieza vacía, se vuelve a pedir y no muestra los títulos de la anterior', async () => {
+    const first = await mountSuspended(AssistantRecents, { route: '/asistente' })
+    await flush()
+    expect(first.text()).toContain('Chat 1')
+    first.unmount()
+
+    useMe().clearMe()
+    useMe().me.value = { ...me, user: { ...me.user, id: 'u2' } }
+    mockApi('GET', '/api/asistente/hilos', { items: [{ id: T3, title: 'Lo de Luis', lastMessageAt: '2026-12-16T10:00:00.000Z' }], nextCursor: null })
+    resetCalls()
+    const second = await mountSuspended(AssistantRecents, { route: '/asistente' })
+    expect(second.text()).not.toContain('Chat 1')
+    await flush()
+    expect(calls.filter(c => c.url === '/api/asistente/hilos')).toHaveLength(1)
+    expect(second.text()).toContain('Lo de Luis')
+    expect(second.text()).not.toContain('Chat 1')
+    second.unmount()
+  })
+
+  it('«Ver más» que llega (o falla) después de cambiar de sesión tampoco se escribe', async () => {
+    mockApi('GET', '/api/asistente/hilos', page([T1], 'cursor-1'))
+    const threads = useAssistantThreads()
+    await threads.load()
+    let release!: (value: AssistantThreadPage) => void
+    mockApi('GET', '/api/asistente/hilos', () => new Promise<AssistantThreadPage>((resolve) => { release = resolve }))
+    const more = threads.loadMore()
+    useMe().clearMe()
+    release(page([T2]))
+    await more
+    expect(threads.items.value).toEqual([])
+
+    useMe().me.value = me
+    mockApi('GET', '/api/asistente/hilos', page([T1], 'cursor-1'))
+    await threads.load()
+    // El fallo espera a una señal compartida: el cliente reintenta un GET fallido y cada intento debe poder terminar.
+    let open!: () => void
+    let gate = new Promise<void>((resolve) => { open = resolve })
+    mockApi('GET', '/api/asistente/hilos', event => gate.then(() => failWith(500, {})(event)))
+    const failing = threads.loadMore()
+    useMe().clearMe()
+    open()
+    await failing
+    expect(threads.moreError.value).toBe(false)
+
+    // Y una lista que falla tras el cambio no deja a la sesión nueva en error.
+    gate = new Promise<void>((resolve) => { open = resolve })
+    const loading = threads.load()
+    useMe().clearMe()
+    open()
+    await loading
+    expect(threads.status.value).toBe('idle')
+  })
+
+  it('una lista que llega después de cambiar de sesión no se escribe en la nueva', async () => {
+    let release!: (value: AssistantThreadPage) => void
+    mockApi('GET', '/api/asistente/hilos', () => new Promise<AssistantThreadPage>((resolve) => { release = resolve }))
+    const threads = useAssistantThreads()
+    const loading = threads.load()
+    useMe().clearMe()
+    release(page([T1]))
+    await loading
+    expect(threads.items.value).toEqual([])
+    expect(threads.status.value).toBe('idle')
+  })
+})
+
 describe('useAssistantThreads', () => {
   it('touch sube el chat (o lo crea arriba) conservando su título; forget lo quita', async () => {
     const wrapper = await mountSuspended(AssistantRecents, { route: '/asistente' })
@@ -212,6 +288,9 @@ describe('useAssistantThreads', () => {
     expect(threads.items.value[0]).toMatchObject({ id: 'nuevo', title: '¿Quién va el domingo?' })
     threads.forget('nuevo')
     expect(threads.items.value.map(t => t.id)).toEqual([T3, T1, T2])
+    // Regresión: un chat que no está en la lista y sin título conocido añadía una fila sin nombre.
+    threads.touch({ id: 'sin-titulo', title: '' })
+    expect(threads.items.value.map(t => t.id)).toEqual([T3, T1, T2])
     wrapper.unmount()
   })
 })
@@ -220,6 +299,11 @@ describe('páginas del asistente', () => {
   it('/asistente saluda por el nombre con un solo h1', async () => {
     const wrapper = await mountSuspended(AssistantIndex, { route: '/asistente' })
     expect(wrapper.findAll('h1').map(h => h.text())).toEqual(['Hola, Ana'])
+    // Regresión: con `justify-center` en una caja con desplazamiento, en una pantalla baja el saludo quedaba cortado por
+    // arriba sin forma de alcanzarlo. El centrado «seguro» empieza arriba cuando el contenido no cabe.
+    const frame = wrapper.get('h1').element.closest('.overflow-y-auto')!
+    expect(frame.classList.contains('justify-center-safe')).toBe(true)
+    expect(frame.classList.contains('justify-center')).toBe(false)
   })
 
   it('/asistente/<id> muestra «ya no está» para un id que no es UUID (sin pedir nada) y para un 404', async () => {

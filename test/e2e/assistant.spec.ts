@@ -4,7 +4,7 @@ import { createPage, setup } from '@nuxt/test-utils/e2e'
 import type { Page, Request } from 'playwright-core'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { AssistantThreadDetail } from '../../shared/types/api'
-import { assistantCalls, E2E_URL, email, ensureAccount, login, resetStub, setProfile, setStubMode, signedInAs, viewports, waitForHydration } from './setup/fixtures'
+import { assistantCalls, E2E_URL, email, ensureAccount, login, resetStub, runId, setProfile, setStubMode, signedInAs, testSql, viewports, waitForHydration } from './setup/fixtures'
 
 await setup({ host: E2E_URL, browser: true })
 
@@ -103,6 +103,16 @@ describe('chat del asistente (UI)', () => {
   })
 
   it('muestra la consulta al calendario y envía al modelo el resultado sin correos ni ids', async () => {
+    // Un día de trabajo real con una persona asignada: con el calendario vacío «sin correos ni ids» no probaría nada.
+    const sql = testSql()
+    const [member] = await sql`SELECT user_id, name FROM profiles WHERE email = ${email('asistente-ui')}` as { user_id: string, name: string }[]
+    const dayTitle = `Asistente ${runId()}`
+    const [workDay] = await sql`INSERT INTO work_days (title, work_date, kind, created_by)
+      VALUES (${dayTitle}, current_date, 'normal'::work_day_kind, ${member!.user_id})
+      RETURNING id` as { id: string }[]
+    await sql`INSERT INTO work_day_slots (work_day_id, start_time, end_time) VALUES (${workDay!.id}, '09:00', '11:00')`
+    await sql`INSERT INTO work_day_members (work_day_id, user_id) VALUES (${workDay!.id}, ${member!.user_id})`
+
     await setStubMode({ scenario: 'consulta', assistantDelayMs: 0 })
     await startChat('¿Quién está asignado el domingo?')
     const lookup = reply(editor).locator('[data-lookup="consultarCalendario"]')
@@ -114,6 +124,13 @@ describe('chat del asistente (UI)', () => {
     expect(calls.map(call => call.toolResults)).toEqual([0, 1])
     expect(calls.every(call => !call.leaks && !call.system)).toBe(true)
     expect(calls[0]!.tools).toContain('consultarCalendario')
+    // El resultado que leyó el modelo trae el día y a la persona por su nombre; ni su correo ni su id.
+    const sent = calls[1]!.toolContent
+    expect(sent).toContain(dayTitle)
+    expect(sent).toContain(member!.name)
+    expect(sent).not.toContain(email('asistente-ui'))
+    expect(sent).not.toContain(member!.user_id)
+    expect(sent).not.toContain(workDay!.id)
   })
 
   it('Detener corta la respuesta en curso y conserva el texto parcial al recargar', async () => {
@@ -236,6 +253,33 @@ describe('chat del asistente (UI)', () => {
     finally {
       await page.close()
     }
+  })
+
+  // El saneado real (marked + DOMPurify) solo corre en un navegador: las pruebas de componentes usan un doble de DOMPurify.
+  it('una respuesta con HTML, scripts y enlaces hostiles se pinta sin ejecutar nada', async () => {
+    const hostile = [
+      'Texto **seguro**.',
+      '<script>window.__pwned = 1</script>',
+      '<img src="x" onerror="window.__pwned = 2">',
+      '[trampa](javascript:window.__pwned=3)',
+      '[Cloudy](https://example.com/pagina)',
+    ].join('\n\n')
+    await setStubMode({ assistantText: hostile, assistantDelayMs: 0 })
+    await startChat('Prueba de saneado')
+    const answer = reply(editor)
+    // El enlace normal aparece cuando el Markdown ya se pintó (antes de eso es texto plano).
+    const link = answer.getByRole('link', { name: 'Cloudy', exact: true })
+    await link.waitFor()
+    expect(await link.getAttribute('href')).toBe('https://example.com/pagina')
+    expect(await link.getAttribute('target')).toBe('_blank')
+    expect(await link.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(await answer.locator('strong').textContent()).toBe('seguro')
+    expect(await answer.locator('script, img, iframe, style, form').count()).toBe(0)
+    const hrefs = await answer.locator('a').evaluateAll(links => links.map(a => a.getAttribute('href') ?? ''))
+    expect(hrefs.filter(href => /^\s*javascript:/i.test(href))).toEqual([])
+    expect(await answer.locator('[onerror], [onclick], [onload]').count()).toBe(0)
+    expect(await editor.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined()
+    await waitForSavedThread(editor, 2)
   })
 
   // El runner siempre inyecta la clave del stub. La clave ausente se prueba en assistant-chat.spec.ts (Nuxt).

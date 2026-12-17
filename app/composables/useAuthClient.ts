@@ -1,6 +1,7 @@
 // Cliente de Neon Auth (API Better Auth) que habla con el proxy same-origin `/api/auth`.
 // Se importa bajo demanda para no sumar su peso al JS inicial de cada ruta.
 import { stopAllMedia } from '~/utils/stop-all-media'
+import { resetAssistantChats } from './useAssistantChat'
 
 type AuthClient = Awaited<ReturnType<typeof createClient>>
 
@@ -68,6 +69,8 @@ export function useAuthClient() {
   async function signOut() {
     // Lo que suena sigue entre páginas (YouTube, pistas largas, efectos): al salir de la cuenta se detiene.
     stopAllMedia()
+    // Los chats del asistente son de quien sale: una respuesta en curso se detiene y la pestaña los olvida.
+    resetAssistantChats()
     const client = await getClient()
     unwrap(await client.signOut())
     clearMe()

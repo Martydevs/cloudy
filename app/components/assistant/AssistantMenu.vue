@@ -29,7 +29,7 @@ const ROW = 'btn btn-ghost min-h-11 w-full justify-start gap-3 font-normal'
         <Icon name="lucide:arrow-left" class="size-5" aria-hidden="true" />
         {{ messages.assistant.backToCloudy }}
       </NuxtLink>
-      <AssistantRecents :floating="false" class="max-h-[40dvh]" @navigate="emit('navigate')" />
+      <AssistantRecents :floating="false" @navigate="emit('navigate')" />
     </nav>
 
     <div class="divider my-0" />

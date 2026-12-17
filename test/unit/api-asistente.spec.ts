@@ -90,6 +90,36 @@ describe('POST /api/asistente/chat', () => {
     expect(options.abortSignal.aborted).toBe(false)
   })
 
+  // Regresión: el cierre de la conexión se escuchaba después de las consultas a la base; un «Detener» temprano no se veía.
+  it('si quien envió se fue antes de empezar, no llama al modelo y libera el turno', async () => {
+    const history = [{ id: MSG, role: 'user', parts: [{ type: 'text', text: 'Hola' }] }]
+    const fake = installNitro([[{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history, []])
+    const handler = await loadHandler(FILE)
+    const event = makeEvent({ body })
+    const listeners = event.node.res.listenerCount('close')
+    const pending = Promise.resolve(handler(event))
+    // La conexión se cierra en cuanto el envío empieza, mientras el servidor todavía consulta la base.
+    while (event.node.res.listenerCount('close') === listeners) await Promise.resolve()
+    event.node.res.emit('close')
+    const response = await pending as Response
+    expect(response.status).toBe(204)
+    expect(ai.streamAssistantReply).not.toHaveBeenCalled()
+    expect(fake.calls.filter(c => c.method === 'set').at(-1)!.args[0]).toEqual({ replyStartedAt: null })
+  })
+
+  // Regresión: el flujo se cerraba antes de guardar; valorar o enviar justo después fallaba (404 / 409).
+  it('el flujo no termina hasta que la respuesta está guardada', async () => {
+    const history = [{ id: MSG, role: 'user', parts: [{ type: 'text', text: 'Hola' }] }]
+    const fake = installNitro([[{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history, { rows: [] }, []])
+    await send()
+    const { onEnd } = ai.streamAssistantReply.mock.calls[0]![0] as { onEnd: (end: AssistantReplyEnd) => Promise<void> }
+    const batches = fake.db.batch.mock.calls.length
+    const saved = onEnd({ status: 'completed', parts: [{ type: 'text', text: 'Hola' }], hasContent: true, error: null, steps: 1, tools: 0 })
+    expect(saved).toBeInstanceOf(Promise)
+    await saved
+    expect(fake.db.batch.mock.calls.length).toBe(batches + 1)
+  })
+
   it('si falla antes de transmitir libera el turno y responde 502 reply_failed', async () => {
     ai.streamAssistantReply.mockRejectedValue(new Error('boom'))
     const history = [{ id: MSG, role: 'user', parts: [] }]
@@ -121,6 +151,15 @@ describe('al terminar una respuesta', () => {
     await finishAssistantTurn(ids, end({ status: 'failed', error: 'reply_failed', hasContent: false }), Date.now())
     expect(failed.db.execute).not.toHaveBeenCalled()
     expect(failed.calls.find(c => c.method === 'set')!.args[0]).toEqual({ replyStartedAt: null })
+  })
+
+  // Regresión: si guardar fallaba el turno quedaba tomado 130 s y el registro decía «ok».
+  it('si no se puede guardar, libera el turno igualmente, no rechaza y registra save_failed', async () => {
+    const fake = installNitro([[]])
+    fake.db.batch.mockRejectedValueOnce(new Error('neon'))
+    await expect(finishAssistantTurn(ids, end({}), Date.now())).resolves.toBeUndefined()
+    expect(fake.calls.filter(c => c.method === 'set').at(-1)!.args[0]).toEqual({ replyStartedAt: null })
+    expect(vi.mocked(console.warn).mock.calls.flat().join(' ')).toContain('status=failed code=save_failed')
   })
 
   it('el registro lleva estado, código y números, nunca texto', async () => {

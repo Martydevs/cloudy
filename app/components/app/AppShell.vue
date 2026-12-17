@@ -17,6 +17,7 @@ const menuOpened = ref(false)
 // `initOnMounted` evita un desajuste de hidratación: el SSR no conoce el localStorage.
 const collapsed = useLocalStorage('cloudy-sidebar-collapsed', false, { initOnMounted: true })
 const isDesktop = useBreakpoints(breakpointsTailwind).greaterOrEqual('lg')
+const slots = useSlots()
 // Ancho del menú lateral en escritorio (`w-64`/`w-20` de AppSidebar), publicado como `--app-sidebar-w` para centrar lo
 // que flota abajo sobre la columna de contenido (barra de selección de YouTube).
 const sidebarWidth = computed(() => (collapsed.value && isDesktop.value ? '5rem' : '16rem'))
@@ -66,8 +67,9 @@ watch(mobileOpen, (open) => {
 
 // El contenido del menú va en su propio chunk (no pesa en la carga inicial). Bajo `lg` se pide con la página ya lista,
 // para que la primera apertura no muestre la hoja vacía.
+// Un layout que trae su propio menú (ranura `menu`, el asistente) pide el suyo: este no se llegaría a pintar.
 onNuxtReady(() => {
-  if (!isDesktop.value) import('~/components/app/AppMobileMenu.vue')
+  if (!isDesktop.value && !slots.menu) import('~/components/app/AppMobileMenu.vue')
 })
 
 const drawer = useTemplateRef<{ focusContent: () => void }>('drawer')

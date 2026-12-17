@@ -4,9 +4,10 @@ import { APICallError } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AssistantReplyEnd } from '../../server/ai/assistant/chat'
-import { assistantErrorCode, hasReplyContent, streamAssistantReply } from '../../server/ai/assistant/chat'
+import { assistantErrorCode, hasReplyContent, settledParts, shownToolError, streamAssistantReply } from '../../server/ai/assistant/chat'
 import type { AssistantLookups } from '../../server/ai/assistant/tools'
 import { ASSISTANT_TOOL_NAMES, buildAssistantTools } from '../../server/ai/assistant/tools'
+import { ASSISTANT_MESSAGES } from '../../shared/constants/assistant'
 import { OPENROUTER_ASSISTANT_CHAT_MODEL, resolveAssistantChatModel } from '../../server/ai/providers/openrouter'
 
 type Part = Record<string, unknown>
@@ -131,11 +132,32 @@ describe('streamAssistantReply', () => {
     expect(model.doStreamCalls[4]!.toolChoice).not.toEqual({ type: 'none' })
   })
 
+  // Regresión: el tope contaba pasos. Un modelo que pide varias consultas en un mismo paso se lo saltaba.
+  it('como mucho cinco consultas aunque el modelo pida siete en un solo paso: las dos de más no se ejecutan y la respuesta sigue', async () => {
+    const lookups = fakeLookups()
+    const many: Part[] = [
+      { type: 'stream-start', warnings: [] },
+      ...Array.from({ length: 7 }, (_, i) => ({ type: 'tool-call', toolCallId: `p${i}`, toolName: 'buscarCanciones', input: JSON.stringify({ consulta: `x${i}` }) })),
+      finish('tool-calls'),
+    ]
+    const { end } = await run(modelOf(many, text('Con lo que hay.')), { lookups })
+    expect(lookups.calls).toHaveLength(5)
+    const tools = end.parts.filter(p => p.type === 'tool-buscarCanciones') as { state: string, errorText?: string }[]
+    expect(tools.filter(t => t.state === 'output-available')).toHaveLength(5)
+    expect(tools.filter(t => t.state === 'output-error').map(t => t.errorText)).toEqual([ASSISTANT_MESSAGES.lookupLimit, ASSISTANT_MESSAGES.lookupLimit])
+    expect(end).toMatchObject({ status: 'completed', tools: 7 })
+  })
+
   it('una herramienta desconocida no ejecuta nada y la respuesta sigue', async () => {
     const lookups = fakeLookups()
-    const { end } = await run(modelOf(call('borrarArchivos', { todo: true }), text('No puedo hacer eso.')), { lookups })
+    const { body, end } = await run(modelOf(call('borrarArchivos', { todo: true }), text('No puedo hacer eso.')), { lookups })
     expect(lookups.calls).toEqual([])
-    expect(end.parts.some(p => (p as { state?: string }).state === 'output-error')).toBe(true)
+    const failed = end.parts.filter(p => (p as { state?: string }).state === 'output-error') as { errorText: string }[]
+    expect(failed).toHaveLength(1)
+    // Regresión: el detalle del AI SDK (en inglés, con los nombres de las herramientas) llegaba al navegador y se guardaba.
+    expect(failed[0]!.errorText).toBe(ASSISTANT_MESSAGES.lookupRejected)
+    expect(body).not.toContain('AI_NoSuchToolError')
+    expect(body).not.toContain('Available tools')
     expect(end.status).toBe('completed')
   })
 
@@ -188,10 +210,62 @@ describe('streamAssistantReply', () => {
   })
 })
 
+/** Un modelo que manda un poco de texto y se queda esperando hasta que lo abortan. */
+function stalledModel() {
+  return new MockLanguageModelV4({
+    doStream: async ({ abortSignal }) => ({
+      stream: new ReadableStream({
+        async start(c) {
+          c.enqueue({ type: 'stream-start', warnings: [] })
+          c.enqueue({ type: 'text-start', id: 't' })
+          c.enqueue({ type: 'text-delta', id: 't', delta: 'Primera parte' })
+          await new Promise<void>(resolve => abortSignal?.addEventListener('abort', () => resolve(), { once: true }))
+          c.error(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+        },
+      }) as never,
+    }),
+  })
+}
+
+// Regresión: un tiempo agotado se trataba como «Detener» (se guardaba la respuesta cortada y no había «Reintentar»).
+describe('tiempo agotado', () => {
+  it('no es un «Detener»: falla como reply_failed, el navegador recibe el error y no hay nada que guardar', async () => {
+    const ends: AssistantReplyEnd[] = []
+    const response = await streamAssistantReply({ model: stalledModel(), history, lookups: fakeLookups(), responseMessageId: 'r-3', capMs: 30, onEnd: e => void ends.push(e) })
+    const body = await response.text()
+    await vi.waitFor(() => expect(ends).toHaveLength(1))
+    expect(body).toContain('"errorText":"reply_failed"')
+    expect(body).not.toContain('"type":"abort"')
+    expect(ends[0]).toMatchObject({ status: 'failed', error: 'reply_failed' })
+  })
+
+  it('con la señal de «Detener» presente pero sin usar, el tope sigue siendo un fallo', async () => {
+    const ends: AssistantReplyEnd[] = []
+    const response = await streamAssistantReply({ model: stalledModel(), history, lookups: fakeLookups(), responseMessageId: 'r-4', capMs: 30, abortSignal: new AbortController().signal, onEnd: e => void ends.push(e) })
+    expect(await response.text()).toContain('"errorText":"reply_failed"')
+    await vi.waitFor(() => expect(ends).toHaveLength(1))
+    expect(ends[0]!.status).toBe('failed')
+  })
+})
+
 describe('buildAssistantTools', () => {
+  it('pasado el tope no ejecuta la consulta: el modelo recibe el aviso en español, sin prefijo', async () => {
+    const lookups = fakeLookups()
+    const tools = buildAssistantTools(lookups, 2)
+    const options = { toolCallId: 'c', messages: [] } as never
+    await tools.buscarCanciones.execute!({}, options)
+    await tools.buscarVideos.execute!({}, options)
+    const refused = await Promise.resolve().then(() => tools.buscarSonidos.execute!({}, options)).catch((error: unknown) => error)
+    expect(String(refused)).toBe(ASSISTANT_MESSAGES.lookupLimit)
+    expect(lookups.calls).toEqual(['buscarCanciones', 'buscarVideos'])
+    // Cada respuesta tiene su propia cuenta.
+    await buildAssistantTools(lookups, 2).buscarSonidos.execute!({}, options)
+    expect(lookups.calls).toEqual(['buscarCanciones', 'buscarVideos', 'buscarSonidos'])
+  })
+
   it('cada herramienta tiene descripción y delega en su consulta', async () => {
     const lookups = fakeLookups()
-    const tools = buildAssistantTools(lookups)
+    const tools = buildAssistantTools(lookups, ASSISTANT_TOOL_NAMES.length)
     expect(Object.keys(tools)).toEqual(ASSISTANT_TOOL_NAMES)
     for (const name of ASSISTANT_TOOL_NAMES) {
       expect(tools[name].description).toBeTruthy()
@@ -208,6 +282,29 @@ describe('funciones puras', () => {
     expect(assistantErrorCode(apiError(404))).toBe('not_configured')
     expect(assistantErrorCode(apiError(429))).toBe('reply_failed')
     expect(assistantErrorCode(new Error('red'))).toBe('reply_failed')
+  })
+
+  // Regresión: una consulta detenida a medias se guardaba y al recargar seguía «consultando» para siempre.
+  it('settledParts: una consulta sin resultado ni error no se guarda; lo demás sí', () => {
+    const parts = [
+      { type: 'step-start' },
+      { type: 'tool-buscarCanciones', state: 'output-available', output: {} },
+      { type: 'tool-buscarVideos', state: 'input-available' },
+      { type: 'tool-buscarSonidos', state: 'input-streaming' },
+      { type: 'dynamic-tool', toolName: 'x', state: 'output-error', errorText: 'No' },
+      { type: 'text', text: 'Hola' },
+    ]
+    expect(settledParts(parts as never).map(p => p.type)).toEqual(['step-start', 'tool-buscarCanciones', 'dynamic-tool', 'text'])
+    expect(hasReplyContent(settledParts([{ type: 'tool-buscarVideos', state: 'input-available' }] as never))).toBe(false)
+  })
+
+  it('shownToolError: los textos propios (en español) pasan; los errores del AI SDK o de JavaScript se cambian por uno fijo', () => {
+    expect(shownToolError('No se pudo leer el calendario.')).toBe('No se pudo leer el calendario.')
+    expect(shownToolError(ASSISTANT_MESSAGES.lookupLimit)).toBe(ASSISTANT_MESSAGES.lookupLimit)
+    expect(shownToolError('AI_NoSuchToolError: Model tried to call unavailable tool')).toBe(ASSISTANT_MESSAGES.lookupRejected)
+    expect(shownToolError('AI_InvalidToolInputError: Invalid input for tool')).toBe(ASSISTANT_MESSAGES.lookupRejected)
+    expect(shownToolError('TypeError: x is not a function')).toBe(ASSISTANT_MESSAGES.lookupRejected)
+    expect(settledParts([{ type: 'tool-x', state: 'output-error', errorText: 'Error: boom' }] as never)).toEqual([{ type: 'tool-x', state: 'output-error', errorText: ASSISTANT_MESSAGES.lookupRejected }])
   })
 
   it('hasReplyContent: texto no vacío o alguna consulta', () => {

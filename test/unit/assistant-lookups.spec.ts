@@ -21,11 +21,12 @@ vi.mock('../../server/utils/sound-collections', () => ({ listSoundPacks: utils.l
 vi.mock('../../server/utils/youtube-videos', () => ({ listHistory: utils.listHistory }))
 vi.mock('../../server/utils/youtube-playlists', () => ({ listPlaylistsQuery: utils.listPlaylistsQuery }))
 
-const { capResult, createAssistantLookups, formatDuration, LOOKUP_MAX_CHARS, LOOKUP_MAX_ITEMS, lookupRange, weekday } = await import('../../server/utils/assistant-lookups')
+const { capResult, createAssistantLookups, formatDuration, LOOKUP_MAX_CHARS, LOOKUP_MAX_ITEMS, lookupName, lookupRange, weekday } = await import('../../server/utils/assistant-lookups')
 
 const UUID = '3f2504e0-4f89-11d3-9a0c-0305e82c3301'
 const EMAIL = 'ana@iglesia.org'
-const person = { userId: 'user_abc123', name: 'Ana', active: true }
+// El correo va en los datos de origen (como en un perfil real): así «sin correos» prueba que la consulta no lo copia.
+const person = { userId: 'user_abc123', name: 'Ana', email: EMAIL, active: true }
 const day = {
   id: UUID,
   title: 'Servicio dominical',
@@ -34,7 +35,7 @@ const day = {
   status: 'not_started',
   auditorium: 'Skykids Auditorium',
   slots: [{ id: UUID, start: '09:00', end: '12:00', status: 'in_progress', endedAt: null, evidence: { fileId: UUID, fileName: 'turno-0900-1200.jpg' } }],
-  members: [person, { userId: 'user_def', name: 'Luis', active: false }],
+  members: [person, { userId: 'user_def', name: 'Luis', email: 'luis@iglesia.org', active: false }],
   materialCount: 1,
 }
 const detail = {
@@ -51,7 +52,7 @@ function expectMinimal(result: unknown) {
   const json = JSON.stringify(result)
   expect(json).not.toContain(EMAIL)
   expect(json).not.toContain(UUID)
-  expect(json).not.toMatch(/user_|fileId|storage|https?:\/\/|X-Amz|\.jpg/)
+  expect(json).not.toMatch(/user_|fileId|storage|https?:\/\/|X-Amz|\.jpg|@/)
 }
 
 const lookups = createAssistantLookups({ userId: 'u1' })
@@ -90,6 +91,20 @@ describe('funciones puras', () => {
     expect(big.truncado).toBe(true)
     expect(capResult({ lista: [1, 2] }, 'lista')).toEqual({ lista: [1, 2] })
   })
+
+  // Regresión: un solo elemento enorme dejaba la lista vacía y el modelo contestaba «no hay nada».
+  it('capResult: nunca quita el último elemento y aligera el detalle antes de quitar elementos', () => {
+    const huge = capResult({ lista: ['x'.repeat(LOOKUP_MAX_CHARS * 2)] }, 'lista')
+    expect(huge.lista).toHaveLength(1)
+    const heavy = (n: number) => ({ nombre: `día ${n}`, detalle: 'x'.repeat(2000) })
+    const slim = (item: Record<string, unknown>) => ({ nombre: item.nombre })
+    const slimmed = capResult({ lista: [heavy(1), heavy(2), heavy(3), heavy(4)] }, 'lista', [slim])
+    // Con el detalle fuera caben los cuatro: no se pierde ninguno.
+    expect(slimmed.lista).toEqual([{ nombre: 'día 1' }, { nombre: 'día 2' }, { nombre: 'día 3' }, { nombre: 'día 4' }])
+    expect(slimmed.truncado).toBe(true)
+    // Si ya cabe, el detalle se queda.
+    expect(capResult({ lista: [heavy(1)] }, 'lista', [slim])).toEqual({ lista: [heavy(1)] })
+  })
 })
 
 describe('consultarCalendario', () => {
@@ -113,6 +128,55 @@ describe('consultarCalendario', () => {
       }],
     })
     expectMinimal(result)
+  })
+
+  // Regresión: un perfil creado sin nombre lleva su correo como nombre, y ese «nombre» salía hacia el proveedor.
+  it('una persona cuyo nombre es su correo sale como «Integrante»', async () => {
+    expect(lookupName('Ana López')).toBe('Ana López')
+    expect(lookupName(EMAIL)).toBe('Integrante')
+    utils.listWorkDays.mockResolvedValue([{ ...day, members: [{ ...person, name: EMAIL }, { userId: 'user_def', name: 'Luis', active: true }] }])
+    utils.getWorkDayDetail.mockResolvedValue(detail)
+    const result = await lookups.consultarCalendario({}) as { dias: { personas: string[] }[] }
+    expect(result.dias[0]!.personas).toEqual(['Integrante', 'Luis'])
+    expectMinimal(result)
+  })
+
+  // El resultado completo de un día, campo por campo: una clave nueva (un id, un correo) haría fallar esta prueba.
+  it('un día lleva exactamente estos campos', async () => {
+    utils.listWorkDays.mockResolvedValue([day])
+    utils.getWorkDayDetail.mockResolvedValue(detail)
+    const result = await lookups.consultarCalendario({ desde: '2026-12-14', hasta: '2026-12-21' }) as { dias: unknown[] }
+    expect(Object.keys(result).sort()).toEqual(['desde', 'dias', 'hasta', 'hoy', 'pagina', 'total'])
+    expect(result.dias).toEqual([{
+      titulo: 'Servicio dominical',
+      fecha: '2026-12-20',
+      dia: 'domingo',
+      tipo: 'normal',
+      estado: 'sin iniciar',
+      auditorio: 'Skykids Auditorium',
+      turnos: [{ inicio: '09:00', fin: '12:00', estado: 'en proceso' }],
+      personas: ['Ana', 'Luis'],
+      material: [{ tipo: 'colección de canciones', nombre: 'Domingo', elementos: 3, titulos: ['Sublime gracia'] }],
+      pagina: '/calendario?fecha=2026-12-20',
+    }])
+  })
+
+  // Regresión: un día con mucho material adjunto pasaba solo de 6 KB y el resultado volvía con `dias: []`.
+  it('un día con mucho material conserva el día: pierde los títulos (y, si hace falta, el material) y queda truncado', async () => {
+    const materials = Array.from({ length: 8 }, (_, m) => ({
+      type: 'song_collection', refId: UUID, name: `Colección ${m}`, itemCount: 10,
+      items: Array.from({ length: 10 }, (_, i) => ({ id: UUID, title: `${'Título muy largo '.repeat(6)}${i}` })),
+    }))
+    utils.listWorkDays.mockResolvedValue([day])
+    utils.getWorkDayDetail.mockResolvedValue({ ...detail, materials })
+    const result = await lookups.consultarCalendario({}) as { dias: { titulo: string, material?: Record<string, unknown>[] }[], truncado?: boolean }
+    expect(result.dias).toHaveLength(1)
+    expect(result.dias[0]!.titulo).toBe('Servicio dominical')
+    expect(result.truncado).toBe(true)
+    expect(JSON.stringify(result).length).toBeLessThanOrEqual(LOOKUP_MAX_CHARS)
+    // Los nombres del material siguen; lo que se fue son los títulos.
+    expect(result.dias[0]!.material).toHaveLength(8)
+    expect(result.dias[0]!.material![0]).toEqual({ tipo: 'colección de canciones', nombre: 'Colección 0', elementos: 10 })
   })
 
   it('trae el material solo de los primeros cinco días y como mucho 20 días', async () => {

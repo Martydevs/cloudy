@@ -81,6 +81,17 @@ describe('assistantTitle', () => {
     expect(title).toBe(`${'a'.repeat(59)}…`)
   })
 
+  // Regresión: el corte podía caer entre las dos mitades de un emoji y dejar una suelta (texto no válido).
+  it('nunca parte un emoji: el título queda bien formado y no pasa de 60', () => {
+    for (const lead of ['hey ', 'hey', 'he', 'h', '']) {
+      const title = assistantTitle(lead + '😂'.repeat(40))
+      expect(title.length).toBeLessThanOrEqual(60)
+      expect(title.endsWith('…')).toBe(true)
+      // Sin mitades sueltas: cada mitad alta va seguida de su mitad baja.
+      expect(title).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
+    }
+  })
+
   it('exactamente 60 caracteres no se corta', () => {
     expect(assistantTitle('b'.repeat(60))).toBe('b'.repeat(60))
   })

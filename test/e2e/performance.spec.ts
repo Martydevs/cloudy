@@ -251,7 +251,7 @@ async function seedAssistantThread() {
 }
 
 /** Los mapas del build de e2e identifican los módulos aunque cambien sus nombres o el minificador. */
-async function assistantPackagesIn(urls: string[]) {
+async function assistantPackagesIn(urls: string[], { requireSources = true }: { requireSources?: boolean } = {}) {
   const sources = await Promise.all(urls.map(async (url) => {
     const path = new URL(url).pathname.slice(1)
     try {
@@ -265,7 +265,7 @@ async function assistantPackagesIn(urls: string[]) {
     }
   }))
   const modules = sources.flat()
-  expect(modules.length, 'Usa un build con mapas (e2e, o bun run analyze con E2E_SKIP_BUILD=1)').toBeGreaterThan(0)
+  if (requireSources) expect(modules.length, 'Usa un build con mapas (e2e, o bun run analyze con E2E_SKIP_BUILD=1)').toBeGreaterThan(0)
   return ASSISTANT_PACKAGES.filter(pkg => modules.some(source =>
     source.includes(`/node_modules/${pkg}/`) || (pkg === 'shiki' && source.includes('/node_modules/@shikijs/'))))
 }
@@ -344,7 +344,19 @@ describe('Constitución I · Web Vitals en móvil 4G (T155)', () => {
       return entries.filter(entry => entry.startTime >= lastInitialResponse && /^\/_nuxt\/.*\.js$/.test(new URL(entry.name).pathname))
         .map(entry => entry.name)
     }, initialUrls)
-    expect(await assistantPackagesIn(laterUrls.filter(url => !initialUrls.includes(url)))).toEqual(['marked', 'dompurify'])
+    const later = laterUrls.filter(url => !initialUrls.includes(url))
+    expect(await assistantPackagesIn(later)).toEqual(['marked', 'dompurify'])
+    // `initialJs` mide lo que declara el SSR. Un chat guardado carga además Markdown en cuanto se monta, siempre: el
+    // presupuesto de esta ruta cuenta también esos trozos (los que traen `marked` o `dompurify`).
+    let markdownBytes = 0
+    for (const url of later) {
+      if ((await assistantPackagesIn([url], { requireSources: false })).length === 0) continue
+      markdownBytes += gzipSync(Buffer.from(await (await fetch(url)).arrayBuffer())).byteLength
+    }
+    const withMarkdown = kb + markdownBytes / 1024
+    await annotate(`${path}: JS inicial + Markdown ${withMarkdown.toFixed(1)} KB gzip`, 'perf')
+    process.stdout.write(`[perf] ${path} · JS inicial + Markdown ${withMarkdown.toFixed(1)} KB gzip\n`)
+    expect(withMarkdown, `/asistente/<id>: ${withMarkdown.toFixed(1)} KB de JS inicial con Markdown`).toBeLessThanOrEqual(JS_BUDGET_KB)
     await auditVisibleRecents(p, path, annotate)
   })
 

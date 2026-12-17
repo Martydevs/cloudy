@@ -37,17 +37,21 @@ export function shouldStoreReply(end: Pick<AssistantReplyEnd, 'status' | 'hasCon
 }
 
 /** Línea de registro de una respuesta: estado, código, pasos, consultas y milisegundos. */
-export function assistantLogLine(end: Pick<AssistantReplyEnd, 'status' | 'error' | 'steps' | 'tools'>, ms: number): string {
+export function assistantLogLine(end: Pick<AssistantReplyEnd, 'status' | 'steps' | 'tools'> & { error: string | null }, ms: number): string {
   const status = end.status === 'completed' ? 'ok' : end.status
   return `[assistant] call status=${status}${end.error ? ` code=${end.error}` : ''} steps=${end.steps} tools=${end.tools} ms=${ms}`
 }
 
-/** Guarda (o descarta) la respuesta y libera el turno. Corre en segundo plano: el cliente pudo irse. */
+/**
+ * Guarda (o descarta) la respuesta y libera el turno. Nunca rechaza. Si no se pudo guardar, el turno se libera igual (si
+ * no, bloquearía el chat 130 s) y el registro dice `save_failed`.
+ */
 export async function finishAssistantTurn(
   ids: { userId: string, threadId: string, responseMessageId: string },
   end: AssistantReplyEnd,
   startedAt: number,
 ): Promise<void> {
+  let saveFailed = false
   try {
     if (shouldStoreReply(end)) {
       await saveAssistantReply({ userId: ids.userId, threadId: ids.threadId, messageId: ids.responseMessageId, parts: end.parts as AssistantMessagePart[] })
@@ -56,10 +60,13 @@ export async function finishAssistantTurn(
       await releaseAssistantTurn(ids.userId, ids.threadId)
     }
   }
-  finally {
-    const log = end.status === 'failed' ? console.warn : console.info
-    log(assistantLogLine(end, Date.now() - startedAt))
+  catch {
+    saveFailed = true
+    await releaseAssistantTurn(ids.userId, ids.threadId).catch(() => {})
   }
+  const logged = saveFailed ? { ...end, status: 'failed' as const, error: 'save_failed' } : end
+  const log = logged.status === 'failed' ? console.warn : console.info
+  log(assistantLogLine(logged, Date.now() - startedAt))
 }
 
 /** Un envío: valida el estado del servicio y el límite, toma el turno y transmite la respuesta. */
@@ -69,15 +76,24 @@ export async function replyInAssistantThread(event: H3Event, profile: Pick<Profi
     console.error('[assistant] not_configured')
     throw assistantNotConfigured()
   }
-  await hitRateLimit(event, `assistant:${profile.userId}`, ASSISTANT_RATE_LIMIT)
-  const history = await beginAssistantTurn({ userId: profile.userId, ...input })
-
-  // «Detener» cierra la conexión: se aborta la llamada al modelo y se guarda lo recibido hasta ahí.
+  // «Detener» cierra la conexión: se aborta la llamada al modelo y se guarda lo recibido hasta ahí. Se escucha antes de
+  // la primera espera: un cierre durante las consultas a la base ya habría pasado cuando se registrara después.
   const controller = new AbortController()
   const res = event.node?.res
   res?.once('close', () => {
     if (!res.writableFinished) controller.abort()
   })
+  // Y si se cerró todavía antes (mientras se validaba la sesión), ese evento ya pasó: se mira el estado.
+  if (res && !res.writableFinished && (res.destroyed || res.socket?.destroyed)) controller.abort()
+
+  await hitRateLimit(event, `assistant:${profile.userId}`, ASSISTANT_RATE_LIMIT)
+  const history = await beginAssistantTurn({ userId: profile.userId, ...input })
+  if (controller.signal.aborted) {
+    // Quien envió ya se fue: no se llama al modelo. Su mensaje queda guardado sin respuesta (la página ofrece reintentar).
+    await releaseAssistantTurn(profile.userId, input.threadId)
+    console.info('[assistant] call status=aborted steps=0 tools=0 ms=0')
+    return new Response(null, { status: 204 })
+  }
 
   const startedAt = Date.now()
   const ids = { userId: profile.userId, threadId: input.threadId, responseMessageId: randomUUID() }
@@ -88,8 +104,12 @@ export async function replyInAssistantThread(event: H3Event, profile: Pick<Profi
       lookups: createAssistantLookups(profile),
       responseMessageId: ids.responseMessageId,
       abortSignal: controller.signal,
+      // Se espera a guardar antes de cerrar el flujo: cuando el navegador ve la respuesta terminada, ya se puede valorar
+      // y el turno está libre. Además va a segundo plano, por si el cliente se fue y la función terminaría antes.
       onEnd: (end) => {
-        runInBackground(() => finishAssistantTurn(ids, end, startedAt))
+        const saved = finishAssistantTurn(ids, end, startedAt)
+        runInBackground(() => saved)
+        return saved
       },
     })
   }

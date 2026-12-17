@@ -90,20 +90,45 @@ export function lookupRange(input: { desde?: string, hasta?: string }, today: st
 }
 
 /**
- * Acota un resultado a `LOOKUP_MAX_CHARS` serializado: quita elementos del final de su lista hasta que quepa y lo marca
- * `truncado` (el modelo debe decir que puede faltar algo).
+ * Acota un resultado a `LOOKUP_MAX_CHARS` serializado y lo marca `truncado` (el modelo debe decir que puede faltar
+ * algo). Primero aligera cada elemento con `slimmers`, en orden y solo mientras no quepa (el detalle anidado pesa más
+ * que los elementos); después quita elementos del final. Nunca quita el último: una lista vacía le diría al modelo que no
+ * hay nada, cuando sí lo hay.
  */
-export function capResult<T extends Record<string, unknown>>(result: T, listKey: keyof T & string): T & { truncado?: true } {
+export function capResult<T extends Record<string, unknown>>(
+  result: T,
+  listKey: keyof T & string,
+  slimmers: ((item: Record<string, unknown>) => Record<string, unknown>)[] = [],
+): T & { truncado?: true } {
   const list = result[listKey]
   if (!Array.isArray(list)) return result
   let items = list.slice(0, LOOKUP_MAX_ITEMS)
   let truncated = items.length < list.length
   const build = () => ({ ...result, [listKey]: items, ...(truncated ? { truncado: true as const } : {}) })
-  while (items.length > 0 && JSON.stringify(build()).length > LOOKUP_MAX_CHARS) {
+  const fits = () => JSON.stringify(build()).length <= LOOKUP_MAX_CHARS
+  for (const slim of slimmers) {
+    if (fits()) break
+    items = items.map(item => slim(item as Record<string, unknown>))
+    truncated = true
+  }
+  while (items.length > 1 && !fits()) {
     items = items.slice(0, -1)
     truncated = true
   }
   return build()
+}
+
+/** Un día sin los títulos de su material (quedan tipo, nombre y cantidad). */
+function withoutTitles(day: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(day.material)) return day
+  return { ...day, material: (day.material as Record<string, unknown>[]).map(({ titulos: _titulos, ...material }) => material) }
+}
+
+/** Un día con su material reducido a cuántos adjuntos tiene. */
+function withMaterialCount(day: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(day.material)) return day
+  const { material, ...rest } = day
+  return { ...rest, materialAdjunto: (material as unknown[]).length }
 }
 
 /**
@@ -125,7 +150,12 @@ async function guarded<T>(name: AssistantLookupName, run: () => Promise<T>): Pro
   }
 }
 
-const names = (people: { name: string }[]) => people.map(person => person.name)
+/**
+ * Nombres para el modelo. Un perfil creado sin nombre lleva su correo como nombre (`server/utils/session.ts`): ese no
+ * sale de Cloudy, va una etiqueta neutra.
+ */
+export const lookupName = (name: string) => (name.includes('@') ? 'Integrante' : name)
+const names = (people: { name: string }[]) => people.map(person => lookupName(person.name))
 
 function toDay(day: WorkDay, detail?: WorkDayDetail) {
   return {
@@ -164,7 +194,7 @@ async function consultarCalendario(input: DateRange) {
     total: days.length,
     dias: shown.map((day, index) => toDay(day, details[index])),
     pagina: `/calendario?fecha=${desde}`,
-  }, 'dias')
+  }, 'dias', [withoutTitles, withMaterialCount])
 }
 
 async function buscarCanciones(input: TextQuery) {

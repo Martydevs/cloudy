@@ -28,12 +28,15 @@ export const assistantThreadsQuery = object({
 
 /**
  * Título de un chat a partir de su primer mensaje: los espacios repetidos y saltos de línea se juntan y, si pasa de 60
- * caracteres, se corta en la última palabra completa (si queda una razonable) y se cierra con «…».
+ * caracteres, se corta en la última palabra completa (si queda una razonable) y se cierra con «…». El corte nunca parte
+ * un carácter de dos unidades (un emoji): una mitad suelta no es texto válido y la base podría rechazarla.
  */
 export function assistantTitle(text: string, max: number = ASSISTANT_TITLE_MAX): string {
   const clean = text.replace(/\s+/g, ' ').trim()
   if (clean.length <= max) return clean || 'Chat'
-  const cut = clean.slice(0, max - 1)
+  let cut = clean.slice(0, max - 1)
+  // Si el corte cayó entre las dos mitades de un par sustituto, se quita la primera mitad que quedó suelta.
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1)
   const space = cut.lastIndexOf(' ')
   const head = space >= Math.floor(max * 0.6) ? cut.slice(0, space) : cut
   return `${head.trimEnd()}…`

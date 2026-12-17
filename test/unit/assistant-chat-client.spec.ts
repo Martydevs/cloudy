@@ -54,7 +54,11 @@ describe('assistantChatError', () => {
     expect(assistantChatError(httpError(503, { data: { code: 'not_configured' } })).code).toBe('not_configured')
     expect(assistantChatError(httpError(409, { data: { code: 'reply_in_progress' } })).code).toBe('reply_in_progress')
     expect(assistantChatError(httpError(409, { data: { code: 'chat_full' } })).code).toBe('chat_full')
-    expect(assistantChatError(httpError(409, { data: { code: 'message_conflict' } })).code).toBe('reply_failed')
+    // Regresión: llegaba como `reply_failed` y «Reintentar» repetía el 409 para siempre.
+    const conflict = assistantChatError(httpError(409, { data: { code: 'message_conflict' } }))
+    expect(conflict.code).toBe('message_conflict')
+    expect(isRetryable(conflict)).toBe(false)
+    expect(assistantErrorMessage(conflict)).toBe(messages.assistant.alreadyAnswered)
     expect(assistantChatError(httpError(502)).code).toBe('reply_failed')
     // El cuerpo puede venir solo en el mensaje del error, o no ser JSON.
     expect(assistantChatError({ statusCode: 503, message: JSON.stringify({ data: { code: 'not_configured' } }) }).code).toBe('not_configured')

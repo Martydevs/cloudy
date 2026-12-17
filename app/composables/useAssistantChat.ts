@@ -1,16 +1,19 @@
 // Conversación del asistente en el navegador (change `assistant-chat-foundation`, D6). Un `Chat` de `@ai-sdk/vue` por chat,
 // en un mapa del módulo: así la respuesta que empezó en `/asistente` sigue transmitiéndose en `/asistente/<id>` (la página
-// nueva toma el mismo `Chat`). `@ai-sdk/vue` se carga con `import()` en el primer envío: ver un chat guardado no lo
+// nueva toma el mismo `Chat`). El AI SDK se carga con `import()` en el primer envío (`utils/lazy/assistant-sdk`, que
+// reexporta solo lo que se usa para que no viaje el paquete `ai` entero): ver un chat guardado no lo
 // necesita (lo pintan componentes simples con las partes guardadas). Cada envío manda solo el mensaje nuevo
 // (`assistantRequestBody`); los ids los genera el navegador (UUID), así «Reintentar» no duplica nada.
 // El aviso de error y el texto que vuelve a la caja también son del chat (mapa reactivo del módulo, solo se escribe en el
 // navegador): el primer envío falla a veces cuando la persona ya está en `/asistente/<id>`.
-// Los chats son privados: el mapa pertenece a una sesión (`sessionEpoch`); al cambiar de sesión se detiene y se vacía.
+// Los chats son privados: el mapa pertenece a una sesión (`sessionEpoch`); al cambiar de sesión se detiene y se vacía, y
+// también al salir o perder la sesión (`resetAssistantChats`, junto a `stopAllMedia`). Un chat borrado sale del mapa
+// (`dropAssistantChat`). Lo que termine después de salir del mapa no toca «Recientes».
 import type { UIMessage } from 'ai'
-import type { AssistantStoredMessage } from '#shared/types/api'
+import type { AssistantStoredMessage, AssistantThreadDetail } from '#shared/types/api'
 import { assistantTitle } from '#shared/validation/assistant'
 import type { AssistantChatError } from '~/utils/assistant-chat'
-import { assistantChatError, assistantRequestBody, RESTORE_TEXT_CODES } from '~/utils/assistant-chat'
+import { assistantChatError, assistantRequestBody, messageText, RESTORE_TEXT_CODES } from '~/utils/assistant-chat'
 
 type ChatInstance = InstanceType<typeof import('@ai-sdk/vue')['Chat']>
 type Sdk = { Chat: typeof import('@ai-sdk/vue')['Chat'], DefaultChatTransport: typeof import('ai')['DefaultChatTransport'] }
@@ -20,6 +23,8 @@ interface ThreadUi {
   /** Texto que vuelve a la caja cuando el envío no llegó al modelo (límite, chat lleno, respuesta en curso, muy largo). */
   restored: string | null
   stoppedAt: number
+  /** Hay un envío en marcha desde que se pulsó hasta que su respuesta terminó (el `Chat` tarda unos instantes en decirlo). */
+  sending: boolean
 }
 
 const chats = new Map<string, ChatInstance>()
@@ -32,8 +37,8 @@ export const STOP_SETTLE_MS = 5000
 export const RESEND_DELAY_MS = 1200
 
 function loadSdk() {
-  sdk ??= Promise.all([import('@ai-sdk/vue'), import('ai')])
-    .then(([vue, ai]): Sdk => ({ Chat: vue.Chat, DefaultChatTransport: ai.DefaultChatTransport }))
+  sdk ??= import('~/utils/lazy/assistant-sdk')
+    .then((loaded): Sdk => ({ Chat: loaded.Chat, DefaultChatTransport: loaded.DefaultChatTransport }))
     .catch((error: unknown) => {
       sdk = null
       throw error
@@ -44,7 +49,7 @@ function loadSdk() {
 function uiOf(id: string): ThreadUi {
   let entry = ui.get(id)
   if (!entry) {
-    ui.set(id, { error: null, restored: null, stoppedAt: 0 })
+    ui.set(id, { error: null, restored: null, stoppedAt: 0, sending: false })
     entry = ui.get(id)!
   }
   return entry
@@ -55,16 +60,33 @@ export function toUiMessages(stored: readonly AssistantStoredMessage[]): UIMessa
   return stored.map(message => ({ id: message.id, role: message.role, parts: message.parts as UIMessage['parts'] }))
 }
 
-/** Detiene y olvida todos los chats (otra sesión, o pruebas). */
+/** Título de un chat como lo pone el servidor: su primer mensaje, acortado. Vacío si todavía no tiene mensajes. */
+function titleOf(instance: ChatInstance): string {
+  const first = instance.messages.find(message => message.role === 'user')
+  return first ? assistantTitle(messageText(first)) : ''
+}
+
+/** Detiene y olvida todos los chats (se salió, se perdió la sesión, entró otra persona, o pruebas). */
 export function resetAssistantChats() {
-  for (const chat of chats.values()) void chat.stop()
+  // Primero se vacía el mapa: así el `onFinish` de cada chat detenido ya no lo encuentra y no escribe en «Recientes».
+  const stopping = [...chats.values()]
   chats.clear()
   ui.clear()
+  for (const chat of stopping) void chat.stop()
+}
+
+/** Detiene y olvida un chat (se borró): su respuesta deja de llegar y su enlace vuelve a pedirlo al servidor. */
+export function dropAssistantChat(id: string) {
+  const chat = chats.get(id)
+  chats.delete(id)
+  ui.delete(id)
+  void chat?.stop()
 }
 
 export function useAssistantChat(threadId: MaybeRefOrGetter<string | null>) {
   const { sessionEpoch } = useMe()
   const threads = useAssistantThreads()
+  const api = useApi()
 
   function syncEpoch() {
     if (chatsEpoch === sessionEpoch.value) return
@@ -116,7 +138,8 @@ export function useAssistantChat(threadId: MaybeRefOrGetter<string | null>) {
         prepareSendMessagesRequest: ({ id: chatId, messages: history }) => ({ body: assistantRequestBody(chatId, history) }),
       }),
       onFinish: ({ isError }) => {
-        if (!isError) threads.touch({ id, title: '' })
+        // Solo si sigue siendo el chat de esta sesión: uno borrado o de la sesión anterior no vuelve a «Recientes».
+        if (!isError && chats.get(id) === instance) threads.touch({ id, title: titleOf(instance) })
       },
     })
     chats.set(id, instance)
@@ -148,8 +171,25 @@ export function useAssistantChat(threadId: MaybeRefOrGetter<string | null>) {
       if (instance.status !== 'error' || !instance.error) return
       failure = assistantChatError(instance.error)
     }
+    // El mensaje ya tenía respuesta guardada (la conexión se cortó antes de verla): se muestra lo guardado. Reintentar
+    // de nuevo solo gastaría envíos del límite.
+    if (failure.code === 'message_conflict' && await showStored(id, instance)) return
     if (text !== null && RESTORE_TEXT_CODES.includes(failure.code)) restore(id, instance, text)
     state.error = failure
+  }
+
+  /** Pone en el chat lo que el servidor tiene guardado. `false` si no se pudo leer o el chat ya no es el de esta sesión. */
+  async function showStored(id: string, instance: ChatInstance): Promise<boolean> {
+    try {
+      const detail = await api<AssistantThreadDetail>(`/api/asistente/hilos/${id}`)
+      if (chats.get(id) !== instance) return false
+      instance.clearError()
+      instance.messages = toUiMessages(detail.messages)
+      return true
+    }
+    catch {
+      return false
+    }
   }
 
   /**
@@ -159,11 +199,25 @@ export function useAssistantChat(threadId: MaybeRefOrGetter<string | null>) {
    */
   async function send(id: string, text: string, stored: readonly AssistantStoredMessage[] = []): Promise<{ finished: Promise<void> } | null> {
     const state = uiOf(id)
-    state.restored = null
-    const instance = await ensureChat(id, toUiMessages(stored))
-    if (instance.status === 'submitted' || instance.status === 'streaming') return null
-    threads.touch({ id, title: instance.messages.length === 0 ? assistantTitle(text) : '' })
-    return { finished: run(id, instance, () => instance.sendMessage({ text }), text) }
+    // Un segundo envío mientras el primero carga el cliente del chat (o antes de que el `Chat` diga que está ocupado)
+    // empezaría dos peticiones a la vez en el mismo chat.
+    if (state.sending) return null
+    state.sending = true
+    try {
+      state.restored = null
+      const instance = await ensureChat(id, toUiMessages(stored))
+      if (instance.status === 'submitted' || instance.status === 'streaming') {
+        state.sending = false
+        return null
+      }
+      threads.touch({ id, title: titleOf(instance) || assistantTitle(text) })
+      const finished = run(id, instance, () => instance.sendMessage({ text }), text).finally(() => { state.sending = false })
+      return { finished }
+    }
+    catch (error) {
+      state.sending = false
+      throw error
+    }
   }
 
   /** «Reintentar»: la misma petición, sin duplicar el mensaje. `stored` sirve para un chat abierto sin `Chat`. */

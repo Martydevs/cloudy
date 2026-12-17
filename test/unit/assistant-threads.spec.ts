@@ -64,6 +64,19 @@ describe('beginAssistantTurn', () => {
     expect(insert).toContain('ON CONFLICT (id) DO NOTHING')
     expect(insert).toContain('HAVING count(*) <= $')
     expect(insert).toContain('198')
+    // El mensaje y el historial comprueban al dueño por sí mismos, no solo el paso anterior.
+    expect(insert).toContain('EXISTS (SELECT 1 FROM assistant_threads t WHERE t.id = $')
+    expect(insert).toContain('t.user_id = $')
+    const join = fake.calls.find(c => c.method === 'innerJoin')!
+    expect(sqlText(join.args[1])).toContain('"user_id" = $')
+  })
+
+  // Regresión: si el segundo lote fallaba, el turno quedaba tomado y «Reintentar» recibía 409 durante 130 s.
+  it('si falla al guardar el mensaje, libera el turno y deja pasar el error', async () => {
+    const fake = installNitro([[], [{ id: UUID }], [{ mine: true }], []])
+    fake.db.batch.mockImplementationOnce(fake.db.batch.getMockImplementation()!).mockRejectedValueOnce(new Error('neon'))
+    await expect(beginAssistantTurn(turn)).rejects.toThrow('neon')
+    expect(fake.calls.filter(c => c.method === 'set').at(-1)!.args[0]).toEqual({ replyStartedAt: null })
   })
 
   it('un chat de otra persona responde 404 aunque exista (igual que uno que no existe)', async () => {

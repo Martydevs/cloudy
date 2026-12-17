@@ -344,10 +344,28 @@ describe('arquitectura de las capas', () => {
     ])
   })
 
-  it('useAssistantChat es el único consumidor del AI SDK de Vue y lo carga con import()', () => {
-    const users = files.filter(f => imports(f.code).some(spec => /^@ai-sdk\/vue(?:\/|$)/.test(spec))).map(f => f.path)
-    expect(users).toEqual(['app/composables/useAssistantChat.ts'])
-    expect(files.find(f => f.path === 'app/composables/useAssistantChat.ts')!.code).not.toMatch(/^import (?!type)[^\n]+['"](@ai-sdk\/vue|ai)['"]/m)
+  it('el AI SDK del navegador entra por utils/lazy/assistant-sdk.ts, que solo carga useAssistantChat con import()', () => {
+    const SDK = 'app/utils/lazy/assistant-sdk.ts'
+    const CHAT = 'app/composables/useAssistantChat.ts'
+    const valueImports = (code: string) => /^(?:import|export) (?!type)[^\n]+['"](@ai-sdk\/vue|ai)['"]/m.test(code)
+    // Solo ese archivo importa valores de `@ai-sdk/vue` o de `ai` en `app/` (los demás, como mucho, tipos).
+    expect(files.filter(f => f.path.startsWith('app/') && valueImports(f.code)).map(f => f.path)).toEqual([SDK])
+    // Reexporta dos nombres, sin `*`: con el paquete entero el empaquetador no podría quitar lo que no se usa.
+    const sdk = files.find(f => f.path === SDK)!.code
+    expect(sdk).toMatch(/^export \{ Chat \} from '@ai-sdk\/vue'$/m)
+    expect(sdk).toMatch(/^export \{ DefaultChatTransport \} from 'ai'$/m)
+    expect(sdk).not.toMatch(/export \*/)
+    // Y solo lo carga el chat, con `import()`: nunca en el JS inicial de una ruta.
+    const loaders = files.filter(f => f.path !== SDK && /lazy\/assistant-sdk/.test(f.code.replace(/\/\/.*$/gm, ''))).map(f => f.path)
+    expect(loaders).toEqual([CHAT])
+    const chat = files.find(f => f.path === CHAT)!.code
+    expect(chat).toMatch(/import\('~\/utils\/lazy\/assistant-sdk'\)/)
+    expect(chat).not.toMatch(/^import (?!type)[^\n]+lazy\/assistant-sdk/m)
+  })
+
+  it('la UI generativa (json-render) no se usa desde páginas, layouts ni componentes del asistente', () => {
+    const product = files.filter(f => /^app\/(pages|layouts|components\/assistant)\//.test(f.path))
+    expect(product.filter(f => /ChatGenerative|generative-ui|@json-render\//.test(f.code)).map(f => f.path)).toEqual([])
   })
 
   it('el catálogo temporal del asistente y sus archivos exclusivos quedan fuera de la aplicación', () => {

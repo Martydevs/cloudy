@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import type { AssistantThreadDetail, Me } from '#shared/types/api'
 import AssistantComposer from '~/components/assistant/AssistantComposer.vue'
+import AssistantMessage from '~/components/assistant/AssistantMessage.vue'
 import AssistantThread from '~/components/assistant/AssistantThread.vue'
 import AssistantIndex from '~/pages/asistente/index.vue'
 import AssistantThreadPage from '~/pages/asistente/[id].vue'
@@ -275,10 +276,11 @@ describe('/asistente (estado limpio)', () => {
     await wrapper.get('textarea').trigger('keydown', { key: 'Enter' })
     await flush()
 
-    expect(sdk.instances).toHaveLength(1)
+    // El cliente del chat se carga con `import()` en este primer envío: la navegación llega unos ticks después.
+    await vi.waitFor(() => expect(sdk.instances).toHaveLength(1))
     const chat = sdk.instances[0]!
     expect(chat.id).toMatch(/^[0-9a-f-]{36}$/)
-    expect(useRouter().currentRoute.value.path).toBe(`/asistente/${chat.id}`)
+    await vi.waitFor(() => expect(useRouter().currentRoute.value.path).toBe(`/asistente/${chat.id}`))
     const user = chat.messages.find(m => m.role === 'user')!
     expect(chat.bodies).toEqual([{ threadId: chat.id, messageId: user.id, text: '¿Quién está asignado el domingo?' }])
     expect(useAssistantThreads().items.value[0]).toMatchObject({ id: chat.id, title: '¿Quién está asignado el domingo?' })
@@ -296,6 +298,19 @@ describe('/asistente (estado limpio)', () => {
     expect(page.get('[data-role="assistant"]').text()).toContain('Respuesta lista')
     expect(page.get('h1').text()).toBe('¿Quién está asignado el domingo?')
     page.unmount()
+  })
+
+  it('dos envíos seguidos desde el estado limpio crean un solo chat', async () => {
+    const wrapper = await mountSuspended(AssistantIndex, { route: '/asistente' })
+    await flush()
+    const box = wrapper.findComponent(AssistantComposer)
+    box.vm.$emit('submit', 'Primera')
+    box.vm.$emit('submit', 'Segunda')
+    await vi.waitFor(() => expect(sdk.instances).toHaveLength(1))
+    await flush()
+    expect(sdk.instances).toHaveLength(1)
+    expect(sdk.instances[0]!.messages.filter(m => m.role === 'user')).toHaveLength(1)
+    wrapper.unmount()
   })
 
   it('si el cliente del chat no arranca, nada sale: el texto vuelve a la caja, se avisa y no se navega', async () => {
@@ -422,6 +437,107 @@ describe('/asistente/<id>: errores y reintentos', () => {
     page.unmount()
   })
 
+  // Regresión: tras un corte de conexión a media respuesta el servidor ya la tenía guardada; «Reintentar» recibía 409
+  // `message_conflict`, se mostraba como un fallo reintentable y cada intento gastaba un envío del límite.
+  it('un reintento de un mensaje que ya tiene respuesta guardada la muestra, sin aviso ni más envíos', async () => {
+    mockApi('GET', `/api/asistente/hilos/${T1}`, storedThread({ messages: [] }))
+    const page = await mountSuspended(AssistantThreadPage, { route: `/asistente/${T1}` })
+    await flush()
+    sdk.script.push({ error: new TypeError('network error') })
+    await page.get('textarea').setValue('¿Quién va el domingo?')
+    await page.get('textarea').trigger('keydown', { key: 'Enter' })
+    await flush()
+    expect(button(page, 'Reintentar')).toBeDefined()
+
+    sdk.script.push({ error: httpError(409, { code: 'message_conflict' }) })
+    mockApi('GET', `/api/asistente/hilos/${T1}`, storedThread())
+    await button(page, 'Reintentar')!.trigger('click')
+    await flush()
+    const chat = sdk.instances[0]!
+    expect(chat.triggers).toEqual(['submit-message', 'regenerate-message'])
+    expect(page.find('[role="alert"]').exists()).toBe(false)
+    expect(button(page, 'Reintentar')).toBeUndefined()
+    expect(page.findAll('[data-role]').map(m => m.attributes('data-role'))).toEqual(['user', 'assistant'])
+    expect(page.get('[data-role="assistant"]').text()).toContain('Luis')
+    // La respuesta guardada se puede valorar (lleva su id del servidor).
+    expect(page.get('[data-role="assistant"]').find('button[aria-label="Útil"]').exists()).toBe(true)
+    page.unmount()
+  })
+
+  it('si tampoco se puede leer lo guardado, el aviso pide recargar y no ofrece «Reintentar»', async () => {
+    mockApi('GET', `/api/asistente/hilos/${T1}`, storedThread({ messages: storedThread().messages.slice(0, 1) }))
+    const page = await mountSuspended(AssistantThreadPage, { route: `/asistente/${T1}` })
+    await flush()
+    sdk.script.push({ error: httpError(409, { code: 'message_conflict' }) })
+    mockApi('GET', `/api/asistente/hilos/${T1}`, failWith(500, {}))
+    await button(page, 'Reintentar')!.trigger('click')
+    await flush()
+    expect(page.get('[role="alert"]').attributes('data-code')).toBe('message_conflict')
+    expect(page.get('[role="alert"]').text()).toContain(messages.assistant.alreadyAnswered)
+    expect(button(page, 'Reintentar')).toBeUndefined()
+    page.unmount()
+  })
+
+  // Regresión: borrar un chat dejaba su `Chat` vivo; la respuesta seguía llegando y al terminar lo devolvía a «Recientes»
+  // sin título, y volver a su enlace mostraba la conversación borrada.
+  it('borrar un chat que está respondiendo lo detiene, no vuelve a Recientes y su enlace muestra «ya no está»', async () => {
+    mockApi('GET', `/api/asistente/hilos/${T1}`, storedThread({ messages: [] }))
+    const page = await mountSuspended(AssistantThreadPage, { route: `/asistente/${T1}` })
+    await flush()
+    let release!: () => void
+    sdk.script.push({ hold: new Promise<void>((resolve) => { release = resolve }) })
+    await page.get('textarea').setValue('Hola')
+    await page.get('textarea').trigger('keydown', { key: 'Enter' })
+    await flush()
+    const chat = sdk.instances[0]!
+    const threads = useAssistantThreads()
+    expect(threads.items.value.map(item => item.id)).toEqual([T1])
+
+    mockApi('DELETE', `/api/asistente/hilos/${T1}`, () => null)
+    const removing = threads.remove({ id: T1, title: 'Hola' })
+    await flush()
+    useConfirm().accept()
+    expect(await removing).toBe(true)
+    await flush()
+    expect(chat.stopped).toBeGreaterThan(0)
+    release()
+    await flush()
+    expect(threads.items.value).toEqual([])
+    page.unmount()
+
+    mockApi('GET', `/api/asistente/hilos/${T1}`, failWith(404, { code: 'thread_not_found' }))
+    const again = await mountSuspended(AssistantThreadPage, { route: `/asistente/${T1}` })
+    await flush()
+    expect(again.text()).toContain('Este chat ya no está')
+    again.unmount()
+  })
+
+  // Regresión (privacidad): al cambiar de sesión, el chat detenido de la anterior volvía a escribirse en «Recientes».
+  it('salir detiene los chats y lo que termine después no toca Recientes ni las valoraciones de la sesión nueva', async () => {
+    mockApi('GET', `/api/asistente/hilos/${T1}`, storedThread())
+    const page = await mountSuspended(AssistantThreadPage, { route: `/asistente/${T1}` })
+    await flush()
+    let release!: () => void
+    sdk.script.push({ hold: new Promise<void>((resolve) => { release = resolve }) })
+    await page.get('textarea').setValue('Privado')
+    await page.get('textarea').trigger('keydown', { key: 'Enter' })
+    await flush()
+    const chat = sdk.instances[0]!
+    expect(useAssistantRatings().ratingOf('m2')).toBe('up')
+    page.unmount()
+
+    resetAssistantChats()
+    useMe().clearMe()
+    useMe().me.value = { ...me, user: { ...me.user, id: 'u2' } }
+    expect(chat.stopped).toBeGreaterThan(0)
+    // El `Chat` real avisa `onFinish` al detenerse: no debe devolver el chat a la lista de quien entra ahora.
+    ;(chat as unknown as { init: { onFinish: (o: { isError: boolean }) => void } }).init.onFinish({ isError: false })
+    release()
+    await flush()
+    expect(useAssistantThreads().items.value).toEqual([])
+    expect(useAssistantRatings().ratingOf('m2')).toBeNull()
+  })
+
   it('otra sesión olvida los chats de la anterior', async () => {
     const index = await mountSuspended(AssistantIndex, { route: '/asistente' })
     await flush()
@@ -512,6 +628,86 @@ describe('/asistente/<id>: chat guardado', () => {
     page.unmount()
   })
 
+  it('en un chat guardado, si el cliente del chat no arranca el texto vuelve a la caja y se avisa; «Reintentar» también avisa', async () => {
+    mockApi('GET', `/api/asistente/hilos/${T1}`, storedThread({ messages: storedThread().messages.slice(0, 1) }))
+    const page = await mountSuspended(AssistantThreadPage, { route: `/asistente/${T1}` })
+    await flush()
+    sdk.failNext = true
+    await page.get('textarea').setValue('No sale')
+    await page.get('textarea').trigger('keydown', { key: 'Enter' })
+    await flush()
+    expect(textarea(page).value).toBe('No sale')
+    expect(useToast().toasts.value.at(-1)).toMatchObject({ message: messages.assistant.sendFailed, type: 'error' })
+
+    useToast().toasts.value = []
+    sdk.failNext = true
+    await button(page, 'Reintentar')!.trigger('click')
+    await flush()
+    expect(useToast().toasts.value.at(-1)).toMatchObject({ message: messages.assistant.sendFailed, type: 'error' })
+    expect(sdk.instances).toHaveLength(0)
+    page.unmount()
+  })
+
+  it('valorar dos veces seguidas manda una sola petición; una respuesta que llega tras cambiar de sesión no avisa ni revierte', async () => {
+    let open!: () => void
+    const gate = new Promise<void>((resolve) => { open = resolve })
+    mockApi('PUT', '/api/asistente/mensajes/m9/valoracion', event => gate.then(() => failWith(500, {})(event)))
+    const ratings = useAssistantRatings()
+    const first = ratings.rate('m9', 'up')
+    await ratings.rate('m9', 'down')
+    await vi.waitFor(() => expect(calls.filter(c => c.method === 'PUT')).toHaveLength(1))
+    expect(ratings.ratingOf('m9')).toBe('up')
+
+    useMe().clearMe()
+    open()
+    await first
+    expect(calls.filter(c => c.method === 'PUT')).toHaveLength(1)
+    expect(useToast().toasts.value).toEqual([])
+    expect(useAssistantRatings().ratingOf('m9')).toBeNull()
+  })
+
+  // Regresión: una petición fallida mientras se esperaba cambiaba toda la conversación por el aviso de error y dejaba de preguntar.
+  it('si una de las consultas de espera falla, la conversación sigue a la vista y se vuelve a preguntar', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    mockApi('GET', `/api/asistente/hilos/${T1}`, storedThread({ replying: true, messages: storedThread().messages.slice(0, 1) }))
+    const page = await mountSuspended(AssistantThreadPage, { route: `/asistente/${T1}` })
+    await flush()
+    expect(page.find('[data-role="typing"]').exists()).toBe(true)
+
+    mockApi('GET', `/api/asistente/hilos/${T1}`, failWith(500, {}))
+    vi.advanceTimersByTime(3000)
+    await flush(20)
+    expect(page.findAll('[data-role="user"]')).toHaveLength(1)
+    expect(page.text()).not.toContain('No pudimos cargar este chat')
+    expect(page.find('[data-role="typing"]').exists()).toBe(true)
+
+    mockApi('GET', `/api/asistente/hilos/${T1}`, storedThread())
+    vi.advanceTimersByTime(3000)
+    await flush(20)
+    expect(page.find('[data-role="typing"]').exists()).toBe(false)
+    expect(page.get('[data-role="assistant"]').text()).toContain('Luis')
+    page.unmount()
+  })
+
+  // Regresión: en un chat guardado, un segundo Intro mientras cargaba el cliente del chat empezaba dos peticiones.
+  it('dos envíos seguidos en un chat guardado mandan uno solo; el segundo texto vuelve a la caja', async () => {
+    mockApi('GET', `/api/asistente/hilos/${T1}`, storedThread())
+    const page = await mountSuspended(AssistantThreadPage, { route: `/asistente/${T1}` })
+    await flush()
+    const box = page.findComponent(AssistantComposer)
+    box.vm.$emit('submit', 'Primera')
+    box.vm.$emit('submit', 'Segunda')
+    await vi.waitFor(() => expect(sdk.instances).toHaveLength(1))
+    await flush()
+    expect(sdk.instances[0]!.triggers).toEqual(['submit-message'])
+    expect(textarea(page).value).toBe('Segunda')
+    // Terminada la respuesta se puede enviar otra vez.
+    await page.get('textarea').trigger('keydown', { key: 'Enter' })
+    await flush()
+    expect(sdk.instances[0]!.triggers).toEqual(['submit-message', 'submit-message'])
+    page.unmount()
+  })
+
   it('un último mensaje sin respuesta (falló y se recargó) ofrece «Reintentar»', async () => {
     mockApi('GET', `/api/asistente/hilos/${T1}`, storedThread({ messages: storedThread().messages.slice(0, 1) }))
     const page = await mountSuspended(AssistantThreadPage, { route: `/asistente/${T1}` })
@@ -571,6 +767,23 @@ describe('AssistantThread y AssistantMessage', () => {
     // Un enlace externo que venga del modelo nunca se pinta.
     expect(two.get('[data-lookup="externa"]').find('a').exists()).toBe(false)
     two.unmount()
+  })
+
+  // Regresión: una consulta cortada por «Detener» o por un fallo se quedaba «consultando» para siempre.
+  it('una consulta sin terminar solo se pinta mientras la respuesta llega', async () => {
+    const message = {
+      id: 'a',
+      role: 'assistant' as const,
+      parts: [tool('buscarCanciones', 'input-available'), tool('buscarVideos', 'output-available', { videos: [{}] }), { type: 'text', text: 'Listo.' }],
+    }
+    const live = await mountSuspended(AssistantMessage, { props: { message, streaming: true } })
+    await vi.waitFor(() => expect(live.findAll('[data-lookup]')).toHaveLength(2))
+    live.unmount()
+    const done = await mountSuspended(AssistantMessage, { props: { message, streaming: false } })
+    await flush()
+    expect(done.findAll('[data-lookup]').map(row => row.attributes('data-lookup'))).toEqual(['buscarVideos'])
+    expect(done.html()).not.toContain('animate-spin')
+    done.unmount()
   })
 
   it('razonamiento solo si lo hay; escribiendo antes del primer texto; una respuesta vacía que falló no se pinta', async () => {

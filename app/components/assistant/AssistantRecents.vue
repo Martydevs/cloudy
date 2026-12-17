@@ -2,7 +2,8 @@
 // «Recientes» del asistente: los chats de quien entra, el de actividad más reciente primero, con el abierto marcado como
 // página actual. Cuatro estados (cargando, vacío, error con «Reintentar», lista) y «Ver más» de 30 en 30. Cada fila tiene
 // su menú con «Eliminar chat» (confirma y avisa). Va en el menú lateral y en la hoja móvil (`floating: false`: dentro de
-// un `<dialog>` modal un menú pintado en `body` no se podría pulsar).
+// un `<dialog>` modal un menú pintado en `body` no se podría pulsar). En la hoja la lista no se desplaza por su cuenta
+// (lo hace el cuerpo de la hoja): el menú de una fila se pinta dentro de la lista y una lista desplazable lo recortaría.
 const props = withDefaults(defineProps<{ floating?: boolean }>(), { floating: true })
 const emit = defineEmits<{ navigate: [] }>()
 
@@ -43,7 +44,7 @@ function onAction(thread: { id: string, title: string }, key: string) {
       :description="messages.assistant.recentsEmptyHelp"
     />
     <template v-else>
-      <ul class="flex min-h-0 flex-col gap-0.5 overflow-y-auto overflow-x-clip" :aria-labelledby="headingId">
+      <ul class="flex min-h-0 flex-col gap-0.5" :class="props.floating ? 'overflow-y-auto overflow-x-clip' : ''" :data-scrolls="props.floating || undefined" :aria-labelledby="headingId">
         <li
           v-for="thread in threads.items.value"
           :key="thread.id"

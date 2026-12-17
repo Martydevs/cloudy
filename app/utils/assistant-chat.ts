@@ -37,6 +37,7 @@ export type AssistantChatErrorCode =
   | 'thread_not_found'
   | 'too_long'
   | 'session'
+  | 'message_conflict'
   | 'reply_failed'
 
 export interface AssistantChatError {
@@ -74,7 +75,9 @@ export function assistantChatError(error: unknown): AssistantChatError {
     if (statusCode === 401 || statusCode === 403) return { code: 'session', retryAfter: null }
     if (statusCode === 422) return { code: 'too_long', retryAfter: null }
     if (statusCode === 404) return { code: 'thread_not_found', retryAfter: null }
-    if (code === 'not_configured' || code === 'reply_in_progress' || code === 'chat_full') return { code, retryAfter: null }
+    // `message_conflict`: ese mensaje ya tiene respuesta guardada (la conexión se cortó antes de verla). Reintentar no
+    // sirve; quien llama vuelve a leer el chat (`useAssistantChat`).
+    if (code === 'not_configured' || code === 'reply_in_progress' || code === 'chat_full' || code === 'message_conflict') return { code, retryAfter: null }
     return { code: 'reply_failed', retryAfter: null }
   }
   if (message === 'not_configured') return { code: 'not_configured', retryAfter: null }
@@ -91,6 +94,7 @@ export function assistantErrorMessage(error: AssistantChatError): string {
     case 'thread_not_found': return messages.assistant.missingTitle
     case 'too_long': return messages.assistant.tooLong
     case 'session': return messages.common.sessionChanged
+    case 'message_conflict': return messages.assistant.alreadyAnswered
     case 'reply_failed': return messages.assistant.replyFailed
   }
 }

@@ -3,7 +3,8 @@
 // la respuesta empezó en `/asistente`), lo pinta en vivo y no pide nada; un acceso directo pinta el chat guardado desde
 // SSR con sus partes, sin el AI SDK (se carga al enviar). Tiene estados de carga, error con reintento y chat ausente
 // (también para un id inválido o ajeno). Si se recarga mientras otra respuesta sigue en curso, el cliente vuelve a pedir
-// el hilo cada pocos segundos hasta que termine. El título de la pestaña es el del chat.
+// el hilo cada pocos segundos hasta que termine (con la pestaña visible y con red); si una de esas peticiones falla, se
+// conserva lo último que llegó y se sigue preguntando. El título de la pestaña es el del chat.
 import type { AssistantStoredMessage, AssistantThreadDetail } from '#shared/types/api'
 import { isUuid } from '#shared/validation/core'
 import { assistantTitle } from '#shared/validation/assistant'
@@ -27,19 +28,27 @@ const ratings = useAssistantRatings()
 const assistant = useAssistantChat(() => (valid.value ? id.value : null))
 const live = computed(() => assistant.chat.value !== null)
 
-const { data: thread, pending, error, refresh } = await useApiFetch<AssistantThreadDetail>(() => `/api/asistente/hilos/${id.value}`, {
+const { data: fetched, pending, error, refresh } = await useApiFetch<AssistantThreadDetail>(() => `/api/asistente/hilos/${id.value}`, {
   key: `assistant-thread-${id.value}`,
   lazy: true,
   immediate: valid.value && !live.value,
   watch: false,
 })
-const notFound = computed(() => !valid.value || (!live.value && error.value?.statusCode === 404))
+// Una petición fallida vacía `fetched`: lo último que llegó de este chat se conserva, así un fallo de red mientras se
+// espera una respuesta no cambia la conversación por el aviso de error. Un 404 sí la quita (el chat ya no está).
+const lastGood = shallowRef<AssistantThreadDetail | null>(null)
+watch(fetched, (detail) => { if (detail) lastGood.value = detail }, { immediate: true })
+const gone = computed(() => error.value?.statusCode === 404)
+const thread = computed(() => fetched.value ?? (!gone.value && lastGood.value?.id === id.value ? lastGood.value : undefined))
+const notFound = computed(() => !valid.value || (!live.value && gone.value))
 const stored = computed<AssistantStoredMessage[]>(() => thread.value?.messages ?? [])
 watch(stored, list => ratings.seed(list), { immediate: true })
 
 const items = computed(() => assistant.messages.value ?? stored.value)
 const waiting = computed(() => !live.value && thread.value?.replying === true)
 const poll = useIntervalFn(() => { void refresh() }, WAITING_POLL_MS, { immediate: false })
+const visibility = useDocumentVisibility()
+const online = useOnline()
 
 const title = computed(() => {
   if (thread.value?.title) return thread.value.title
@@ -68,7 +77,13 @@ watch(assistant.restored, (text) => {
 }, { immediate: true, flush: 'post' })
 // Se llegó aquí desde el estado limpio con la respuesta en curso: el foco vuelve a la caja (la de `/asistente` ya no existe).
 onMounted(() => {
-  watch(waiting, now => (now ? poll.resume() : poll.pause()), { immediate: true })
+  // Solo se pregunta con la pestaña a la vista y con red; al volver, se pregunta enseguida.
+  const reachable = computed(() => visibility.value === 'visible' && online.value)
+  watch([waiting, reachable], ([wait, can], previous) => {
+    if (!wait || !can) return poll.pause()
+    if (previous?.[1] === false) void refresh()
+    poll.resume()
+  }, { immediate: true })
   if (live.value) composer.value?.focus()
 })
 

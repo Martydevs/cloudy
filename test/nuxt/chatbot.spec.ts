@@ -445,6 +445,8 @@ describe('desplegables', () => {
     for (const part of parts) {
       const wrapper = await mountSuspended(ChatTool, { props: { toolPart: part, defaultOpen: part.state === 'output-available' } })
       labels.push(wrapper.get('.badge').text())
+      // Regresión: el botón llena una caja con `overflow-hidden`, que recortaba el contorno de foco exterior.
+      expect(wrapper.get('button').classes()).toEqual(expect.arrayContaining(['focus-visible:outline-2', 'focus-visible:-outline-offset-2']))
       if (part.state === 'input-streaming') expect(wrapper.text()).toContain('Procesando la llamada…')
       if (part.state === 'output-available') {
         expect(wrapper.get('button').attributes('aria-expanded')).toBe('true')

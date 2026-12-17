@@ -40,7 +40,8 @@ export const ASSISTANT_PRESET = '@preset/cloudy-assistant'
  * - `consulta`: la primera llamada pide `consultarCalendario` y la siguiente (con el resultado) responde con texto.
  * - `razonamiento`: manda razonamiento antes del texto.
  * - `asistente-falla`: 500 siempre (→ «Reintentar»).
- * Sin escenario responde «Respuesta del asistente N.» en trozos, con `assistantDelayMs` entre trozos («Detener»).
+ * Sin escenario responde «Respuesta del asistente N.» en trozos, con `assistantDelayMs` entre trozos («Detener»);
+ * `assistantText` cambia ese texto (p. ej. Markdown hostil, para probar el saneado real en el navegador).
  */
 export const ASSISTANT_SCENARIOS = ['consulta', 'razonamiento', 'asistente-falla'] as const
 export type AssistantScenario = typeof ASSISTANT_SCENARIOS[number]
@@ -83,6 +84,8 @@ export interface AssistantCall {
   lastUser: string
   /** Resultados de consultas que llegaron (mensajes `tool`). */
   toolResults: number
+  /** El contenido de esos resultados, junto: lo que el modelo lee de Cloudy (para afirmar qué viaja y qué no). */
+  toolContent: string
   /** El cuerpo contenía algún correo o UUID (no debe). */
   leaks: boolean
   /** Estado HTTP con el que respondió el stub. */
@@ -117,6 +120,8 @@ export interface StubMode {
   scenario: PrayerScenario | AssistantScenario | null
   /** Pausa entre trozos de una respuesta del asistente (0 = seguido). */
   assistantDelayMs: number
+  /** Texto con el que responde el asistente; `null` = «Respuesta del asistente N.». */
+  assistantText: string | null
   /**
    * Si está, el escenario solo afecta a las lecturas cuya foto tiene este texto en su URL (p. ej. parte de su clave) y a
    * las generaciones que lo llevan en alguno de sus textos.
@@ -124,7 +129,7 @@ export interface StubMode {
   match: string | null
 }
 
-const DEFAULT_MODE: StubMode = { prayerDelayMs: 4000, transcriptDelayMs: 0, transcriptText: null, scenario: null, match: null, assistantDelayMs: 40 }
+const DEFAULT_MODE: StubMode = { prayerDelayMs: 4000, transcriptDelayMs: 0, transcriptText: null, scenario: null, match: null, assistantDelayMs: 40, assistantText: null }
 
 export interface StubCalls {
   /** Generaciones de imágenes de peticiones, en orden de llegada. */
@@ -169,6 +174,7 @@ function assistantCallOf(body: ChatBody, raw: string): Omit<AssistantCall, 'stat
     system: messages.some(m => m.role === 'system'),
     lastUser,
     toolResults: messages.filter(m => m.role === 'tool').length,
+    toolContent: messages.filter(m => m.role === 'tool').map(m => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content))).join('\n'),
     leaks: EMAIL_RE.test(raw) || UUID_RE.test(raw),
   }
 }
@@ -320,7 +326,7 @@ export async function startAiStub(): Promise<{ url: string, close: () => Promise
         }
         else {
           if (has('razonamiento')) deltas.push({ role: 'assistant', reasoning: 'Pienso en lo que me pidieron. ' }, { reasoning: 'Ya sé qué responder.' })
-          const text = has('consulta') ? 'Según el calendario, no hay nadie asignado todavía.' : `Respuesta del asistente ${n}.`
+          const text = has('consulta') ? 'Según el calendario, no hay nadie asignado todavía.' : mode.assistantText ?? `Respuesta del asistente ${n}.`
           const words = text.split(/(?<= )/)
           deltas.push(...words.map((word, i) => (i === 0 && !has('razonamiento') ? { role: 'assistant', content: word } : { content: word })))
         }

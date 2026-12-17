@@ -161,6 +161,8 @@ export async function beginAssistantTurn(input: AssistantTurnInput): Promise<Ass
   if (claimed.length === 0) throw assistantError('reply_in_progress')
 
   // 2. El mensaje (si no estaba) y el historial. Cada envío suma dos mensajes: se rechaza el que dejaría más de 200.
+  //    Las dos sentencias comprueban al dueño por sí mismas (no dependen de que el paso 1 ya lo hiciera). En el INSERT va
+  //    en el HAVING: un agregado sin GROUP BY da siempre una fila, así que un WHERE falso no lo impediría.
   const parts: AssistantMessagePart[] = [{ type: 'text', text }]
   const [, , history] = await db.batch([
     db.execute(sql`
@@ -169,6 +171,7 @@ export async function beginAssistantTurn(input: AssistantTurnInput): Promise<Ass
       FROM assistant_messages m
       WHERE m.thread_id = ${threadId}::uuid
       HAVING count(*) <= ${ASSISTANT_THREAD_MAX_MESSAGES - 2}
+        AND EXISTS (SELECT 1 FROM assistant_threads t WHERE t.id = ${threadId}::uuid AND t.user_id = ${userId})
       ON CONFLICT (id) DO NOTHING
     `),
     db.update(assistantThreads)
@@ -176,9 +179,14 @@ export async function beginAssistantTurn(input: AssistantTurnInput): Promise<Ass
       .where(and(eq(assistantThreads.id, threadId), eq(assistantThreads.userId, userId))),
     db.select({ id: assistantMessages.id, role: assistantMessages.role, parts: assistantMessages.parts })
       .from(assistantMessages)
+      .innerJoin(assistantThreads, and(eq(assistantThreads.id, assistantMessages.threadId), eq(assistantThreads.userId, userId)))
       .where(eq(assistantMessages.threadId, threadId))
       .orderBy(asc(assistantMessages.seq)),
-  ])
+  ]).catch(async (error: unknown) => {
+    // El turno ya está tomado (paso 1): si esto falla no puede quedarse así, o «Reintentar» recibiría 409 durante 130 s.
+    await releaseAssistantTurn(userId, threadId).catch(() => {})
+    throw error
+  })
 
   const messages = history.map(row => ({ id: row.id, role: row.role, parts: parseParts(row.parts) }))
   const index = messages.findIndex(message => message.id === messageId)

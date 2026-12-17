@@ -40,4 +40,8 @@ export const ASSISTANT_MESSAGES = {
   messageConflict: 'No se pudo enviar este mensaje. Recarga la página e inténtalo de nuevo.',
   notConfigured: 'El asistente no está disponible. Avisa a un administrador.',
   replyFailed: 'El asistente no pudo responder. Inténtalo de nuevo.',
+  /** Se muestra en la fila de una consulta que el AI SDK rechazó (herramienta desconocida o datos de entrada no válidos). */
+  lookupRejected: 'Esa consulta no está disponible.',
+  /** Lo lee el modelo cuando pide una consulta de más: debe contestar con lo que ya tiene. */
+  lookupLimit: `Límite de ${ASSISTANT_MAX_LOOKUPS} consultas por respuesta alcanzado. Responde con lo que ya tienes y avisa de que puede faltar información.`,
 } as const

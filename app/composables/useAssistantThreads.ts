@@ -1,12 +1,16 @@
 // «Recientes» del asistente: los chats de quien entra, la actividad más reciente primero, de 30 en 30. El estado vive en
 // `useState` (lo ven a la vez el menú lateral, la hoja móvil y las páginas del chat): crear un chat lo pone arriba al
 // instante, escribir en uno viejo lo sube y borrarlo lo quita. Se pide solo en el navegador (`server: false`): el SSR no
-// espera la lista y su caja tiene alto fijo, así no mueve nada al llegar.
+// espera la lista y su caja tiene alto fijo, así no mueve nada al llegar. Los chats son privados: la lista pertenece a
+// una sesión (`owner`, el contador de `useMe()`); con otra sesión en la misma pestaña se vacía y se vuelve a pedir, y una
+// respuesta de la sesión anterior que llegue tarde no se escribe.
 import type { AssistantThreadPage, AssistantThreadSummary } from '#shared/types/api'
 
 type Status = 'idle' | 'loading' | 'ready' | 'error'
 
 interface ThreadsState {
+  /** Sesión dueña de la lista (`sessionEpoch`). */
+  owner: number | null
   items: AssistantThreadSummary[]
   nextCursor: string | null
   status: Status
@@ -14,10 +18,16 @@ interface ThreadsState {
   moreError: boolean
 }
 
-const fresh = (): ThreadsState => ({ items: [], nextCursor: null, status: 'idle', loadingMore: false, moreError: false })
+const fresh = (owner: number | null = null): ThreadsState => ({ owner, items: [], nextCursor: null, status: 'idle', loadingMore: false, moreError: false })
 
 export function useAssistantThreads() {
-  const state = useState<ThreadsState>('assistant-threads', fresh)
+  const { sessionEpoch } = useMe()
+  const stored = useState<ThreadsState>('assistant-threads', () => fresh(sessionEpoch.value))
+  // Todo pasa por `state`: lo de otra sesión nunca se lee (se ve vacío) y la primera escritura lo reemplaza.
+  const state = computed<ThreadsState>({
+    get: () => (stored.value.owner === sessionEpoch.value ? stored.value : fresh(sessionEpoch.value)),
+    set: (next) => { stored.value = next },
+  })
   const api = useApi()
   const toast = useToast()
   const { confirm } = useConfirm()
@@ -25,16 +35,18 @@ export function useAssistantThreads() {
 
   async function load() {
     if (state.value.status === 'loading') return
+    const owner = sessionEpoch.value
     state.value = { ...state.value, status: 'loading', moreError: false }
     try {
       const page = await api<AssistantThreadPage>('/api/asistente/hilos')
+      if (sessionEpoch.value !== owner) return
       // Lo creado mientras cargaba (optimista) se conserva arriba.
       const known = new Set(page.items.map(item => item.id))
       const pending = state.value.items.filter(item => !known.has(item.id))
       state.value = { ...state.value, items: [...pending, ...page.items], nextCursor: page.nextCursor, status: 'ready' }
     }
     catch {
-      state.value = { ...state.value, status: 'error' }
+      if (sessionEpoch.value === owner) state.value = { ...state.value, status: 'error' }
     }
   }
 
@@ -46,9 +58,11 @@ export function useAssistantThreads() {
   async function loadMore() {
     const cursor = state.value.nextCursor
     if (!cursor || state.value.loadingMore) return
+    const owner = sessionEpoch.value
     state.value = { ...state.value, loadingMore: true, moreError: false }
     try {
       const page = await api<AssistantThreadPage>('/api/asistente/hilos', { query: { cursor } })
+      if (sessionEpoch.value !== owner) return
       const known = new Set(state.value.items.map(item => item.id))
       state.value = {
         ...state.value,
@@ -58,16 +72,21 @@ export function useAssistantThreads() {
       }
     }
     catch {
-      state.value = { ...state.value, loadingMore: false, moreError: true }
+      if (sessionEpoch.value === owner) state.value = { ...state.value, loadingMore: false, moreError: true }
     }
   }
 
-  /** Un chat con actividad (nuevo o con un mensaje más): arriba de la lista, con su título. */
+  /**
+   * Un chat con actividad (nuevo o con un mensaje más): arriba de la lista, con su título. Si no está en la lista y no se
+   * sabe su título, no se añade: una fila sin nombre no se puede leer ni anunciar.
+   */
   function touch(thread: Pick<AssistantThreadSummary, 'id' | 'title'> & { lastMessageAt?: string }) {
     const previous = state.value.items.find(item => item.id === thread.id)
+    const title = previous?.title ?? thread.title
+    if (!title) return
     const item: AssistantThreadSummary = {
       id: thread.id,
-      title: previous?.title ?? thread.title,
+      title,
       lastMessageAt: thread.lastMessageAt ?? new Date().toISOString(),
     }
     state.value = { ...state.value, items: [item, ...state.value.items.filter(other => other.id !== thread.id)] }
@@ -96,6 +115,8 @@ export function useAssistantThreads() {
         return false
       }
     }
+    // También su `Chat` de esta pestaña: una respuesta en curso se detiene y volver a su enlace lo pide al servidor.
+    dropAssistantChat(thread.id)
     forget(thread.id)
     toast.show(messages.assistant.deleted)
     if (route.params.id === thread.id) await navigateTo('/asistente', { replace: true })
