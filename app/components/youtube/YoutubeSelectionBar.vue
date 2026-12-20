@@ -19,10 +19,14 @@ const { filesFor } = useYoutubeDownloads()
 const format = ref<YoutubeFormat>('mp3')
 const driveFormat = ref<YoutubeDriveFormat>('mp3')
 const files = computed(() => filesFor(props.count))
+
+const bar = useTemplateRef<HTMLElement>('bar')
+useSelectionBarInset(bar)
 </script>
 
 <template>
   <div
+    ref="bar"
     class="@container fixed inset-x-3 bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+var(--audio-tray-h,0px)+0.5rem)] z-30 rounded-box border border-base-300 bg-base-100 px-4 py-3 shadow-2xl lg:bottom-4 lg:left-[calc(var(--app-sidebar-w,16rem)+1rem)] lg:right-[26rem] lg:mx-auto lg:max-w-3xl"
     role="region"
     aria-label="Selección"

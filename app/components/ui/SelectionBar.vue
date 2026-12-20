@@ -7,14 +7,18 @@
 // en segundo plano, `--audio-tray-h`, sobre las dos). Desde `lg` es
 // una tarjeta entre el menú lateral (`--app-sidebar-w`) y la esquina de las bandejas. No lleva alto máximo ni scroll
 // propio: sus menús se abren hacia arriba, fuera de la barra, y un `overflow` los recortaría. El contenido se acomoda al ancho
-// de la barra (container queries), no al de la pantalla. La página que la muestra deja relleno abajo para que no tape contenido: `pb-40 sm:pb-24` en Archivos y
-// `pb-56 sm:pb-24` en Usuarios, cuya barra apila tres acciones en teléfono.
+// de la barra (container queries), no al de la pantalla. El relleno bajo el contenido lo pone `AppShell` con
+// `--selection-bar-h` (`useSelectionBarInset`); las páginas no añaden `pb-*`.
 defineProps<{ count: number }>()
 const emit = defineEmits<{ clear: [] }>()
+
+const bar = useTemplateRef<HTMLElement>('bar')
+useSelectionBarInset(bar)
 </script>
 
 <template>
   <div
+    ref="bar"
     class="@container fixed inset-x-3 bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+var(--audio-tray-h,0px)+0.5rem)] z-30 rounded-box border border-base-300 bg-base-100 px-4 py-3 shadow-2xl lg:bottom-4 lg:left-[calc(var(--app-sidebar-w,16rem)+1rem)] lg:right-[26rem] lg:mx-auto lg:max-w-3xl"
     role="region"
     aria-label="Selección"

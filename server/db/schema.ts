@@ -586,6 +586,56 @@ export const workDayMaterials = pgTable('work_day_materials', {
   index('work_day_materials_sound_collection_idx').on(t.soundCollectionId),
 ])
 
+// ---------------------------------------------------------------- asistente (`/asistente`)
+
+export const assistantMessageRole = pgEnum('assistant_message_role', ['user', 'assistant'])
+export const assistantRating = pgEnum('assistant_rating', ['up', 'down'])
+
+/**
+ * Chat del asistente: privado de quien lo creó (toda consulta filtra por `user_id`). El id lo genera el navegador al
+ * enviar el primer mensaje, así la dirección `/asistente/<id>` se conoce antes de la respuesta. `reply_started_at` es el
+ * turno de respuesta: una sola respuesta a la vez por chat; caduca a los 130 s por si la función muere a medias.
+ */
+export const assistantThreads = pgTable('assistant_threads', {
+  id: uuid('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => profiles.userId),
+  /** 1–60 car., el primer mensaje acortado */
+  title: text('title').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  lastMessageAt: timestamp('last_message_at', { withTimezone: true }).notNull().defaultNow(),
+  replyStartedAt: timestamp('reply_started_at', { withTimezone: true }),
+}, t => [
+  // «Recientes» de cada persona, la actividad más reciente primero (keyset).
+  index('assistant_threads_user_activity_idx').on(t.userId, t.lastMessageAt.desc(), t.id),
+  // Limpieza diaria de los chats sin actividad.
+  index('assistant_threads_activity_idx').on(t.lastMessageAt),
+  check('assistant_threads_title_length', sql`char_length(${t.title}) BETWEEN 1 AND 60`),
+])
+
+/** Mensaje de un chat: las `parts` son las del `UIMessage` del AI SDK (texto, razonamiento, consultas). */
+export const assistantMessages = pgTable('assistant_messages', {
+  id: uuid('id').primaryKey(),
+  threadId: uuid('thread_id').notNull().references(() => assistantThreads.id, { onDelete: 'cascade' }),
+  role: assistantMessageRole('role').notNull(),
+  parts: jsonb('parts').notNull(),
+  /** Orden dentro del chat, desde 1. */
+  seq: integer('seq').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  // Lee un chat en orden y evita dos mensajes en la misma posición.
+  uniqueIndex('assistant_messages_thread_seq_key').on(t.threadId, t.seq),
+])
+
+/** Valoración de una respuesta: una por persona y mensaje. Borrar el mensaje (o el chat) la borra. */
+export const assistantFeedback = pgTable('assistant_feedback', {
+  messageId: uuid('message_id').notNull().references(() => assistantMessages.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => profiles.userId),
+  rating: assistantRating('rating').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  primaryKey({ columns: [t.messageId, t.userId] }),
+])
+
 // ---------------------------------------------------------------- relations
 
 export const profilesRelations = relations(profiles, ({ many }) => ({

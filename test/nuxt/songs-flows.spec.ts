@@ -10,6 +10,7 @@ import CancionPage from '~/pages/canciones/[id].vue'
 import SongActions from '~/components/songs/SongActions.vue'
 import SongCollectionDialog from '~/components/songs/SongCollectionDialog.vue'
 import SongCollectionRow from '~/components/songs/SongCollectionRow.vue'
+import { selectionBarInset } from './helpers/selection-bar'
 import { buttonsWithText, calls, failFromServer, failWith, flush, mockApi, resetCalls } from './helpers/api'
 
 function setMe(role: 'admin' | 'editor' | null, userId = 'u1') {
@@ -342,7 +343,7 @@ describe('páginas de Canciones · aviso del servicio, colección desde la ficha
     await wrapper.get('input[type="checkbox"]').setValue(true)
     await flush()
     expect(wrapper.find('div[role="region"][aria-label="Selección"]').exists()).toBe(true)
-    expect(wrapper.classes()).toContain('pb-56')
+    expect(selectionBarInset()).not.toBe('')
     await buttonsWithText(wrapper, 'Limpiar')[0]!.trigger('click')
     await flush()
     expect(useState('songs-history-selected').value).toEqual([])

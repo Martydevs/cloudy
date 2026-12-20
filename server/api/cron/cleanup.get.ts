@@ -19,13 +19,15 @@ export interface CleanupReport {
   expiredPrayerImages: number
   /** Generaciones de Peticiones de más de 30 días sin imágenes (enmienda «Página de generación»). */
   emptyPrayerGenerations: number
+  /** Chats del asistente sin mensajes en 30 días (change `assistant-chat-foundation`). */
+  inactiveAssistantThreads: number
 }
 
 export default defineEventHandler(async (event): Promise<CleanupReport> => {
   requireCron(event)
   const db = useDb()
   const now = Date.now()
-  const report: CleanupReport = { purgedTrash: 0, expiredSubmissions: 0, orphanUploads: 0, rateLimitRows: 0, orphanVideos: 0, orphanSongs: 0, expiredPrayerImages: 0, emptyPrayerGenerations: 0 }
+  const report: CleanupReport = { purgedTrash: 0, expiredSubmissions: 0, orphanUploads: 0, rateLimitRows: 0, orphanVideos: 0, orphanSongs: 0, expiredPrayerImages: 0, emptyPrayerGenerations: 0, inactiveAssistantThreads: 0 }
 
   // 0. Raíces con más de 30 días en la papelera: filas y objetos, en lotes de 500.
   report.purgedTrash = await purgeAll(new Date(now - TRASH_RETENTION_DAYS * 86_400_000))
@@ -129,6 +131,9 @@ export default defineEventHandler(async (event): Promise<CleanupReport> => {
   // 8. Generaciones de Peticiones de más de 30 días que se quedaron sin imágenes (vencieron en el paso 7 o se eliminaron):
   // en lotes de 500. Va después del paso 7 para recoger las que acaba de vaciar.
   report.emptyPrayerGenerations = await purgeEmptyPrayerGenerations()
+
+  // 9. Chats del asistente sin mensajes en 30 días, en lotes de 500 (mensajes y valoraciones por cascada).
+  report.inactiveAssistantThreads = await purgeInactiveAssistantThreads()
 
   return report
 })

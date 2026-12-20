@@ -42,7 +42,9 @@ function saveToDrive(chosen: YoutubeDriveFormat) {
 
 <template>
   <section class="flex flex-col gap-3" aria-label="Datos del video">
-    <h1 class="break-words text-xl font-semibold sm:text-2xl">{{ video.title }}</h1>
+    <!-- El nombre del video es el `h1` de la página (`DashboardPage`, solo para lectores de pantalla): aquí se ve bajo el
+         reproductor sin repetirse como otro encabezado. -->
+    <p class="break-words text-xl font-semibold sm:text-2xl" aria-hidden="true" data-video-title>{{ video.title }}</p>
     <p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-base-content/70">
       <span v-if="video.channel" class="flex items-center gap-1">
         <Icon name="lucide:user-round" class="size-4" aria-hidden="true" />

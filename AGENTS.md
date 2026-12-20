@@ -13,6 +13,7 @@ users and roles (admin / editor), YouTube downloads and playlists, Canciones (Le
 Peticiones (approved guest prayer-request photos whose text a model reads, an editor corrects and verifies, and an OpenRouter preset
 then draws onto a template; editors can also add a request themselves from the page, approved on upload) and Calendario (the team's work days:
 admins schedule them with time ranges, members and attached material; each time range is a shift with its own status, which only the people assigned to the day change, and finishing a shift needs a photo that is kept in a drive folder; every dashboard page shows the day that is in progress) and Soundboard (`/soundboard`: sound effects that play instantly during activities, grouped by category, with personal favorites, global play / pause / stop and volume, and team sound packs that admins attach to a work day; the audio is a normal drive file; sounds longer than 30 s, up to 2 h, are streamed in their own page `/soundboard/<id>`). Media keeps playing across dashboard navigation (YouTube, drive audio/video, long sounds and short effects) and a playback tray (`MediaTray`) shows its controls on the other pages; see "Continuous playback" in Known gotchas. How each area behaves in detail, and the decisions that shaped it, are recorded in "Known gotchas" below.
+Asistente (`/asistente`) provides private chats about Cloudy's data through seven read-only lookups.
 The old background image-text extraction (`files.text_*`) was removed (migration `0011`); Peticiones reads photos on demand into its own table.
 
 ## Stack
@@ -29,7 +30,7 @@ The old background image-text extraction (`files.text_*`) was removed (migration
 | Audio | howler.js (`howler`, **exact version**, Web Audio), loaded with a dynamic `import()` only inside `app/utils/sound-engine.ts` (Soundboard) |
 | Forms | Regle (`@regle/schemas`) over zod schemas (`zod/mini`) in `app/utils/form-schemas.ts`, always through `useFormSchema` (`app/utils/form-schema.ts`) · `@regle/nuxt` (auto-imports and its plugin, loaded normally) |
 | Tests | Vitest projects `unit` / `nuxt` / `e2e` · `@nuxt/test-utils` · `playwright-core` (Chromium) |
-| AI | AI SDK v7 (`generateText`) · OpenRouter as the only provider via `@openrouter/ai-sdk-provider`, two use cases, both in Peticiones, each with its own preset that picks model and routing and carries the system prompt (edited in OpenRouter): `@preset/pray-requests-transcription` reads one guest photo (signed URL, structured output `{ hasText, text }`, `server/ai/prayer-transcript/`) and `@preset/pray-requests-image-generation` draws the verified texts on the template (no guest photos, `server/ai/prayer-image/`); the code sends only the short user prompt · isolated in `server/ai/` |
+| AI | AI SDK v7 (`generateText`, `streamText`) · OpenRouter via `@openrouter/ai-sdk-provider` · `@preset/pray-requests-transcription` reads one guest photo (signed URL, structured output `{ hasText, text }`), `@preset/pray-requests-image-generation` draws verified text onto a template, and `@preset/cloudy-assistant` streams chat replies with read-only lookups. Each preset picks the model and holds its system prompt in OpenRouter. Integration code is isolated in `server/ai/` |
 | Deploy | Vercel (Nitro `vercel` preset, SSR, Vercel Cron) |
 
 Do not add dependencies or external services without a justification in the change's design document
@@ -58,7 +59,7 @@ bun run storage:setup    # bucket CORS, development · storage:setup:test · sto
 ## Project layout
 
 ```text
-app/        pages · layouts (auth = access frame, public, dashboard, calendar, player) · components · composables · middleware · utils
+app/        pages · layouts (auth = access frame, public, dashboard, calendar, assistant, player) · components · composables · middleware · utils
 shared/     rules used by BOTH client and server: validation, permissions, file constants, API types
 server/     db/schema.ts · utils/ (db, auth, session, storage, …) · middleware/ · api/ · routes/api/auth
             ai/ (providers/, one folder per AI use case, index.ts = only public API; imported as #server/ai)
@@ -164,7 +165,7 @@ files: set the same names per environment in the project settings.
 `NUXT_DATABASE_URL`, `NUXT_NEON_AUTH_BASE_URL`,
 `NUXT_NEON_AUTH_COOKIE_SECRET`, `NUXT_AWS_ENDPOINT_URL_S3`, `NUXT_AWS_ACCESS_KEY_ID`,
 `NUXT_AWS_SECRET_ACCESS_KEY`, `NUXT_AWS_REGION`, `NUXT_S3_BUCKET`, `NUXT_PUBLIC_SITE_URL`,
-`NUXT_OPENROUTER_APIKEY` (empty = Peticiones answers "not configured"), `NUXT_OPENROUTER_BASE_URL` (empty = OpenRouter; e2e only),
+`NUXT_OPENROUTER_APIKEY` (empty = Peticiones and Asistente report that AI is unavailable), `NUXT_OPENROUTER_BASE_URL` (empty = OpenRouter; e2e only),
 `NUXT_CLOUDY_API_URL` + `NUXT_CLOUDY_API_KEY` (YouTube downloads, lyrics extraction and lyrics presentations; empty = the pages answer "not configured"; e2e point the URL
 at `test/e2e/setup/cloudy-api-stub.ts`), `CRON_SECRET`, `NUXT_RATE_LIMIT_SALT`. `NUXT_NEON_JWKS_URL` is present but intentionally unused in v1. There is no Neon Realtime
 config: "realtime" is client polling (`/api/realtime/pulse`).
@@ -186,9 +187,48 @@ Never print or commit their values.
   Back-to-back e2e runs share that lockout: leave ~5 min between runs that log in a lot.
 - The Neon auth client *throws* its own normalized codes (`bad_jwt`, `invalid_credentials`, …), not Better
   Auth's; `useAuthClient` maps what pages need (e.g. a used reset link → `INVALID_TOKEN`).
-- AI: OpenRouter is the only provider and Peticiones has the only two use cases (reading a request's photo and generating
-  the prayer image); there is no fallback. With no key nothing is called. E2E run against a local chat-completions stub
+- AI: OpenRouter serves the two Peticiones use cases (reading a request's photo and generating the prayer image) and the
+  assistant chat. With an empty `NUXT_OPENROUTER_APIKEY` no model is called. E2E run against a local chat-completions stub
   (`test/e2e/setup/openrouter-stub.ts`) through `NUXT_OPENROUTER_BASE_URL`, so they never call OpenRouter.
+- Asistente (change `assistant-chat-foundation`): `app/layouts/assistant.vue` uses `AppShell chat` with `sidebar` and
+  `menu` slots. The mobile sheet focuses «Nuevo chat» and shows «Recientes» and the account controls. Migration `0022`
+  creates `assistant_threads`, `assistant_messages` (parts as `jsonb`) and `assistant_feedback`. Each statement in
+  `server/utils/assistant-threads.ts` scopes access to the owner's `user_id`; another person's chat returns 404 for
+  editors and admins alike. The reply slot expires after 130 s. Cron cleanup step 9 removes threads inactive for 30 days.
+  The seven read-only lookups in `server/utils/assistant-lookups.ts` return up to 20 items, 31 days and about 6 KB,
+  with an internal `pagina` path, `hoy` on calendar results, and no emails, IDs or external URLs. Questions about
+  Peticiones point to `/peticiones`. Limits are 4 000 characters per prompt, 200 messages per thread, 60 sends per hour
+  (`assistant:<userId>`) and up to five lookups per reply. That cap is counted where lookups run (`buildAssistantTools`,
+  one counter per reply, `toolCallConcurrency: 1`), because a model can ask for several in one step; `isStepCount(6)` only
+  bounds steps. A person's display name that is an e-mail (a profile created without a name) leaves as «Integrante».
+  `capResult` slims nested detail before dropping items and never drops the last one (an empty list reads as "nothing
+  found"). Tool errors raised by the AI SDK itself (unknown tool, invalid input) are shown and stored as a fixed Spanish
+  text (`shownToolError`); our own lookup errors are thrown with an empty `name`, so they arrive without a prefix.
+  **End of a turn**: only an abort of the request's own signal («Detener», or the person left) is a stop and stores the
+  partial text; a timeout (60 s per step, 110 s in total) also ends with the SDK's `abort` chunk, so `streamAssistantReply`
+  turns it into `reply_failed` (nothing stored, error chunk, «Reintentar»). The stream closes only after the reply is
+  saved (`onEnd` awaits it). Unfinished lookup parts are never stored. The `close` listener is attached before the first
+  `await`. A retry of a message that already has a stored reply answers 409 `message_conflict`, and the browser shows the
+  stored thread instead of retrying again. Whether a Vercel function sees the client disconnect is not verified: test
+  «Detener» on a preview.
+  The `@preset/cloudy-assistant` preset picks the model and holds the system prompt, including scope, refusals,
+  instructions to treat lookup results as data, the Peticiones redirect and the calendar date from `hoy`. The app sends
+  no system message. `useAssistantChat` lazily imports `app/utils/lazy/assistant-sdk.ts` on first send (it statically
+  re-exports only `Chat` and `DefaultChatTransport`: a dynamic `import('ai')` ships the whole package, 159 KiB gzip
+  instead of 36.5; the subfolder keeps it out of Nuxt's auto-imports), navigates to the thread immediately
+  and keeps the `Chat` instances and per-thread UI state in module maps. Direct visits to stored chats render in SSR
+  with `Cache-Control: private, no-store`. Markdown loads on the client without the chat SDK
+  (`marked` and `dompurify` only through `app/utils/markdown.ts`, `shiki` only through `app/utils/code-highlight.ts`, all
+  with `import()`). **Chats are private per session**: the session epoch clears the maps, `signOut` and the 401/403
+  handler call `resetAssistantChats()`, deleting a chat calls `dropAssistantChat(id)`, and «Recientes» and the ratings
+  keep an `owner` epoch in their `useState` (another session reads them as empty and reloads; late responses of the
+  previous session are dropped). In the mobile sheet «Recientes» does not scroll on its own (the sheet's body does), or
+  the row menu would be clipped. **Dev QA**: a `.env.development` with an OpenRouter key makes every send a real, paid
+  call; mock `POST /api/asistente/chat` with `page.route` in browser QA. The stub supports `consulta`, `razonamiento`, `asistente-falla`, `sin-credito`,
+  `clave-rechazada` and `falla-una-vez`, with `assistantDelayMs` for streamed chunks and `assistantText` to choose the
+  reply (hostile Markdown for the sanitizer e2e). `assistantCalls()` exposes the recorded model calls, with `toolContent`
+  (what the model read from the lookups). `E2E_BUILD=1` (set by the e2e global setup) builds with hidden source maps so
+  `performance.spec.ts` can tell which packages each chunk holds. `test/nuxt/assistant-chat.spec.ts` mocks `@ai-sdk/vue` and `ai` with a fake `Chat`.
 - Regle: `useRegleSchema` only exposes `$validate`/`$pending` at the root (fields keep `$touch`, `$reset`, `$errors`). The plugin
   `@regle/nuxt` registers loads normally, so Regle travels in the shared entry chunk of every route (heaviest route ≈ 158 KiB gzip).
   `zod/mini` keeps the Regle + zod code small.
@@ -274,6 +314,16 @@ Never print or commit their values.
   open dialog, so e2e scope the result to `[data-view="progress"]`. E2E stub ids (`SOUNDBOARD_IMPORT_VIDEOS` in `test/e2e/setup/constants.ts`): `longAudVid1` (40 s MP3),
   `badAudVid01` (not an audio), `bigAudVid01` (announces 150 MB); `botCheckVd1` fails on the probe, so the page never shows the action: use `itemBotChk1`.
   `YT_SOUND_SHOTS=1` saves screenshots.
+- Page frame (change `dashboard-page-layout`): every dashboard page renders `ui/DashboardPage.vue` as its root (in `FileExplorer` and
+  `WorkDayForm` for the pages that delegate to them), which owns the only `<h1>`, the description, the `#back` / `#actions` slots, the
+  spacing (`gap`: `sm` | `md` | `lg` | `xl`), the width inside `<main>` (`width`: `narrow` = `max-w-2xl`, `form` = `max-w-5xl`, `fluid` for the
+  `calendar` layout) and the tab title (`<title> · Cloudy`, or `headTitle`). With no `title` it takes the label **and** description of the
+  active section from `navItems` (`useCurrentNavItem`, same rule as the side menu's highlight); with its own `title` it never inherits the
+  section description. `title=""` or `hideTitle` keeps the `<h1>` for screen readers only (`sr-only`; the section label when empty): detail
+  pages use it while their data loads, and `/youtube/<id>` and `/archivos/ver/<id>` always (their visible name sits under the player / in the
+  side card, and a header title above the instantly visible player would shift it when the data arrives). Never write a page `h1`, root
+  `flex flex-col gap-*` or `useHead` title by hand; exactly one `h1` per page (e2e query headings by name, and Playwright's strict mode fails
+  on two matches, so a visible copy of the `h1` text is not a heading: `aria-hidden` under the YouTube player).
 - Multi-select (Archivos, Usuarios): selection is a `string[]` of ids (`v-model:selected` on `FileGrid`/`FileList`; a local ref in
   `usuarios.vue`) that is pruned to what is on screen and cleared when the folder, search, type filter or page changes. Checkboxes
   are always visible inside a `size-11` label with an `aria-label` naming the item. Their look is the theme default, taken from the
@@ -285,8 +335,8 @@ Never print or commit their values.
   bar (this one, `YoutubeSelectionBar`, `SongSelectionBar`, `PrayerSelectionBar`) sits above the floating navigation bar and **the three** trays, which can be open on any dashboard page:
   `bottom-[calc(var(--mobile-nav-h,0px)+var(--youtube-tray-h,0px)+var(--song-tray-h,0px)+var(--audio-tray-h,0px)+0.5rem)]` below `lg` (the Canciones tray stacks on the YouTube one and the playback tray `MediaTray` on both, `z-40`
   over the bar's `z-30`), then `lg:bottom-4 lg:right-[26rem]` beside them (see "Mobile navigation" below for the whole stack); write the full class literal (Tailwind only sees whole names).
-  While something is selected the page gets bottom padding at least as tall as its bar: `pb-40 sm:pb-24` in Archivos, `pb-56 sm:pb-24`
-  in Usuarios (three stacked actions, ~208 px at 360 px); the layout adds the trays' height on top. Bulk endpoints never fail the whole request for one
+  The padding under the content is set by `AppShell` with `--selection-bar-h`, which each bar publishes (`useSelectionBarInset`: its measured height,
+  removed on unmount); pages never write `pb-*` for it. Below `lg` it is added on top of the bar and trays; from `lg` the larger of trays and bar wins. Bulk endpoints never fail the whole request for one
   item: `POST /api/items/trash` (editor; ≤ 100 ids; one `db.batch`; `{ trashed, skipped }`) reuses `trashFileOps`/`trashFolderOps`
   from the single `DELETE`s, and `POST /api/users/batch` (admin; ≤ 20 ids; `disable` | `remove` | `role`) runs `adminLock()` plus one
   `guardedProfileUpdate` per account in order, so the last-admin guard sees earlier changes of the same batch; it answers
@@ -641,7 +691,8 @@ Never print or commit their values.
   selection bars a card beside them): bar `bottom: max(0.75rem, safe-area)` → YouTube tray `bottom-[calc(var(--mobile-nav-h,0px)+0.5rem)]` → Canciones tray
   `+var(--youtube-tray-h,0px)` → playback tray `MediaTray` `+var(--song-tray-h,0px)` → selection bars `+var(--audio-tray-h,0px)`. The tray variables hold **only their own height plus their gap** (8 px below `lg`, 16 px
   from `lg`; the breakpoint inside both trays is `lg`, not `sm`), so every consumer adds `--mobile-nav-h` exactly once; `AppShell` pads `<main>` with
-  `pb-[calc(var(--mobile-nav-h,0px)+var(--audio-tray-h,0px)+1rem)]` and adds the tray heights when they are open. Tray lists cap at `max-h-[20dvh]` below `lg` (`MediaTray`: `max-h-[30dvh]`, and only with more than one row); selection bars have no
+  `pb-[calc(var(--mobile-nav-h,0px)+var(--audio-tray-h,0px)+var(--selection-bar-h,0px)+1rem)]` and adds the tray heights when they are open
+  (`--selection-bar-h` is the selection bar's own height, see "Multi-select"; from `lg` the padding is the `max()` of trays and bar). Tray lists cap at `max-h-[20dvh]` below `lg` (`MediaTray`: `max-h-[30dvh]`, and only with more than one row); selection bars have no
   `max-h`/`overflow` (their pickers open upward, outside the bar, and would be clipped): on a short screen the trays collapse. Toasts are `sticky top-4 lg:top-20`.
   **Menu**: `AppShell` keeps only `mobileOpen`; «Abrir menú» (`aria-expanded`, `aria-controls="app-mobile-menu"`) opens `ui/BottomDrawer.vue`, a native `<dialog>`
   (`modal modal-bottom`) that owns the focus trap, Escape, scroll lock (daisyUI `:root:has(.modal[open])`) and top layer: no `inert`, `useScrollLock` or key handler in the

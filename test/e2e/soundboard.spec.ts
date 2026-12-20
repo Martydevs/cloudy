@@ -217,11 +217,11 @@ describe('soundboard · filtros, borrado y papelera', () => {
   const tag = runId()
 
   it('la búsqueda ignora acentos y los chips filtran por categoría', async () => {
+    const page = await pageAs('editor', EDITOR)
     const owner = await profileUserId(email(EDITOR))
     await seedSound(owner, `León ${tag}`, `Animales ${tag}`)
     await seedSound(owner, `Gallo ${tag}`, `Animales ${tag}`)
     await seedSound(owner, `Fanfarria ${tag}`, `Celebración ${tag}`)
-    const page = await pageAs('editor', EDITOR)
     await open(page, `/soundboard?buscar=${encodeURIComponent(`leon ${tag}`)}`)
     await expect.poll(() => names(page)).toEqual([`León ${tag}`])
     await open(page, `/soundboard?buscar=${encodeURIComponent(`celebracion ${tag}`)}`)
@@ -233,6 +233,7 @@ describe('soundboard · filtros, borrado y papelera', () => {
   })
 
   it('borra los propios, salta el ajeno y el sonido vuelve al restaurar su audio desde Papelera', async () => {
+    const page = await pageAs('editor', EDITOR)
     const mine = await profileUserId(email(EDITOR))
     await pageAs('editor', OTHER).then(p => p.close())
     const theirs = await profileUserId(email(OTHER))
@@ -240,7 +241,6 @@ describe('soundboard · filtros, borrado y papelera', () => {
     await seedSound(mine, `Risa ${tag}`, `Comedia ${tag}`)
     await seedSound(theirs, `Whoosh ${tag}`, `Comedia ${tag}`)
 
-    const page = await pageAs('editor', EDITOR)
     await open(page, `/soundboard?buscar=${encodeURIComponent(`comedia ${tag}`)}`)
     for (const sound of [`Boing ${tag}`, `Risa ${tag}`, `Whoosh ${tag}`]) await card(page, sound).getByRole('checkbox').check()
     await page.getByRole('region', { name: 'Selección' }).getByRole('button', { name: 'Eliminar' }).click()
@@ -267,10 +267,10 @@ describe('soundboard · packs y calendario', () => {
   const dayTitle = `Dinámicas ${tag}`
 
   it('crea un pack desde la selección, un admin lo adjunta a un día y el detalle lo abre en el soundboard', async () => {
+    const editor = await pageAs('editor', EDITOR)
     const owner = await profileUserId(email(EDITOR))
     await seedSound(owner, `Correcto ${tag}`, `Juegos ${tag}`)
     await seedSound(owner, `Incorrecto ${tag}`, `Juegos ${tag}`)
-    const editor = await pageAs('editor', EDITOR)
     await open(editor, `/soundboard?buscar=${encodeURIComponent(`juegos ${tag}`)}`)
     for (const sound of [`Correcto ${tag}`, `Incorrecto ${tag}`]) await card(editor, sound).getByRole('checkbox').check()
     await editor.getByRole('region', { name: 'Selección' }).getByRole('button', { name: 'Agregar a pack' }).click()

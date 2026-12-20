@@ -1,5 +1,8 @@
 // Stub local de la API de chat completions de OpenRouter para los e2e. La app de pruebas lo usa vía
-// `NUXT_OPENROUTER_BASE_URL`; los e2e nunca llaman a OpenRouter. Sirve los dos casos de uso de IA, ambos de Peticiones:
+// `NUXT_OPENROUTER_BASE_URL`; los e2e nunca llaman a OpenRouter. Sirve los tres casos de uso de IA:
+// - Chat del asistente (change `assistant-chat-foundation`): se reconoce por su preset, responde en flujo (SSE) texto,
+//   razonamiento o una llamada a `consultarCalendario` según el escenario, y se registra en `assistant` (preset,
+//   herramientas ofrecidas, mensajes, si hubo mensaje de sistema y si el cuerpo llevaba algún correo o UUID).
 // - Lectura de la foto de una petición (revisión antes de generar): se reconoce por su preset, responde el JSON
 //   `{ hasText, text }` que pide la salida estructurada y se registra en `transcript`; `transcriptPeak` guarda cuántas
 //   atendió a la vez como máximo (la revisión lee varias fotos en paralelo).
@@ -30,6 +33,18 @@ export const TRANSCRIPT_PRESET = '@preset/pray-requests-transcription'
  * - `lectura-falla`: 500 siempre (→ `provider`, con «Reintentar»).
  */
 export const PRAYER_SCENARIOS = ['sin-imagen', 'sin-credito', 'clave-rechazada', 'lento', 'falla-una-vez', 'sin-texto', 'lectura-falla'] as const
+/** Preset del chat del asistente (`OPENROUTER_ASSISTANT_CHAT_MODEL`). */
+export const ASSISTANT_PRESET = '@preset/cloudy-assistant'
+/**
+ * Escenarios del asistente (además de `sin-credito`, `clave-rechazada` y `falla-una-vez`, que también le aplican):
+ * - `consulta`: la primera llamada pide `consultarCalendario` y la siguiente (con el resultado) responde con texto.
+ * - `razonamiento`: manda razonamiento antes del texto.
+ * - `asistente-falla`: 500 siempre (→ «Reintentar»).
+ * Sin escenario responde «Respuesta del asistente N.» en trozos, con `assistantDelayMs` entre trozos («Detener»);
+ * `assistantText` cambia ese texto (p. ej. Markdown hostil, para probar el saneado real en el navegador).
+ */
+export const ASSISTANT_SCENARIOS = ['consulta', 'razonamiento', 'asistente-falla'] as const
+export type AssistantScenario = typeof ASSISTANT_SCENARIOS[number]
 export type PrayerScenario = typeof PRAYER_SCENARIOS[number]
 /** Llamadas que fallan con `falla-una-vez` antes de responder bien. */
 const FAIL_ONCE_CALLS = 2
@@ -50,6 +65,29 @@ export interface PrayerCall {
   texts: string[]
   /** Todo el texto del mensaje de usuario (para afirmar que no viajan nombres ni notas). */
   prompt: string
+  /** Estado HTTP con el que respondió el stub. */
+  status: number
+}
+
+/** Una llamada del chat del asistente tal como llegó al stub. */
+export interface AssistantCall {
+  model: string | null
+  /** Pidió respuesta en flujo. */
+  stream: boolean
+  /** Herramientas que ofreció la app (deben ser las siete consultas de solo lectura). */
+  tools: string[]
+  /** Mensajes recibidos y sus roles, en orden. */
+  roles: string[]
+  /** Llevaba un mensaje de sistema (no debe: el preset tiene el suyo). */
+  system: boolean
+  /** El último texto de la persona. */
+  lastUser: string
+  /** Resultados de consultas que llegaron (mensajes `tool`). */
+  toolResults: number
+  /** El contenido de esos resultados, junto: lo que el modelo lee de Cloudy (para afirmar qué viaja y qué no). */
+  toolContent: string
+  /** El cuerpo contenía algún correo o UUID (no debe). */
+  leaks: boolean
   /** Estado HTTP con el que respondió el stub. */
   status: number
 }
@@ -79,7 +117,11 @@ export interface StubMode {
   /** Texto que «lee» el stub; `null` = «Texto leído N», con N el número de lectura desde el último reinicio. */
   transcriptText: string | null
   /** Escenario activo; `null` = responde bien. */
-  scenario: PrayerScenario | null
+  scenario: PrayerScenario | AssistantScenario | null
+  /** Pausa entre trozos de una respuesta del asistente (0 = seguido). */
+  assistantDelayMs: number
+  /** Texto con el que responde el asistente; `null` = «Respuesta del asistente N.». */
+  assistantText: string | null
   /**
    * Si está, el escenario solo afecta a las lecturas cuya foto tiene este texto en su URL (p. ej. parte de su clave) y a
    * las generaciones que lo llevan en alguno de sus textos.
@@ -87,7 +129,7 @@ export interface StubMode {
   match: string | null
 }
 
-const DEFAULT_MODE: StubMode = { prayerDelayMs: 4000, transcriptDelayMs: 0, transcriptText: null, scenario: null, match: null }
+const DEFAULT_MODE: StubMode = { prayerDelayMs: 4000, transcriptDelayMs: 0, transcriptText: null, scenario: null, match: null, assistantDelayMs: 40, assistantText: null }
 
 export interface StubCalls {
   /** Generaciones de imágenes de peticiones, en orden de llegada. */
@@ -96,17 +138,55 @@ export interface StubCalls {
   transcript: TranscriptCall[]
   /** Máximo de lecturas atendidas a la vez desde el último reinicio (la revisión lee varias fotos en paralelo). */
   transcriptPeak: number
+  /** Llamadas del chat del asistente, en orden de llegada. */
+  assistant: AssistantCall[]
 }
 
-const emptyCalls = (): StubCalls => ({ prayer: [], transcript: [], transcriptPeak: 0 })
+const emptyCalls = (): StubCalls => ({ prayer: [], transcript: [], transcriptPeak: 0, assistant: [] })
 
 interface ChatBody {
   model?: unknown
   modalities?: unknown
   response_format?: { type?: unknown } | null
   image_config?: unknown
-  messages?: { content?: unknown }[]
+  stream?: unknown
+  tools?: { function?: { name?: unknown } }[]
+  messages?: { role?: unknown, content?: unknown }[]
 }
+
+const isAssistant = (body: ChatBody | null) => body?.model === ASSISTANT_PRESET
+
+const EMAIL_RE = /[\w.+-]+@[\w-]+\.[\w.]+/
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
+
+function assistantCallOf(body: ChatBody, raw: string): Omit<AssistantCall, 'status'> {
+  const messages = body.messages ?? []
+  const users = messages.filter(m => m.role === 'user')
+  const last = users.at(-1)?.content
+  const lastUser = typeof last === 'string'
+    ? last
+    : Array.isArray(last) ? (last as { text?: unknown }[]).map(p => (typeof p.text === 'string' ? p.text : '')).join('') : ''
+  return {
+    model: typeof body.model === 'string' ? body.model : null,
+    stream: body.stream === true,
+    tools: (body.tools ?? []).map(t => t.function?.name).filter((n): n is string => typeof n === 'string'),
+    roles: messages.map(m => String(m.role)),
+    system: messages.some(m => m.role === 'system'),
+    lastUser,
+    toolResults: messages.filter(m => m.role === 'tool').length,
+    toolContent: messages.filter(m => m.role === 'tool').map(m => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content))).join('\n'),
+    leaks: EMAIL_RE.test(raw) || UUID_RE.test(raw),
+  }
+}
+
+const chunk = (model: unknown, delta: Record<string, unknown>, finish: string | null = null, usage?: Record<string, number>) => ({
+  id: 'gen-stub',
+  object: 'chat.completion.chunk',
+  created: Math.floor(Date.now() / 1000),
+  model: typeof model === 'string' ? model : 'stub',
+  choices: [{ index: 0, delta, finish_reason: finish }],
+  ...(usage ? { usage } : {}),
+})
 
 const isTranscription = (body: ChatBody | null) => body?.model === TRANSCRIPT_PRESET
 
@@ -218,6 +298,52 @@ export async function startAiStub(): Promise<{ url: string, close: () => Promise
       const body = raw ? JSON.parse(raw) as ChatBody : null
       const { match } = mode
 
+      if (body && isAssistant(body)) {
+        const call = assistantCallOf(body, raw)
+        const affected = match === null || call.lastUser.includes(match)
+        const has = (scenario: PrayerScenario | AssistantScenario) => affected && mode.scenario === scenario
+        const record = (status: number) => calls.assistant.push({ ...call, status })
+        if (has('sin-credito')) {
+          record(402)
+          return noCredit()
+        }
+        if (has('clave-rechazada')) {
+          record(401)
+          return rejected()
+        }
+        if (has('asistente-falla') || (has('falla-una-vez') && failed < FAIL_ONCE_CALLS)) {
+          if (has('falla-una-vez')) failed++
+          record(500)
+          return broken()
+        }
+        record(200)
+        const n = calls.assistant.length
+        const deltas: Record<string, unknown>[] = []
+        let finish = 'stop'
+        if (has('consulta') && call.toolResults === 0) {
+          deltas.push({ role: 'assistant', tool_calls: [{ index: 0, id: `call_${n}`, type: 'function', function: { name: 'consultarCalendario', arguments: '{}' } }] })
+          finish = 'tool_calls'
+        }
+        else {
+          if (has('razonamiento')) deltas.push({ role: 'assistant', reasoning: 'Pienso en lo que me pidieron. ' }, { reasoning: 'Ya sé qué responder.' })
+          const text = has('consulta') ? 'Según el calendario, no hay nadie asignado todavía.' : mode.assistantText ?? `Respuesta del asistente ${n}.`
+          const words = text.split(/(?<= )/)
+          deltas.push(...words.map((word, i) => (i === 0 && !has('razonamiento') ? { role: 'assistant', content: word } : { content: word })))
+        }
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'connection': 'keep-alive' })
+        let closed = false
+        res.on('close', () => { closed = true })
+        for (const delta of deltas) {
+          if (closed) return
+          res.write(`data: ${JSON.stringify(chunk(body.model, delta))}\n\n`)
+          if (mode.assistantDelayMs > 0) await new Promise(r => setTimeout(r, mode.assistantDelayMs))
+        }
+        if (closed) return
+        res.write(`data: ${JSON.stringify(chunk(body.model, {}, finish, { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 }))}\n\n`)
+        res.write('data: [DONE]\n\n')
+        return res.end()
+      }
+
       if (body && isTranscription(body)) {
         const call = transcriptCallOf(body)
         const affected = match === null || (call.photo?.includes(match) ?? false)
@@ -271,7 +397,7 @@ export async function startAiStub(): Promise<{ url: string, close: () => Promise
       }
 
       // No hay otro caso de uso: cualquier otra llamada es un error de la prueba.
-      return json(400, { error: { code: 400, message: 'unexpected call: neither a transcription nor a generation' } })
+      return json(400, { error: { code: 400, message: 'unexpected call: not an assistant chat, a transcription or a generation' } })
     }
 
     json(404, { error: { code: 404, message: 'not found' } })

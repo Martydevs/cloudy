@@ -28,7 +28,6 @@ const { data: video, error, pending, refresh } = useApiFetch<YoutubeVideoDetail>
   // reintenta con el botón). El resto, en especial el 503 del servicio dormido, conserva su reintento.
   retryStatusCodes: [408, 409, 425, 429, 500, 503, 504],
 })
-useHead({ title: () => `${video.value?.title ?? 'Video'} · YouTube · Cloudy` })
 
 // El error de `useFetch` es un `NuxtError`: trae el estado y, en `data`, el cuerpo que respondió el servidor.
 // Con la ficha ya cargada un error viejo no cuenta: al despertar el servicio, el aviso se va con los datos.
@@ -80,11 +79,15 @@ const recentHeading = useId()
 </script>
 
 <template>
-  <div class="flex flex-col gap-6">
-    <NuxtLink to="/youtube" class="btn btn-ghost self-start">
-      <Icon name="lucide:arrow-left" class="size-5" aria-hidden="true" />
-      Volver a YouTube
-    </NuxtLink>
+  <!-- El título visible va bajo el reproductor (`YoutubeVideoMeta`, como `h2`): uno arriba empujaría el reproductor, que se ve
+       al instante, cuando llegan los datos. El `h1` lleva el nombre del video, solo para lectores de pantalla. -->
+  <DashboardPage :title="video?.title ?? ''" hide-title :head-title="`${video?.title ?? 'Video'} · YouTube`" gap="lg">
+    <template #back>
+      <NuxtLink to="/youtube" class="btn btn-ghost self-start">
+        <Icon name="lucide:arrow-left" class="size-5" aria-hidden="true" />
+        Volver a YouTube
+      </NuxtLink>
+    </template>
 
     <YoutubeServiceBanner v-if="bannerState" :state="bannerState" @retry="retry" />
 
@@ -138,5 +141,5 @@ const recentHeading = useId()
       :video-title="video.title"
       @close="soundboardDialog = false"
     />
-  </div>
+  </DashboardPage>
 </template>

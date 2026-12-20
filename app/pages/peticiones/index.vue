@@ -10,7 +10,6 @@ import type { PrayerGeneratedImage, PrayerGenerationCreated } from '#shared/type
 import type { SubmissionResult } from '~/composables/useGuestSubmission'
 
 definePageMeta({ layout: 'dashboard', access: 'private', roles: ['editor', 'admin'] })
-useHead({ title: 'Peticiones · Cloudy' })
 // Solo en el SSR (el endpoint es configuración privada): la foto de la primera tarjeta es el LCP y llega por el almacenamiento.
 if (import.meta.server) useHead({ link: storagePreconnect(useRuntimeConfig().awsEndpointUrlS3) })
 
@@ -126,27 +125,21 @@ async function generate() {
 </script>
 
 <template>
-  <div class="flex flex-col gap-6" :class="{ 'pb-56 sm:pb-32': selection.count.value > 0 }">
-    <header class="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-      <div class="flex flex-col gap-1">
-        <h1 class="text-2xl font-semibold">{{ m.title }}</h1>
-        <p class="max-w-2xl text-base-content/70">{{ m.description }}</p>
-      </div>
-      <div class="flex shrink-0 flex-wrap gap-2">
-        <button type="button" class="btn btn-primary" @click="adding = true">
-          <Icon name="lucide:plus" class="size-5" aria-hidden="true" />
-          {{ m.manual.open }}
-        </button>
-        <a href="#historial" class="btn">
-          <Icon name="lucide:images" class="size-5" aria-hidden="true" />
-          {{ m.history.jump }}
-        </a>
-        <button type="button" class="btn" @click="copyGuestLink">
-          <Icon name="lucide:link" class="size-5" aria-hidden="true" />
-          Copiar enlace para invitados
-        </button>
-      </div>
-    </header>
+  <DashboardPage :title="m.title" :description="m.description" gap="lg">
+    <template #actions>
+      <button type="button" class="btn btn-primary" @click="adding = true">
+        <Icon name="lucide:plus" class="size-5" aria-hidden="true" />
+        {{ m.manual.open }}
+      </button>
+      <a href="#historial" class="btn">
+        <Icon name="lucide:images" class="size-5" aria-hidden="true" />
+        {{ m.history.jump }}
+      </a>
+      <button type="button" class="btn" @click="copyGuestLink">
+        <Icon name="lucide:link" class="size-5" aria-hidden="true" />
+        Copiar enlace para invitados
+      </button>
+    </template>
 
     <section class="flex min-w-0 flex-col gap-4" :aria-labelledby="approvedHeading">
       <h2 :id="approvedHeading" class="text-lg font-semibold">{{ m.approvedTitle }}</h2>
@@ -247,5 +240,5 @@ async function generate() {
       :image-id="collectionDialog.imageId"
       @close="collectionDialog = null"
     />
-  </div>
+  </DashboardPage>
 </template>

@@ -6,7 +6,6 @@ import type { YoutubeDriveFormat } from '#shared/constants/youtube'
 import type { DriveDialogVideo } from '~/components/youtube/YoutubeDriveDialog.vue'
 
 definePageMeta({ layout: 'dashboard', access: 'private', roles: ['editor', 'admin'] })
-useHead({ title: 'YouTube · Cloudy' })
 
 const api = useApi()
 const toast = useToast()
@@ -112,13 +111,8 @@ const sectionTitle = computed(() => SECTIONS.find(s => s.value === section.value
 </script>
 
 <template>
-  <div class="flex flex-col gap-8" :class="{ 'pb-40 sm:pb-24': selected.length > 0 && section === 'history' }">
+  <DashboardPage gap="xl">
     <div class="flex flex-col gap-4">
-      <header class="flex flex-col gap-1">
-        <h1 class="text-2xl font-semibold">YouTube</h1>
-        <p class="text-base-content/70">Pega el enlace de un video para verlo y descargarlo como video o audio.</p>
-      </header>
-
       <YoutubeServiceBanner
         v-if="service.state.value !== 'up' && service.state.value !== 'unknown'"
         :state="service.state.value"
@@ -185,5 +179,5 @@ const sectionTitle = computed(() => SECTIONS.find(s => s.value === section.value
       :video-title="dialog.videoTitle"
       @close="dialog = null"
     />
-  </div>
+  </DashboardPage>
 </template>

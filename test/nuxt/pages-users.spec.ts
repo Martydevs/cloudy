@@ -9,6 +9,7 @@ import ActividadPage from '~/pages/actividad.vue'
 import UsuariosPage from '~/pages/usuarios.vue'
 import { activityDetail, activityIcon, activityLabel } from '~/utils/activity-labels'
 import type { Queryable, QueryableWithGet } from './helpers/api'
+import { selectionBarInset } from './helpers/selection-bar'
 import { buttonsWithText, calls, failWith, flush, mockApi, resetCalls } from './helpers/api'
 
 const { navigateToMock } = vi.hoisted(() => ({ navigateToMock: vi.fn() }))
@@ -254,6 +255,8 @@ describe('Usuarios · selección múltiple', () => {
   const eva = user({ userId: 'u3', email: 'eva@iglesia.org', name: 'Eva', status: 'active', role: 'editor' })
   const batchPosts = () => calls.filter(c => c.method === 'POST' && c.url === '/api/users/batch')
   const bar = (wrapper: Queryable) => wrapper.findAll('[role="region"][aria-label="Selección"]')[0]
+  // La barra es un componente `Lazy`: su chunk llega aparte.
+  const waitForBar = (wrapper: Queryable) => vi.waitFor(() => expect(bar(wrapper)).toBeDefined(), { timeout: 5000 })
   const toast = () => useToast().toasts.value.at(-1)
 
   /** Monta la página y marca en la tabla las cuentas con esos nombres. */
@@ -262,8 +265,7 @@ describe('Usuarios · selección múltiple', () => {
     await flush()
     const table = wrapper.get('table')
     for (const name of names) await table.get(`input[aria-label="Seleccionar a ${name}"]`).setValue(true)
-    // La barra es un componente `Lazy`: su chunk llega aparte.
-    await vi.waitFor(() => expect(bar(wrapper)).toBeDefined())
+    await waitForBar(wrapper)
     return wrapper
   }
 
@@ -286,7 +288,7 @@ describe('Usuarios · selección múltiple', () => {
     const all = table.get('input[aria-label="Seleccionar todas las cuentas de esta página"]')
     const allState = () => all.element as HTMLInputElement
     await table.get('input[aria-label="Seleccionar a Luis"]').setValue(true)
-    await vi.waitFor(() => expect(bar(wrapper)).toBeDefined())
+    await waitForBar(wrapper)
     expect(bar(wrapper)!.get('[role="status"]').text()).toBe('1 seleccionado')
     // Con parte de la página marcada, la casilla de la cabecera queda en estado intermedio.
     expect([allState().checked, allState().indeterminate]).toEqual([false, true])
@@ -296,14 +298,14 @@ describe('Usuarios · selección múltiple', () => {
     await all.setValue(true)
     expect(bar(wrapper)!.get('[role="status"]').text()).toBe('3 seleccionados')
     expect([allState().checked, allState().indeterminate]).toEqual([true, false])
-    // Regresión: con `pb-40` la barra (tres acciones apiladas en teléfono, ~208 px) tapaba 24 px de la última cuenta.
-    expect(wrapper.element.classList).toContain('pb-56')
-    expect(wrapper.element.classList).toContain('sm:pb-24')
+    // Regresión: con un `pb-40` fijo la barra (tres acciones apiladas en teléfono, ~208 px) tapaba 24 px de la última
+    // cuenta. Ahora la barra publica su alto real y `AppShell` lo deja libre.
+    expect(selectionBarInset()).not.toBe('')
 
     await all.setValue(false)
     await flush()
     expect(bar(wrapper)).toBeUndefined()
-    expect(wrapper.element.classList).not.toContain('pb-56')
+    expect(selectionBarInset()).toBe('')
   })
 
   it('Desactivar manda la selección en una petición, sin preguntar si son cuentas ajenas, avisa y limpia la selección', async () => {

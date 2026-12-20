@@ -2,7 +2,7 @@
 // preset, registra lo que llegó, aplica cada escenario y rechaza cualquier otra llamada.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { StubCalls, StubMode } from '../e2e/setup/openrouter-stub'
-import { PRAYER_PRESET, startAiStub, TRANSCRIPT_PRESET } from '../e2e/setup/openrouter-stub'
+import { ASSISTANT_PRESET, PRAYER_PRESET, startAiStub, TRANSCRIPT_PRESET } from '../e2e/setup/openrouter-stub'
 
 let stub: Awaited<ReturnType<typeof startAiStub>>
 
@@ -210,7 +210,7 @@ describe('lo demás', () => {
     ['sin modelo', { messages: [] }],
   ])('%s → 400 y no se registra', async (_, body) => {
     expect((await post('/chat/completions', body)).status).toBe(400)
-    expect(await calls()).toEqual({ prayer: [], transcript: [], transcriptPeak: 0 })
+    expect(await calls()).toEqual({ prayer: [], transcript: [], transcriptPeak: 0, assistant: [] })
   })
 
   it('una ruta desconocida → 404', async () => {
@@ -221,8 +221,80 @@ describe('lo demás', () => {
     await setMode({ scenario: 'lectura-falla' })
     await read()
     await post('/__stub/reset', {})
-    expect(await calls()).toEqual({ prayer: [], transcript: [], transcriptPeak: 0 })
+    expect(await calls()).toEqual({ prayer: [], transcript: [], transcriptPeak: 0, assistant: [] })
     expect((await read()).status).toBe(200)
-    expect(await (await setMode({})).json()).toEqual({ prayerDelayMs: 4000, transcriptDelayMs: 0, transcriptText: null, scenario: null, match: null })
+    expect(await (await setMode({})).json()).toEqual({ prayerDelayMs: 4000, transcriptDelayMs: 0, transcriptText: null, scenario: null, match: null, assistantDelayMs: 40, assistantText: null })
+  })
+})
+
+describe('chat del asistente (preset del asistente)', () => {
+  const TOOLS = ['consultarCalendario', 'buscarCanciones'].map(name => ({ type: 'function', function: { name, parameters: {} } }))
+  const chat = (messages: unknown[], extra: Record<string, unknown> = {}) =>
+    post('/chat/completions', { model: ASSISTANT_PRESET, stream: true, tools: TOOLS, messages, ...extra })
+  /** Los `delta` del flujo SSE, en orden. */
+  const deltas = async (response: Response) => (await response.text())
+    .split('\n\n')
+    .filter(line => line.startsWith('data: ') && !line.includes('[DONE]'))
+    .map(line => JSON.parse(line.slice(6)) as { choices: { delta: Record<string, unknown>, finish_reason: string | null }[] })
+    .map(event => event.choices[0]!)
+
+  it('responde en flujo un texto numerado y registra preset, herramientas, roles y sin fugas', async () => {
+    await setMode({ assistantDelayMs: 0 })
+    const events = await deltas(await chat([{ role: 'user', content: 'Hola' }]))
+    expect(events.map(e => e.delta.content ?? '').join('')).toBe('Respuesta del asistente 1.')
+    expect(events.at(-1)!.finish_reason).toBe('stop')
+    expect((await calls()).assistant).toEqual([{
+      model: ASSISTANT_PRESET, stream: true, tools: ['consultarCalendario', 'buscarCanciones'], roles: ['user'],
+      system: false, lastUser: 'Hola', toolResults: 0, toolContent: '', leaks: false, status: 200,
+    }])
+  })
+
+  it('consulta: primero pide consultarCalendario y, con el resultado, responde con texto', async () => {
+    await setMode({ scenario: 'consulta', assistantDelayMs: 0 })
+    const first = await deltas(await chat([{ role: 'user', content: '¿Quién va el domingo?' }]))
+    expect(first[0]!.delta.tool_calls).toEqual([{ index: 0, id: 'call_1', type: 'function', function: { name: 'consultarCalendario', arguments: '{}' } }])
+    expect(first.at(-1)!.finish_reason).toBe('tool_calls')
+    const second = await deltas(await chat([
+      { role: 'user', content: '¿Quién va el domingo?' },
+      { role: 'assistant', tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'consultarCalendario', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'call_1', content: '{"dias":[]}' },
+    ]))
+    expect(second.map(e => e.delta.content ?? '').join('')).toContain('Según el calendario')
+    expect((await calls()).assistant.map(c => c.toolResults)).toEqual([0, 1])
+    // Lo que el modelo lee de Cloudy queda registrado, para afirmar qué viaja.
+    expect((await calls()).assistant[1]!.toolContent).toBe('{"dias":[]}')
+  })
+
+  it('assistantText cambia el texto de la respuesta (Markdown hostil para probar el saneado)', async () => {
+    await setMode({ assistantText: 'Hola <script>x</script> [a](javascript:1)', assistantDelayMs: 0 })
+    const events = await deltas(await chat([{ role: 'user', content: 'Hola' }]))
+    expect(events.map(e => e.delta.content ?? '').join('')).toBe('Hola <script>x</script> [a](javascript:1)')
+  })
+
+  it('razonamiento antes del texto; marca fugas de correos o UUID y mensajes de sistema', async () => {
+    await setMode({ scenario: 'razonamiento', assistantDelayMs: 0 })
+    const events = await deltas(await chat([
+      { role: 'system', content: 'x' },
+      { role: 'user', content: 'Escribe a ana@iglesia.org sobre 3f2504e0-4f89-11d3-9a0c-0305e82c3301' },
+    ]))
+    expect(events[0]!.delta.reasoning).toBeTruthy()
+    expect((await calls()).assistant[0]).toMatchObject({ system: true, leaks: true })
+  })
+
+  it('sin-credito (402), clave-rechazada (401), asistente-falla (500) y falla-una-vez (dos 500 y luego bien)', async () => {
+    for (const [scenario, status] of [['sin-credito', 402], ['clave-rechazada', 401], ['asistente-falla', 500]] as const) {
+      await setMode({ scenario })
+      expect((await chat([{ role: 'user', content: 'Hola' }])).status, scenario).toBe(status)
+    }
+    await setMode({ scenario: 'falla-una-vez', assistantDelayMs: 0 })
+    const statuses = []
+    for (let i = 0; i < 3; i++) statuses.push((await chat([{ role: 'user', content: 'Hola' }])).status)
+    expect(statuses).toEqual([500, 500, 200])
+  })
+
+  it('match: el escenario solo afecta a los mensajes que lo contienen', async () => {
+    await setMode({ scenario: 'asistente-falla', match: 'falla aquí', assistantDelayMs: 0 })
+    expect((await chat([{ role: 'user', content: 'Hola' }])).status).toBe(200)
+    expect((await chat([{ role: 'user', content: 'Por favor falla aquí' }])).status).toBe(500)
   })
 })

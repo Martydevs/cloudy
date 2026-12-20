@@ -3,7 +3,6 @@ import type { FormField } from '~/components/auth/AuthForm.vue'
 import type { Profile } from '#shared/types/api'
 
 definePageMeta({ layout: 'dashboard', access: 'private' })
-useHead({ title: 'Mi perfil · Cloudy' })
 
 const { me, profile } = useMe()
 const { updateUser, changePassword } = useAuthClient()
@@ -59,8 +58,7 @@ async function savePassword(data: ChangePasswordForm) {
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-2xl flex-col gap-6">
-    <h1 class="text-2xl font-semibold">Mi perfil</h1>
+  <DashboardPage title="Mi perfil" width="narrow" gap="lg">
 
     <section v-if="profile" aria-labelledby="cuenta-title" class="card border border-base-300 bg-base-100">
       <!-- En teléfono el avatar va arriba, centrado; desde `sm`, a la derecha de los datos (antes quedaba vacío). -->
@@ -114,5 +112,5 @@ async function savePassword(data: ChangePasswordForm) {
         />
       </div>
     </section>
-  </div>
+  </DashboardPage>
 </template>

@@ -76,7 +76,8 @@ export default async function setup(project: TestProject) {
   await sql.query(`TRUNCATE ${TABLES.join(', ')} RESTART IDENTITY CASCADE`)
 
   if (process.env.E2E_SKIP_BUILD !== '1' || !existsSync('.output/server/index.mjs')) {
-    execSync('bunx nuxi build', { stdio: 'inherit' })
+    // Los presupuestos de JS identifican los paquetes por los mapas del build de pruebas.
+    execSync('bunx nuxi build', { stdio: 'inherit', env: { ...process.env, E2E_BUILD: '1' } })
   }
 
   // Stub de chat completions: los e2e nunca llaman a OpenRouter (research A9).

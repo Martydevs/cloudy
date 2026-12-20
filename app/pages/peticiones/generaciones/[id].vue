@@ -39,7 +39,6 @@ const title = computed(() => {
   if (!createdAt) return 'Generación'
   return mounted.value ? g.title(formatDayTime(createdAt)) : g.titleRelative(timeAgo(createdAt))
 })
-useHead({ title: () => `${title.value} · Peticiones · Cloudy` })
 
 const author = computed(() => {
   const person = generation.value?.author
@@ -160,16 +159,27 @@ function thumbLabel(slide: PrayerGenerationSlide) {
 </script>
 
 <template>
-  <div class="flex flex-col gap-6">
-    <h1 v-if="!generation" class="sr-only">Generación</h1>
-
-    <SkeletonList v-if="!generation && pending" :rows="4" />
-
-    <template v-else-if="notFound">
+  <!-- Sin generación cargada el `h1` («Generación») queda solo para lectores de pantalla. -->
+  <DashboardPage
+    :title="title"
+    :hide-title="!generation"
+    :description="generation ? g.byAuthor(author) : undefined"
+    :head-title="`${title} · Peticiones`"
+    gap="lg"
+  >
+    <template v-if="generation || notFound" #back>
       <NuxtLink to="/peticiones" class="btn btn-ghost self-start">
         <Icon name="lucide:arrow-left" class="size-5" aria-hidden="true" />
         {{ g.back }}
       </NuxtLink>
+    </template>
+    <template v-if="generation && slides.length > 0" #actions>
+      <p class="font-medium" role="status">{{ g.progress(ready, slides.length) }}</p>
+    </template>
+
+    <SkeletonList v-if="!generation && pending" :rows="4" />
+
+    <template v-else-if="notFound">
       <div role="alert" class="alert alert-error alert-soft flex flex-col items-start gap-3 sm:flex-row sm:items-center">
         <Icon name="lucide:circle-alert" class="size-6 shrink-0" aria-hidden="true" />
         <span class="flex-1">{{ g.notFound }}</span>
@@ -180,10 +190,6 @@ function thumbLabel(slide: PrayerGenerationSlide) {
     <ErrorState v-else-if="!generation && error" :message="g.load" @retry="refresh()" />
 
     <template v-else-if="generation && slides.length === 0">
-      <NuxtLink to="/peticiones" class="btn btn-ghost self-start">
-        <Icon name="lucide:arrow-left" class="size-5" aria-hidden="true" />
-        {{ g.back }}
-      </NuxtLink>
       <EmptyState icon="lucide:images" :title="g.empty" :description="g.emptyHint" />
     </template>
 
@@ -200,28 +206,15 @@ function thumbLabel(slide: PrayerGenerationSlide) {
       :preload="slide => slide.image?.previewUrl ?? null"
       query="i"
     >
-      <template #header>
-        <header class="flex flex-col gap-3">
-          <NuxtLink to="/peticiones" class="btn btn-ghost self-start">
-            <Icon name="lucide:arrow-left" class="size-5" aria-hidden="true" />
-            {{ g.back }}
-          </NuxtLink>
-          <div class="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
-            <div class="flex min-w-0 flex-col gap-1">
-              <h1 class="text-2xl font-semibold">{{ title }}</h1>
-              <p class="text-base-content/70">{{ g.byAuthor(author) }}</p>
-            </div>
-            <p class="font-medium" role="status">{{ g.progress(ready, slides.length) }}</p>
-          </div>
-          <div v-if="unfinished.length > 0" class="alert alert-info alert-soft flex flex-col items-start gap-3 sm:flex-row sm:items-center">
-            <Icon name="lucide:info" class="size-6 shrink-0" aria-hidden="true" />
-            <span class="flex-1">{{ g.unfinished(unfinished.length) }}</span>
-            <button type="button" class="btn btn-primary" @click="generateMissing()">
-              <Icon name="lucide:sparkles" class="size-5" aria-hidden="true" />
-              {{ g.generateMissing }}
-            </button>
-          </div>
-        </header>
+      <template v-if="unfinished.length > 0" #header>
+        <div class="alert alert-info alert-soft flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+          <Icon name="lucide:info" class="size-6 shrink-0" aria-hidden="true" />
+          <span class="flex-1">{{ g.unfinished(unfinished.length) }}</span>
+          <button type="button" class="btn btn-primary" @click="generateMissing()">
+            <Icon name="lucide:sparkles" class="size-5" aria-hidden="true" />
+            {{ g.generateMissing }}
+          </button>
+        </div>
       </template>
 
       <template #slide="{ slide, first }">
@@ -334,5 +327,5 @@ function thumbLabel(slide: PrayerGenerationSlide) {
     />
 
     <LazyPrayerCollectionDialog v-if="collectionImageId" :image-id="collectionImageId" @close="collectionImageId = null" />
-  </div>
+  </DashboardPage>
 </template>

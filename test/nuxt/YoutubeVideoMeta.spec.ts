@@ -25,7 +25,11 @@ beforeEach(() => {
 describe('YoutubeVideoMeta', () => {
   it('título, canal, duración y calidades; Descargar → Audio MP3 encola ese video', async () => {
     const wrapper = await mountSuspended(YoutubeVideoMeta, { props: { video: video() } })
-    expect(wrapper.get('h1').text()).toBe('Alabanza')
+    // El título se ve, pero el encabezado con ese nombre es el `h1` de la página: aquí no se repite como encabezado.
+    const title = wrapper.get('[data-video-title]')
+    expect(title.text()).toBe('Alabanza')
+    expect(title.attributes('aria-hidden')).toBe('true')
+    expect(wrapper.find('h1, h2, h3').exists()).toBe(false)
     expect(wrapper.text()).toContain('Iglesia')
     expect(wrapper.text()).toContain('3:05')
     expect(wrapper.text()).toContain('Duración: 3 min 5 s')

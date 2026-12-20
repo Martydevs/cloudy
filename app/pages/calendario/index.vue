@@ -11,7 +11,6 @@ import { parseIsoDate } from '#shared/validation/calendar'
 import type { CalendarView } from '~/utils/work-calendar'
 
 definePageMeta({ layout: 'calendar', access: 'private', roles: ['editor', 'admin'] })
-useHead({ title: 'Calendario · Cloudy' })
 
 const m = messages.calendar
 const route = useRoute()
@@ -72,13 +71,10 @@ function edit(day: WorkDayDetail) {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3 lg:gap-4">
-    <header class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-      <div class="flex min-w-0 flex-1 flex-col gap-1 sm:basis-80">
-        <h1 class="text-2xl font-semibold">{{ m.title }}</h1>
-        <p class="text-base-content/70">{{ m.description }}</p>
-      </div>
-      <div class="join" role="group" :aria-label="m.switchLabel">
+  <!-- Título y descripción de la sección (`navItems`); `fluid`: la página vive en el layout `calendar`, a todo el ancho. -->
+  <DashboardPage gap="sm" width="fluid">
+    <template #actions>
+      <div class="join w-full sm:w-auto" role="group" :aria-label="m.switchLabel">
         <button
           type="button"
           class="btn join-item flex-1 sm:flex-none"
@@ -100,11 +96,11 @@ function edit(day: WorkDayDetail) {
           {{ m.viewList }}
         </button>
       </div>
-      <NuxtLink v-if="canManage" :to="scheduleLink" class="btn btn-primary">
+      <NuxtLink v-if="canManage" :to="scheduleLink" class="btn btn-primary w-full sm:w-auto">
         <Icon name="lucide:calendar-plus" class="size-5" aria-hidden="true" />
         {{ m.schedule }}
       </NuxtLink>
-    </header>
+    </template>
 
     <!-- La lista y el calendario ocupan la misma caja (`--calendar-h`, del layout); la lista se desplaza dentro. -->
     <section v-if="showList" class="flex h-[var(--calendar-h,44rem)] flex-col gap-3" :aria-labelledby="upcomingHeading">
@@ -154,5 +150,5 @@ function edit(day: WorkDayDetail) {
       @close="detailId = null"
       @edit="edit"
     />
-  </div>
+  </DashboardPage>
 </template>

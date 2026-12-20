@@ -12,7 +12,6 @@ const route = useRoute()
 const fileId = computed(() => String(route.params.fileId))
 const { data: file, error, refresh } = await useApiFetch<FileItem>(() => `/api/files/${fileId.value}`, { lazy: true })
 
-useHead({ title: computed(() => `${file.value?.name ?? 'Archivo'} · Cloudy`) })
 
 const folderLink = computed(() => (file.value?.folderId ? `/archivos/${file.value.folderId}` : '/archivos'))
 const notFound = computed(() => (error.value as { statusCode?: number } | null)?.statusCode === 404)
@@ -35,11 +34,14 @@ const ORIGIN_LABELS = { team: 'Equipo', guest: 'Invitado' } as const
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
-    <NuxtLink :to="folderLink" class="btn btn-ghost self-start">
-      <Icon name="lucide:arrow-left" class="size-4" aria-hidden="true" />
-      {{ file?.path?.length ? file.path[file.path.length - 1] : 'Archivos' }}
-    </NuxtLink>
+  <!-- El nombre visible va en la tarjeta de datos (`h2`) junto a la vista previa; el `h1` lo lleva solo para lectores de pantalla. -->
+  <DashboardPage :title="file?.name ?? ''" hide-title :head-title="file?.name ?? 'Archivo'">
+    <template #back>
+      <NuxtLink :to="folderLink" class="btn btn-ghost self-start">
+        <Icon name="lucide:arrow-left" class="size-4" aria-hidden="true" />
+        {{ file?.path?.length ? file.path[file.path.length - 1] : 'Archivos' }}
+      </NuxtLink>
+    </template>
 
     <SkeletonList v-if="!file && !error" :rows="4" />
     <EmptyState
@@ -60,7 +62,7 @@ const ORIGIN_LABELS = { team: 'Equipo', guest: 'Invitado' } as const
         <div class="card border border-base-300 bg-base-100">
           <div class="card-body gap-4">
             <div class="flex items-start gap-2">
-              <h1 class="min-w-0 flex-1 break-words text-xl font-semibold">{{ file.name }}</h1>
+              <h2 class="min-w-0 flex-1 break-words text-xl font-semibold">{{ file.name }}</h2>
               <ActionMenu :label="`Más acciones de ${file.name}`" :items="menu" @select="onSelect" />
             </div>
             <a :href="`/api/files/${file.id}/content?download=1`" class="btn btn-primary" download>
@@ -92,5 +94,5 @@ const ORIGIN_LABELS = { team: 'Equipo', guest: 'Invitado' } as const
     </div>
 
     <LazyItemDialogs v-if="actions.dialog.value" :actions="actions" />
-  </div>
+  </DashboardPage>
 </template>

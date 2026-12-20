@@ -4,7 +4,6 @@ import { can } from '#shared/permissions'
 import type { TrashItem, TrashRestoreResult } from '#shared/types/api'
 
 definePageMeta({ layout: 'dashboard', access: 'private', roles: ['admin', 'editor'] })
-useHead({ title: 'Papelera · Cloudy' })
 
 const api = useApi()
 const toast = useToast()
@@ -86,12 +85,8 @@ async function emptyTrash() {
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
-    <header class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex flex-col gap-1">
-        <h1 class="text-2xl font-semibold">Papelera</h1>
-        <p class="text-base-content/70">Lo eliminado se guarda aquí 30 días. Después se borra automáticamente.</p>
-      </div>
+  <DashboardPage>
+    <template #actions>
       <button
         v-if="canEmpty && data?.length"
         type="button"
@@ -103,7 +98,7 @@ async function emptyTrash() {
         <Icon v-else name="lucide:trash" class="size-4" aria-hidden="true" />
         Vaciar papelera
       </button>
-    </header>
+    </template>
 
     <SkeletonList v-if="!data && pending" :rows="4" />
     <ErrorState v-else-if="error" :message="messages.load.trash" @retry="refresh()" />
@@ -160,5 +155,5 @@ async function emptyTrash() {
         </div>
       </li>
     </ul>
-  </div>
+  </DashboardPage>
 </template>

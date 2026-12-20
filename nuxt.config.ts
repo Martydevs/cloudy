@@ -14,9 +14,9 @@ export default defineNuxtConfig({
     '@regle/nuxt',
     Sonda({ enabled: analyze, server: true, gzip: true }),
   ],
-  // Sonda mide desde los source maps; `hidden` los genera sin enlazarlos desde los bundles.
+  // Sonda y los presupuestos de e2e leen estos mapas. `hidden` los genera sin enlazarlos desde los bundles.
   sourcemap: {
-    client: analyze ? 'hidden' : false,
+    client: analyze || process.env.E2E_BUILD === '1' ? 'hidden' : false,
   },
   // Valores sobrescritos por las variables NUXT_* (ver AGENTS.md). NUXT_NEON_JWKS_URL no se usa (R17).
   runtimeConfig: {

@@ -12,6 +12,7 @@ import {
 } from '#shared/constants/songs'
 import { PRAYER_IMAGE_RETENTION_DAYS, PRAYER_MAX_SELECTION } from '#shared/constants/prayers'
 import { CALENDAR_MESSAGES, USUAL_WORK_DAY_HINT, WORK_DAY_MAX_MEMBERS, WORK_DAY_MAX_SLOTS } from '#shared/constants/calendar'
+import { ASSISTANT_MESSAGE_MAX, ASSISTANT_RETENTION_DAYS, ASSISTANT_THREAD_MAX_MESSAGES } from '#shared/constants/assistant'
 
 /** «1 elemento» / «4 elementos». */
 export function pluralize(n: number, singular: string, plural: string): string {
@@ -1049,5 +1050,81 @@ export const messages = {
     clearFilter: 'Quitar filtro',
     filteredEmpty: (q: string) => `Nada coincide con «${q}»`,
     filteredEmptyHelp: 'Prueba con otra palabra o quita el filtro.',
+  },
+  /** Asistente (`/asistente`, change `assistant-chat-foundation`). */
+  assistant: {
+    newChat: 'Nuevo chat',
+    backToCloudy: 'Volver a Cloudy',
+    recents: 'Recientes',
+    recentsEmpty: 'Todavía no tienes chats',
+    recentsEmptyHelp: 'Escribe tu primera pregunta y aparecerá aquí.',
+    recentsError: `No pudimos cargar tus chats. ${CONNECTION}`,
+    recentsMore: 'Ver más',
+    recentsMoreError: `No pudimos cargar más chats. ${CONNECTION}`,
+    chatActions: (title: string) => `Acciones del chat «${title}»`,
+    deleteChat: 'Eliminar chat',
+    deleteTitle: '¿Eliminar este chat?',
+    deleteMessage: (title: string) => `Se borrarán «${title}» y todos sus mensajes. No se puede deshacer.`,
+    deleted: 'Chat eliminado',
+    deleteError: `No pudimos eliminar el chat. ${RETRY}`,
+    greeting: (name: string) => `Hola, ${name}`,
+    greetingFallback: 'Hola',
+    greetingHelp: '¿En qué te ayudo hoy con Cloudy?',
+    promptLabel: 'Mensaje para el asistente',
+    promptPlaceholder: 'Pregunta sobre el calendario, canciones, sonidos o YouTube…',
+    unavailablePlaceholder: 'El asistente no está disponible',
+    send: 'Enviar',
+    stop: 'Detener',
+    suggestionsLabel: 'Sugerencias para empezar',
+    suggestions: [
+      '¿Quién está asignado al próximo domingo?',
+      '¿Qué canciones hay en nuestras colecciones?',
+      'Busca sonidos de aplausos en el soundboard',
+      '¿Qué listas de YouTube tenemos?',
+    ],
+    privacyProcessor: 'Una IA externa (OpenRouter) procesa tus mensajes.',
+    privacyRetention: `Chat privado. Se borra tras ${ASSISTANT_RETENTION_DAYS} días sin actividad.`,
+    tooLong: `El mensaje puede tener como máximo ${ASSISTANT_MESSAGE_MAX.toLocaleString('es-MX')} caracteres.`,
+    counter: (n: number) => `${n.toLocaleString('es-MX')} de ${ASSISTANT_MESSAGE_MAX.toLocaleString('es-MX')} caracteres`,
+    notConfigured: 'El asistente no está disponible por ahora. Avisa a un administrador.',
+    replyFailed: 'El asistente no pudo responder.',
+    alreadyAnswered: 'Este mensaje ya tiene respuesta, pero no pudimos mostrarla. Recarga la página para verla.',
+    /** Chat guardado cuyo último mensaje de la persona se quedó sin respuesta (falló y se recargó). */
+    unanswered: 'Tu último mensaje se quedó sin respuesta.',
+    retry: 'Reintentar',
+    rateLimited: (minutes: number | null) => minutes
+      ? `Llegaste al límite de mensajes por hora. Podrás seguir en unos ${pluralize(minutes, 'minuto', 'minutos')}. Tu texto sigue en la caja.`
+      : 'Llegaste al límite de mensajes por hora. Inténtalo más tarde; tu texto sigue en la caja.',
+    replyInProgress: 'El asistente todavía está respondiendo en este chat. Espera a que termine o detén la respuesta.',
+    chatFull: `Este chat llegó a ${ASSISTANT_THREAD_MAX_MESSAGES} mensajes. Empieza un «Nuevo chat» para seguir.`,
+    sendFailed: `No se pudo enviar el mensaje. ${CONNECTION}`,
+    threadRegion: 'Conversación',
+    typing: 'El asistente está escribiendo',
+    scrollToEnd: 'Ir al final',
+    replyAnnounced: 'El asistente respondió.',
+    copy: 'Copiar respuesta',
+    copied: 'Respuesta copiada',
+    useful: 'Útil',
+    notUseful: 'No útil',
+    ratingError: `No pudimos guardar tu valoración. ${RETRY}`,
+    reasoning: 'Razonamiento',
+    lookups: (n: number) => `${pluralize(n, 'consulta', 'consultas')} a Cloudy`,
+    lookupSource: 'Ver en Cloudy',
+    missingTitle: 'Este chat ya no está',
+    missingHelp: 'Puede que se haya borrado o que el enlace no sea tuyo. Empieza un chat nuevo.',
+    loadError: `No pudimos cargar este chat. ${CONNECTION}`,
+    you: 'Tú',
+    assistantName: 'Asistente',
+    /** Nombre de cada consulta en su fila (en curso / hecha / fallida). */
+    tools: {
+      consultarCalendario: { running: 'Consultando el calendario', done: 'Calendario consultado', failed: 'No se pudo consultar el calendario' },
+      buscarCanciones: { running: 'Buscando canciones', done: 'Canciones encontradas', failed: 'No se pudieron buscar canciones' },
+      listarColeccionesDeCanciones: { running: 'Revisando colecciones de canciones', done: 'Colecciones de canciones revisadas', failed: 'No se pudieron revisar las colecciones' },
+      buscarSonidos: { running: 'Buscando sonidos', done: 'Sonidos encontrados', failed: 'No se pudieron buscar sonidos' },
+      listarPacksDeSonidos: { running: 'Revisando packs de sonidos', done: 'Packs de sonidos revisados', failed: 'No se pudieron revisar los packs' },
+      buscarVideos: { running: 'Buscando videos de YouTube', done: 'Videos encontrados', failed: 'No se pudieron buscar videos' },
+      listarPlaylistsDeYoutube: { running: 'Revisando listas de YouTube', done: 'Listas de YouTube revisadas', failed: 'No se pudieron revisar las listas' },
+    } as Record<string, { running: string, done: string, failed: string }>,
+    unknownTool: { running: 'Consultando', done: 'Consulta hecha', failed: 'Esa consulta no está disponible' },
   },
 } as const

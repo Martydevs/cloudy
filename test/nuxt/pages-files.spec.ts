@@ -7,6 +7,7 @@ import FolderPage from '~/pages/archivos/[folderId].vue'
 import FilesIndexPage from '~/pages/archivos/index.vue'
 import FileDetailPage from '~/pages/archivos/ver/[fileId].vue'
 import type { Queryable, QueryableWithGet } from './helpers/api'
+import { selectionBarInset } from './helpers/selection-bar'
 import { buttonsWithText, calls, failWith, flush, mockApi, resetCalls } from './helpers/api'
 
 const { navigateToMock } = vi.hoisted(() => ({ navigateToMock: vi.fn() }))
@@ -322,14 +323,14 @@ describe('FileExplorer · selección múltiple', () => {
     expect(bar(wrapper)!.get('[role="status"]').text()).toBe('1 seleccionado')
     await checkbox(wrapper, 'la carpeta Domingo').setValue(true)
     expect(bar(wrapper)!.get('[role="status"]').text()).toBe('2 seleccionados')
-    // Con la barra a la vista la página deja sitio abajo para que no tape contenido.
-    expect(wrapper.element.className).toContain('pb-40')
+    // Con la barra a la vista publica su alto y `AppShell` deja sitio abajo para que no tape contenido.
+    expect(selectionBarInset()).not.toBe('')
 
     await buttons(wrapper, 'Limpiar')[0]!.trigger('click')
     await flush()
     expect(bar(wrapper)).toBeUndefined()
     expect(wrapper.findAll('input[type="checkbox"]').every(box => !(box.element as HTMLInputElement).checked)).toBe(true)
-    expect(wrapper.element.className).not.toContain('pb-40')
+    expect(selectionBarInset()).toBe('')
   })
 
   it('desmarcar el último elemento también quita la barra', async () => {

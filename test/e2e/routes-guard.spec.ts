@@ -17,6 +17,8 @@ const PRIVATE_ROUTES = [
   '/calendario', '/calendario/nuevo', '/calendario/00000000-0000-0000-0000-000000000000/editar',
   // Panel de sonidos.
   '/soundboard', '/soundboard?pack=00000000-0000-0000-0000-000000000000', '/soundboard/00000000-0000-0000-0000-000000000000',
+  // Asistente: el estado limpio y un chat.
+  '/asistente', '/asistente/00000000-0000-0000-0000-000000000000',
 ]
 
 describe('US6 · protección de rutas', () => {
@@ -221,6 +223,14 @@ describe('US6 · protección de rutas', () => {
       // Página de un sonido y el audio que transmite.
       ['GET', `/api/soundboard/sonidos/${id}`],
       ['GET', `/api/files/${id}/content?stream=1`],
+      // Asistente: los 7 endpoints. Sin sesión de equipo no se lee un chat ni se llama al modelo (cada envío cuesta crédito).
+      ['GET', '/api/asistente/estado'],
+      ['POST', '/api/asistente/chat'],
+      ['GET', '/api/asistente/hilos'],
+      ['GET', `/api/asistente/hilos/${id}`],
+      ['DELETE', `/api/asistente/hilos/${id}`],
+      ['PUT', `/api/asistente/mensajes/${id}/valoracion`],
+      ['DELETE', `/api/asistente/mensajes/${id}/valoracion`],
     ] as const
     for (const [method, path] of commentRoutes) {
       const init: { method: string, headers: Record<string, string>, body?: string } = method === 'GET' || method === 'DELETE'

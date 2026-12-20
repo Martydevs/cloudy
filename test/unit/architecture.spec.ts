@@ -1,7 +1,7 @@
 // Reglas de capas (Constitución IV): la IA solo se usa por su superficie pública y solo desde su capa de
 // aplicación; el SQL de cada feature vive donde le toca; los endpoints no lo tocan; `@vercel/functions` solo
 // desde `background.ts`. Lee los fuentes reales.
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, posix, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -52,10 +52,11 @@ describe('arquitectura de las capas', () => {
     expect(files.map(f => f.path)).toContain('server/ai/index.ts')
   })
 
-  // Los dos casos de uso de IA son de Peticiones: generar la imagen (prayer-images.ts) y leer la foto (prayer-transcripts.ts).
-  const AI_IMPORTERS = ['server/utils/prayer-images.ts', 'server/utils/prayer-transcripts.ts']
+  // Casos de uso de IA: generar la imagen de peticiones (prayer-images.ts), leer la foto (prayer-transcripts.ts) y el chat
+  // del asistente (assistant-chat.ts).
+  const AI_IMPORTERS = ['server/utils/prayer-images.ts', 'server/utils/prayer-transcripts.ts', 'server/utils/assistant-chat.ts']
 
-  it('fuera de server/ai solo las capas de aplicación de Peticiones importan la IA, y solo como #server/ai', () => {
+  it('fuera de server/ai solo las capas de aplicación de cada caso de uso importan la IA, y solo como #server/ai', () => {
     const offenders = files
       .filter(f => !inAi(f.path))
       .flatMap(f => imports(f.code)
@@ -129,6 +130,21 @@ describe('arquitectura de las capas', () => {
       'server/ai/prayer-image/generate.ts', 'server/ai/prayer-image/prompt.ts',
       'server/ai/prayer-transcript/transcribe.ts', 'server/ai/prayer-transcript/prompt.ts',
     ]))
+  })
+
+  it('el asistente: sus consultas no importan la IA ni la base directamente, sus herramientas son las siete de solo lectura y no hay ninguna de Peticiones, invitados ni archivos', () => {
+    const lookups = files.find(f => f.path === 'server/utils/assistant-lookups.ts')!.code
+    expect(imports(lookups).filter(spec => touchesAi('server/utils/assistant-lookups.ts', spec))).toEqual([])
+    const code = lookups.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+    expect(code).not.toMatch(/db\/schema|drizzle-orm|presign|storageKey|email|prayer|guest|peticion/i)
+    const tools = files.find(f => f.path === 'server/ai/assistant/tools.ts')!.code
+    const names = [...tools.matchAll(/^ {2}(\w+): z\.object/gm)].map(m => m[1])
+    expect(names).toEqual([
+      'consultarCalendario', 'buscarCanciones', 'listarColeccionesDeCanciones', 'buscarSonidos', 'listarPacksDeSonidos', 'buscarVideos', 'listarPlaylistsDeYoutube',
+    ])
+    // El chat nunca nombra un modelo: solo el preset.
+    expect(files.find(f => f.path === 'server/ai/providers/openrouter.ts')!.code).toContain(`'@preset/cloudy-assistant'`)
+    expect(files.find(f => f.path === 'server/ai/assistant/chat.ts')!.code).not.toMatch(/['"][\w-]+\/[\w.-]+['"]/)
   })
 
   it('server/ai no importa la base de datos, server/utils ni h3', () => {
@@ -289,10 +305,80 @@ describe('arquitectura de las capas', () => {
     expect(endpoints.filter(f => imports(f.code).some(spec => spec.startsWith('drizzle-orm') || spec.includes('db/schema'))).map(f => f.path)).toEqual([])
   })
 
+  // Asistente: los chats son privados y su SQL vive en un solo archivo, que filtra por dueño en cada sentencia.
+  it('el SQL de assistant_threads, assistant_messages y assistant_feedback solo vive en assistant-threads.ts; los endpoints del asistente no tocan drizzle', () => {
+    const withoutComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+    const tables = /\b(assistantThreads|assistantMessages|assistantFeedback)\b|\bassistant_(threads|messages|feedback)\b/
+    const users = files
+      .filter(f => f.path !== 'server/db/schema.ts')
+      .filter(f => tables.test(withoutComments(f.code)))
+      .map(f => f.path)
+      .sort()
+    expect(users).toEqual(['server/utils/assistant-threads.ts'])
+    const endpoints = files.filter(f => f.path.startsWith('server/api/asistente/'))
+    expect(endpoints.filter(f => imports(f.code).some(spec => spec.startsWith('drizzle-orm') || spec.includes('db/schema'))).map(f => f.path)).toEqual([])
+  })
+
   it('howler solo se carga con import() dinámico desde app/utils/sound-engine.ts', () => {
     const users = files.filter(f => imports(f.code).some(spec => spec === 'howler' || spec.startsWith('howler/'))).map(f => f.path)
     expect(users).toEqual(['app/utils/sound-engine.ts'])
     expect(files.find(f => f.path === 'app/utils/sound-engine.ts')!.code).not.toMatch(/^import[^\n]+['"]howler['"]/m)
+  })
+
+  it('marked y dompurify solo se cargan con import() dinámico desde app/utils/markdown.ts, y shiki desde app/utils/code-highlight.ts', () => {
+    const usersOf = (pkg: string) => files.filter(f => imports(f.code).some(spec => spec === pkg || spec.startsWith(`${pkg}/`))).map(f => f.path)
+    expect(usersOf('marked')).toEqual(['app/utils/markdown.ts'])
+    expect(usersOf('dompurify')).toEqual(['app/utils/markdown.ts'])
+    expect(usersOf('shiki')).toEqual(['app/utils/code-highlight.ts'])
+    expect(files.find(f => f.path === 'app/utils/markdown.ts')!.code).not.toMatch(/^import[^\n]+['"](marked|dompurify)['"]/m)
+    expect(files.find(f => f.path === 'app/utils/code-highlight.ts')!.code).not.toMatch(/^import[^\n]+['"]shiki(\/[^'"]*)?['"]/m)
+  })
+
+  it('json-render se usa en los componentes y utilidades de UI generativa, fuera de las rutas', () => {
+    const users = files.filter(f => imports(f.code).some(spec => spec.startsWith('@json-render/'))).map(f => f.path).sort()
+    expect(users).toEqual([
+      'app/components/ui/chatbot/ChatGenerativeMessage.vue',
+      'app/components/ui/chatbot/ChatGenerativeUi.vue',
+      'app/utils/generative-ui.ts',
+      'shared/generative-ui.ts',
+    ])
+  })
+
+  it('el AI SDK del navegador entra por utils/lazy/assistant-sdk.ts, que solo carga useAssistantChat con import()', () => {
+    const SDK = 'app/utils/lazy/assistant-sdk.ts'
+    const CHAT = 'app/composables/useAssistantChat.ts'
+    const valueImports = (code: string) => /^(?:import|export) (?!type)[^\n]+['"](@ai-sdk\/vue|ai)['"]/m.test(code)
+    // Solo ese archivo importa valores de `@ai-sdk/vue` o de `ai` en `app/` (los demás, como mucho, tipos).
+    expect(files.filter(f => f.path.startsWith('app/') && valueImports(f.code)).map(f => f.path)).toEqual([SDK])
+    // Reexporta dos nombres, sin `*`: con el paquete entero el empaquetador no podría quitar lo que no se usa.
+    const sdk = files.find(f => f.path === SDK)!.code
+    expect(sdk).toMatch(/^export \{ Chat \} from '@ai-sdk\/vue'$/m)
+    expect(sdk).toMatch(/^export \{ DefaultChatTransport \} from 'ai'$/m)
+    expect(sdk).not.toMatch(/export \*/)
+    // Y solo lo carga el chat, con `import()`: nunca en el JS inicial de una ruta.
+    const loaders = files.filter(f => f.path !== SDK && /lazy\/assistant-sdk/.test(f.code.replace(/\/\/.*$/gm, ''))).map(f => f.path)
+    expect(loaders).toEqual([CHAT])
+    const chat = files.find(f => f.path === CHAT)!.code
+    expect(chat).toMatch(/import\('~\/utils\/lazy\/assistant-sdk'\)/)
+    expect(chat).not.toMatch(/^import (?!type)[^\n]+lazy\/assistant-sdk/m)
+  })
+
+  it('la UI generativa (json-render) no se usa desde páginas, layouts ni componentes del asistente', () => {
+    const product = files.filter(f => /^app\/(pages|layouts|components\/assistant)\//.test(f.path))
+    expect(product.filter(f => /ChatGenerative|generative-ui|@json-render\//.test(f.code)).map(f => f.path)).toEqual([])
+  })
+
+  it('el catálogo temporal del asistente y sus archivos exclusivos quedan fuera de la aplicación', () => {
+    const retired = [
+      'app/pages/storybook/asistente.vue',
+      'app/components/assistant/AssistantStory.vue',
+      'app/components/assistant/AssistantGenerativeUiStory.vue',
+      'app/utils/generative-ui-demo.ts',
+      'app/components/ui/chatbot/ChatResponseStream.vue',
+      'app/components/ui/chatbot/ChatFeedbackBar.vue',
+      'app/composables/useTextStream.ts',
+    ]
+    expect(retired.filter(path => existsSync(join(ROOT, path)))).toEqual([])
   })
 
   it('heic-to solo se carga con import() dinámico desde app/utils/heic-to-jpeg.ts', () => {

@@ -13,7 +13,6 @@ definePageMeta({
 const route = useRoute()
 const songId = computed(() => String(route.params.id ?? ''))
 const { data: song, error, pending, refresh } = useSong(songId)
-useHead({ title: () => `${song.value?.title ?? 'Canción'} · Canciones · Cloudy` })
 
 const notFound = computed(() => !song.value && error.value?.statusCode === 404)
 
@@ -45,16 +44,16 @@ async function refreshLyrics() {
 </script>
 
 <template>
-  <div class="flex flex-col gap-6">
-    <NuxtLink to="/canciones" class="btn btn-ghost self-start">
-      <Icon name="lucide:arrow-left" class="size-5" aria-hidden="true" />
-      Volver a Canciones
-    </NuxtLink>
+  <!-- Sin canción cargada (cargando, no encontrada o con error) el `h1` («Canción») queda solo para lectores de pantalla. -->
+  <DashboardPage :title="song?.title ?? 'Canción'" :hide-title="!song" :head-title="`${song?.title ?? 'Canción'} · Canciones`" gap="lg">
+    <template #back>
+      <NuxtLink to="/canciones" class="btn btn-ghost self-start">
+        <Icon name="lucide:arrow-left" class="size-5" aria-hidden="true" />
+        Volver a Canciones
+      </NuxtLink>
+    </template>
 
     <YoutubeServiceBanner v-if="bannerState" :state="bannerState" @retry="service.retry()" />
-
-    <!-- Sin canción cargada (cargando, no encontrada o con error) la página igual tiene su `h1`; con ella, lo pone `SongMeta`. -->
-    <h1 v-if="!song" class="sr-only">Canción</h1>
 
     <SkeletonList v-if="!song && pending" :rows="4" />
 
@@ -78,5 +77,5 @@ async function refreshLyrics() {
     </section>
 
     <LazySongCollectionDialog v-if="collectionDialog && song" :song-id="song.id" :song-title="song.title" @close="collectionDialog = false" />
-  </div>
+  </DashboardPage>
 </template>
