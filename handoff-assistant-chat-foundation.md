@@ -33,10 +33,16 @@ review/refactor pass over its frontend and spec files. Also untracked and not re
 - `bunx vitest run --project e2e test/e2e/assistant.spec.ts`: 15 passed. Its global setup applied pending migrations
   (including `0023`) to the **test** branch.
 - `oxlint` ad hoc over changed files: clean (the repo has no linter script).
+- Latest env-free check (no `.env`): `bun run test:unit` (94 files, 1861 tests) and `bun run typecheck` passed.
 
 ## Not done
 
-- Full `bun run test:e2e` and a standalone `bun run build` (leave ~5 min between e2e runs: auth lockout).
+- **Run remaining tests locally (require `.env` / DB, not run in remote env):**
+  - `bun run test:nuxt` (loads `.env.test`)
+  - `bun run test:coverage` (unit + nuxt, loads `.env.test`)
+  - Full `bun run test:e2e` (requires `.env.test`; leave ~5 min between e2e runs: auth lockout)
+  - `bun run test:db` (skips unless `CLOUDY_DB_TEST_URL` points to a disposable migrated database)
+  - Standalone `bun run build`
 - Browser pass at 360 px and ≥ 1280 px, both themes. Mock `POST /api/asistente/chat` with `page.route`: a real send
   in dev is a paid OpenRouter call.
 - Review of the server side of group 8 (`server/ai/assistant/*`, `server/utils/assistant-*`, `server/api/asistente/*`)
@@ -47,7 +53,8 @@ review/refactor pass over its frontend and spec files. Also untracked and not re
 
 ## Suggested next steps
 
-1. Review `server/` files of group 8 with the same criteria; switch the literal to `ASSISTANT_WEB_SEARCH_TOOL`.
-2. Update the Asistente gotcha in `AGENTS.md` for web search.
-3. Full e2e + build, then the browser pass; report before ticking 6.5.
-4. Ask before committing (Conventional Commits, e.g. `feat(asistente): búsqueda web opcional con Exa`).
+1. Run the rest of the tests locally (`test:nuxt`, `test:coverage`, `test:e2e`, `test:db`, and `build`) and report any failures.
+2. Review `server/` files of group 8 with the same criteria; switch the literal to `ASSISTANT_WEB_SEARCH_TOOL`.
+3. Update the Asistente gotcha in `AGENTS.md` for web search.
+4. Do the browser pass; report before ticking 6.5.
+5. Ask before committing (Conventional Commits, e.g. `feat(asistente): búsqueda web opcional con Exa`).
