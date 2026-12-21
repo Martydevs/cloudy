@@ -92,6 +92,8 @@ export default async function setup(project: TestProject) {
       ...testEnv,
       NUXT_OPENROUTER_BASE_URL: stub.url,
       NUXT_OPENROUTER_APIKEY: 'sk-or-e2e-stub',
+      NUXT_EXA_BASE_URL: stub.url,
+      NUXT_EXA_APIKEY: 'e2e-stub',
       NUXT_CLOUDY_API_URL: cloudyStub.url,
       NUXT_CLOUDY_API_KEY: STUB_API_KEY,
       PORT: String(E2E_PORT),

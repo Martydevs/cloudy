@@ -4,7 +4,7 @@ import { createPage, setup } from '@nuxt/test-utils/e2e'
 import type { Page, Request } from 'playwright-core'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { AssistantThreadDetail } from '../../shared/types/api'
-import { assistantCalls, E2E_URL, email, ensureAccount, login, resetStub, runId, setProfile, setStubMode, signedInAs, testSql, viewports, waitForHydration } from './setup/fixtures'
+import { assistantCalls, E2E_URL, email, ensureAccount, login, resetStub, runId, searchCalls, setProfile, setStubMode, signedInAs, testSql, viewports, waitForHydration } from './setup/fixtures'
 
 await setup({ host: E2E_URL, browser: true })
 
@@ -100,6 +100,91 @@ describe('chat del asistente (UI)', () => {
     expect(await rows.evaluateAll(elements => elements.map(element => element.getAttribute('data-role')))).toEqual(['user', 'assistant'])
     expect(await rows.first().textContent()).toContain(question)
     expect(await rows.last().textContent()).toContain(stubReply)
+  })
+
+  it.each(['web', 'web-falla'] as const)('teclado, permiso de un envío y resultado persistente: %s', async (scenario) => {
+    await setStubMode({ scenario, assistantDelayMs: 0, assistantText: scenario === 'web' ? 'Dato público.' : 'No pude buscar.' })
+    const tools = editor.getByRole('button', { name: /^Herramientas/ })
+    const box = editor.getByRole('checkbox', { name: 'Buscar en la web' })
+    expect(await tools.getAttribute('aria-expanded')).toBe('false')
+    await tools.press('Enter')
+    await box.waitFor()
+    expect(await tools.getAttribute('aria-expanded')).toBe('true')
+    expect(await box.isChecked()).toBe(false)
+    await editor.getByText(/se enviará a Exa todo este mensaje/).waitFor()
+    expect((await box.boundingBox())!.y).toBeLessThan((await tools.boundingBox())!.y)
+    await editor.keyboard.press('Tab')
+    expect(await box.evaluate(el => el === document.activeElement)).toBe(true)
+    await editor.keyboard.press('Space')
+    expect(await box.isChecked()).toBe(true)
+    await editor.keyboard.press('Escape')
+    expect(await tools.evaluate(el => el === document.activeElement)).toBe(true)
+    expect(await tools.getAttribute('aria-expanded')).toBe('false')
+    await tools.press('Space')
+    await editor.getByText('Buscar en la web', { exact: true }).click()
+    expect(await box.isChecked()).toBe(false)
+    expect(await composer(editor).evaluate(el => el === document.activeElement)).toBe(false)
+    await box.check()
+    await editor.mouse.click(5, 5)
+    await box.waitFor({ state: 'hidden' })
+    expect(await assistantCalls()).toEqual([])
+    await startChat('Pregunta pública')
+    await waitForSavedThread(editor, 2)
+    const row = reply(editor).locator('[data-lookup="buscarEnWeb"]')
+    for (const reload of [false, true]) {
+      if (reload) {
+        await editor.reload()
+        await waitForHydration(editor)
+      }
+      await row.getByText(scenario === 'web' ? /Búsqueda web completada/ : /No se pudo consultar la web/).waitFor()
+      expect(await row.getByRole('link').count()).toBe(scenario === 'web' ? 1 : 0)
+      if (scenario === 'web') {
+        const source = row.getByRole('link', { name: 'Fuente pública' })
+        expect(await source.getAttribute('href')).toBe('https://example.org/fuente')
+        expect(await source.getAttribute('rel')).toBe('noopener noreferrer')
+        expect(await source.getAttribute('target')).toBe('_blank')
+      }
+      expect(await row.innerText()).not.toMatch(/stub failure|javascript:/)
+      await tools.click()
+      expect(await box.isChecked()).toBe(false)
+      await box.press('Escape')
+      expect(await searchCalls()).toHaveLength(1)
+    }
+  })
+
+  it('al recargar un envío fallido mantiene su permiso; al reintentar no activa la siguiente pregunta', async () => {
+    await setStubMode({ scenario: 'asistente-falla', assistantDelayMs: 0 })
+    await editor.getByRole('button', { name: 'Herramientas' }).click()
+    await editor.getByRole('checkbox', { name: 'Buscar en la web' }).check()
+    await startChat('Pregunta para reintentar')
+    await waitForSavedThread(editor, 1)
+    await editor.reload()
+    await waitForHydration(editor)
+    await setStubMode({ scenario: 'web', assistantDelayMs: 0 })
+    await editor.getByRole('button', { name: 'Reintentar' }).click()
+    await waitForSavedThread(editor, 2)
+    await reply(editor).getByRole('link', { name: 'Fuente pública' }).waitFor()
+    expect(await searchCalls()).toHaveLength(1)
+    await composer(editor).fill('Siguiente')
+    await composer(editor).press('Enter')
+    await waitForSavedThread(editor, 4)
+    expect(await searchCalls()).toHaveLength(1)
+    expect((await assistantCalls()).at(-1)!.tools).not.toContain('buscarEnWeb')
+  })
+
+  it('un mensaje anterior a la migración sigue sin permiso al reintentar', async () => {
+    const sql = testSql()
+    const id = randomUUID()
+    await sql`INSERT INTO assistant_threads (id, user_id, title) SELECT ${id}, user_id, 'Anterior' FROM profiles WHERE email = ${email('asistente-ui')}`
+    await sql`INSERT INTO assistant_messages (id, thread_id, role, parts, seq)
+      VALUES (${randomUUID()}, ${id}, 'user', ${JSON.stringify([{ type: 'text', text: 'Sin permiso' }])}::jsonb, 1)`
+    await editor.goto(`${assistantUrl}/${id}`)
+    await waitForHydration(editor)
+    await setStubMode({ scenario: 'web', assistantDelayMs: 0 })
+    await editor.getByRole('button', { name: 'Reintentar' }).click()
+    await waitForSavedThread(editor, 2)
+    expect((await assistantCalls())[0]!.tools).not.toContain('buscarEnWeb')
+    expect(await searchCalls()).toEqual([])
   })
 
   it('muestra la consulta al calendario y envía al modelo el resultado sin correos ni ids', async () => {

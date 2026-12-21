@@ -40,10 +40,12 @@ export const ASSISTANT_PRESET = '@preset/cloudy-assistant'
  * - `consulta`: la primera llamada pide `consultarCalendario` y la siguiente (con el resultado) responde con texto.
  * - `razonamiento`: manda razonamiento antes del texto.
  * - `asistente-falla`: 500 siempre (→ «Reintentar»).
+ * - `web`: como `consulta`, pero pide `buscarEnWeb`; la búsqueda (`POST /search`) responde con sus fuentes.
+ * - `web-falla`: pide `buscarEnWeb` y la búsqueda responde 500.
  * Sin escenario responde «Respuesta del asistente N.» en trozos, con `assistantDelayMs` entre trozos («Detener»);
  * `assistantText` cambia ese texto (p. ej. Markdown hostil, para probar el saneado real en el navegador).
  */
-export const ASSISTANT_SCENARIOS = ['consulta', 'razonamiento', 'asistente-falla'] as const
+export const ASSISTANT_SCENARIOS = ['consulta', 'razonamiento', 'asistente-falla', 'web', 'web-falla'] as const
 export type AssistantScenario = typeof ASSISTANT_SCENARIOS[number]
 export type PrayerScenario = typeof PRAYER_SCENARIOS[number]
 /** Llamadas que fallan con `falla-una-vez` antes de responder bien. */
@@ -140,9 +142,11 @@ export interface StubCalls {
   transcriptPeak: number
   /** Llamadas del chat del asistente, en orden de llegada. */
   assistant: AssistantCall[]
+  /** Cuerpos de las búsquedas web (Exa, `POST /search`), en orden de llegada. */
+  searches: unknown[]
 }
 
-const emptyCalls = (): StubCalls => ({ prayer: [], transcript: [], transcriptPeak: 0, assistant: [] })
+const emptyCalls = (): StubCalls => ({ prayer: [], transcript: [], transcriptPeak: 0, assistant: [], searches: [] })
 
 interface ChatBody {
   model?: unknown
@@ -294,6 +298,18 @@ export async function startAiStub(): Promise<{ url: string, close: () => Promise
     }
     if (req.method === 'GET' && req.url === '/__stub/calls') return json(200, calls)
 
+    // Exa (`NUXT_EXA_BASE_URL` apunta aquí): una fuente válida y un enlace que la interfaz debe descartar.
+    if (req.method === 'POST' && req.url === '/search') {
+      calls.searches.push(JSON.parse(raw))
+      if (mode.scenario === 'web-falla') return broken()
+      return json(200, {
+        results: [
+          { title: 'Fuente pública', url: 'https://example.org/fuente', highlights: ['Dato público'] },
+          { title: 'Enlace inseguro', url: 'javascript:alert(1)', highlights: [] },
+        ],
+      })
+    }
+
     if (req.method === 'POST' && req.url?.startsWith('/chat/completions')) {
       const body = raw ? JSON.parse(raw) as ChatBody : null
       const { match } = mode
@@ -320,8 +336,10 @@ export async function startAiStub(): Promise<{ url: string, close: () => Promise
         const n = calls.assistant.length
         const deltas: Record<string, unknown>[] = []
         let finish = 'stop'
-        if (has('consulta') && call.toolResults === 0) {
-          deltas.push({ role: 'assistant', tool_calls: [{ index: 0, id: `call_${n}`, type: 'function', function: { name: 'consultarCalendario', arguments: '{}' } }] })
+        const web = has('web') || has('web-falla')
+        if ((web || has('consulta')) && call.roles.at(-1) === 'user') {
+          const name = web ? 'buscarEnWeb' : 'consultarCalendario'
+          deltas.push({ role: 'assistant', tool_calls: [{ index: 0, id: `call_${n}`, type: 'function', function: { name, arguments: '{}' } }] })
           finish = 'tool_calls'
         }
         else {

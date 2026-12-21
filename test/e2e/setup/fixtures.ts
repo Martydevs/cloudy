@@ -290,6 +290,8 @@ export const prayerCalls = async () => (await stubCalls()).prayer
 export const transcriptCalls = async () => (await stubCalls()).transcript
 /** Llamadas del chat del asistente que recibió el stub, en orden (preset, herramientas, roles, si hubo fugas). */
 export const assistantCalls = async () => (await stubCalls()).assistant
+/** Cuerpos de las búsquedas web (Exa, `POST /search`) que recibió el stub, en orden. */
+export const searchCalls = async () => (await stubCalls()).searches
 /** Máximo de lecturas que el stub atendió a la vez desde el último `resetStub()`. */
 export const transcriptPeak = async () => (await stubCalls()).transcriptPeak
 /**

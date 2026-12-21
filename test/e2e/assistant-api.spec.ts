@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { createPage, setup } from '@nuxt/test-utils/e2e'
 import type { Page } from 'playwright-core'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { assistantCalls, E2E_URL, profileUserId, resetStub, setStubMode, signedInAs, testSql } from './setup/fixtures'
+import { assistantCalls, E2E_URL, profileUserId, resetStub, searchCalls, setStubMode, signedInAs, testSql } from './setup/fixtures'
 import type { Credentials } from './setup/fixtures'
 
 await setup({ host: E2E_URL, browser: true })
@@ -17,10 +17,10 @@ let other: Page
 let admin: Page
 let editorCreds: Credentials
 
-interface StoredThread { id: string, title: string, messages: { id: string, role: string, parts: { type: string, text?: string }[], rating: string | null }[] }
+interface StoredThread { id: string, title: string, messages: { id: string, role: string, webSearch: boolean, parts: { type: string, text?: string }[], rating: string | null }[] }
 
 /** Envía un mensaje y devuelve el estado y el cuerpo transmitido completo (texto SSE). */
-async function send(page: Page, body: { threadId: string, messageId: string, text: string }) {
+async function send(page: Page, body: { threadId: string, messageId: string, text: string, webSearch?: boolean }) {
   const response = await page.request.post(`${E2E_URL}/api/asistente/chat`, { data: body })
   return { status: response.status(), text: await response.text() }
 }
@@ -108,13 +108,52 @@ describe('chat del asistente (API)', () => {
     expect(stored.messages.filter(m => m.role === 'user')).toHaveLength(1)
   })
 
+  it('solo busca el mensaje autorizado; el historial web no habilita el siguiente', async () => {
+    const threadId = randomUUID()
+    const ask = (text: string, webSearch?: boolean) => send(editor, { threadId, messageId: randomUUID(), text, webSearch })
+    await setStubMode({ assistantText: 'PRIVADO_ASISTENTE', assistantDelayMs: 0 })
+    await ask('PRIVADO_PERSONA', true)
+    expect(await searchCalls()).toEqual([])
+    const text = '¿Qué clima hará mañana?\nEn Monterrey.'
+    await setStubMode({ scenario: 'web', assistantDelayMs: 0 })
+    const result = await ask(text, true)
+    expect(result.text).toContain('Fuente pública')
+    expect(result.text).not.toContain('javascript:')
+    const stored = await storedThread(editor, threadId, 4)
+    expect(stored.messages[2]!.webSearch).toBe(true)
+    expect(stored.messages[3]!.parts).toContainEqual(expect.objectContaining({ type: 'tool-buscarEnWeb', state: 'output-available' }))
+    for (const flag of [false, undefined]) {
+      const off = await ask('Sin permiso', flag)
+      expect(off.text).toContain('Esa consulta no está disponible.')
+      const last = (await assistantCalls()).at(-1)!
+      expect(last.tools).not.toContain('buscarEnWeb')
+      expect(last.toolContent).toContain('Dato público')
+    }
+    expect(await searchCalls()).toEqual([{
+      query: text, type: 'auto', objective: 'Find reliable sources that answer the user’s current question.', contents: { highlights: true },
+    }])
+  })
+
+  it.each([true, false])('al reintentar gana el permiso guardado %s aunque cambien el texto y el permiso', async (webSearch) => {
+    const original = { threadId: randomUUID(), messageId: randomUUID(), text: 'Pregunta original', webSearch }
+    await setStubMode({ scenario: 'asistente-falla', assistantDelayMs: 0 })
+    await send(editor, original)
+    await storedThread(editor, original.threadId, 1)
+    await setStubMode({ scenario: 'web', assistantDelayMs: 0 })
+    await send(editor, { ...original, webSearch: !webSearch, text: 'Texto cambiado' })
+    const stored = await storedThread(editor, original.threadId, 2)
+    expect(stored.messages[0]).toMatchObject({ id: original.messageId, webSearch })
+    expect(await searchCalls()).toEqual(webSearch ? [expect.objectContaining({ query: original.text })] : [])
+  })
+
   it('pasado el límite de 60 por hora responde 429 sin llamar al modelo', async () => {
     const userId = await profileUserId(editorCreds.email)
     const window = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000)
     await sql`INSERT INTO rate_limits (key, window_start, count) VALUES (${`assistant:${userId}`}, ${window.toISOString()}, 60)
       ON CONFLICT (key, window_start) DO UPDATE SET count = 60`
     try {
-      const result = await send(editor, { threadId: randomUUID(), messageId: randomUUID(), text: 'Uno más' })
+      const result = await send(editor, { threadId: randomUUID(), messageId: randomUUID(), text: 'Uno más', webSearch: true })
+      expect(await searchCalls()).toEqual([])
       expect(result.status).toBe(429)
       expect(await assistantCalls()).toEqual([])
     }

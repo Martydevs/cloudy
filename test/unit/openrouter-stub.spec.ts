@@ -210,7 +210,7 @@ describe('lo demás', () => {
     ['sin modelo', { messages: [] }],
   ])('%s → 400 y no se registra', async (_, body) => {
     expect((await post('/chat/completions', body)).status).toBe(400)
-    expect(await calls()).toEqual({ prayer: [], transcript: [], transcriptPeak: 0, assistant: [] })
+    expect(await calls()).toEqual({ prayer: [], transcript: [], transcriptPeak: 0, assistant: [], searches: [] })
   })
 
   it('una ruta desconocida → 404', async () => {
@@ -220,8 +220,10 @@ describe('lo demás', () => {
   it('reset vuelve al modo por defecto y vacía las llamadas', async () => {
     await setMode({ scenario: 'lectura-falla' })
     await read()
+    await post('/search', { query: 'Pregunta' })
+    expect((await calls()).searches).toEqual([{ query: 'Pregunta' }])
     await post('/__stub/reset', {})
-    expect(await calls()).toEqual({ prayer: [], transcript: [], transcriptPeak: 0, assistant: [] })
+    expect(await calls()).toEqual({ prayer: [], transcript: [], transcriptPeak: 0, assistant: [], searches: [] })
     expect((await read()).status).toBe(200)
     expect(await (await setMode({})).json()).toEqual({ prayerDelayMs: 4000, transcriptDelayMs: 0, transcriptText: null, scenario: null, match: null, assistantDelayMs: 40, assistantText: null })
   })
