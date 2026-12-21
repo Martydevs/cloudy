@@ -3,18 +3,21 @@
   "mcpServers": {
     "Neon": {
       "type": "http",
-      "url": "https://mcp.neon.tech/mcp"
+      "url": "https://mcp.neon.tech/mcp",
+      "enabled": false
     },
     "regle": {
       "command": "npx",
       "args": [
         "-y",
         "@regle/mcp-server"
-      ]
+      ],
+      "enabled": false
     },
     "vibe-annotations": {
       "type": "http",
-      "url": "http://127.0.0.1:3846/mcp"
+      "url": "http://127.0.0.1:3846/mcp",
+      "enabled": false
     },
     "prompt-kit": {
       "command": "npx",
@@ -25,7 +28,8 @@
       ],
       "env": {
         "REGISTRY_URL": "https://www.prompt-kit.com/c/registry.json"
-      }
+      },
+      "enabled": false
     }
   }
 }
