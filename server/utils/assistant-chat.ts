@@ -11,7 +11,7 @@ import { resolveAssistantChatModel, streamAssistantReply } from '#server/ai'
 import { ASSISTANT_MESSAGES, ASSISTANT_RATE_LIMIT } from '#shared/constants/assistant'
 import type { AssistantMessagePart } from '#shared/types/api'
 import { createAssistantLookups } from './assistant-lookups'
-import { beginAssistantTurn, releaseAssistantTurn, saveAssistantReply } from './assistant-threads'
+import { beginAssistantTurn, releaseAssistantTurn, requiresAssistantSearch, saveAssistantReply } from './assistant-threads'
 import { runInBackground } from './background'
 import { hitRateLimit } from './rate-limit'
 import type { ProfileRow } from './session'
@@ -29,6 +29,7 @@ export interface AssistantSendInput {
   threadId: string
   messageId: string
   text: string
+  webSearch: boolean
 }
 
 /** Qué hacer con lo que llegó: se guarda una respuesta completa o detenida que tenga algo; un fallo no deja nada. */
@@ -62,7 +63,7 @@ export async function finishAssistantTurn(
   }
   catch {
     saveFailed = true
-    await releaseAssistantTurn(ids.userId, ids.threadId).catch(() => {})
+    await releaseAssistantTurn(ids.userId, ids.threadId).catch(() => { })
   }
   const logged = saveFailed ? { ...end, status: 'failed' as const, error: 'save_failed' } : end
   const log = logged.status === 'failed' ? console.warn : console.info
@@ -71,7 +72,8 @@ export async function finishAssistantTurn(
 
 /** Un envío: valida el estado del servicio y el límite, toma el turno y transmite la respuesta. */
 export async function replyInAssistantThread(event: H3Event, profile: Pick<ProfileRow, 'userId'>, input: AssistantSendInput): Promise<Response> {
-  const model = resolveAssistantChatModel(useRuntimeConfig())
+  const config = useRuntimeConfig()
+  const model = resolveAssistantChatModel(config)
   if (!model) {
     console.error('[assistant] not_configured')
     throw assistantNotConfigured()
@@ -86,8 +88,21 @@ export async function replyInAssistantThread(event: H3Event, profile: Pick<Profi
   // Y si se cerró todavía antes (mientras se validaba la sesión), ese evento ya pasó: se mira el estado.
   if (res && !res.writableFinished && (res.destroyed || res.socket?.destroyed)) controller.abort()
 
+  const turn = { userId: profile.userId, ...input }
+  const key = config.exaApikey?.trim()
+  const unavailable = () => createError({
+    statusCode: 503, statusMessage: 'Service Unavailable', message: ASSISTANT_MESSAGES.webNotConfigured,
+    data: { code: 'web_search_not_configured' },
+  })
+  if (!key && await requiresAssistantSearch(turn)) throw unavailable()
   await hitRateLimit(event, `assistant:${profile.userId}`, ASSISTANT_RATE_LIMIT)
-  const history = await beginAssistantTurn({ userId: profile.userId, ...input })
+  const history = await beginAssistantTurn(turn)
+  // Un INSERT concurrente pudo ganar. El permiso y el texto siempre salen de la misma fila guardada.
+  const last = history.at(-1)!
+  if (last.webSearch && !key) {
+    await releaseAssistantTurn(profile.userId, input.threadId)
+    throw unavailable()
+  }
   if (controller.signal.aborted) {
     // Quien envió ya se fue: no se llama al modelo. Su mensaje queda guardado sin respuesta (la página ofrece reintentar).
     await releaseAssistantTurn(profile.userId, input.threadId)
@@ -102,6 +117,7 @@ export async function replyInAssistantThread(event: H3Event, profile: Pick<Profi
       model,
       history,
       lookups: createAssistantLookups(profile),
+      web: last.webSearch && key ? { key, baseURL: config.exaBaseUrl || undefined, text: last.parts[0]!.text as string } : undefined,
       responseMessageId: ids.responseMessageId,
       abortSignal: controller.signal,
       // Se espera a guardar antes de cerrar el flujo: cuando el navegador ve la respuesta terminada, ya se puede valorar

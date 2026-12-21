@@ -16,7 +16,7 @@ import { ASSISTANT_THREADS_PAGE } from '../../shared/constants/assistant'
 import { expectStatus, installNitro, sqlText, UUID, UUID2 } from './helpers/nitro'
 
 const MSG = 'c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f'
-const turn = { userId: 'u1', threadId: UUID, messageId: MSG, text: '¿Quién está asignado el domingo?' }
+const turn = { userId: 'u1', threadId: UUID, messageId: MSG, text: '¿Quién está asignado el domingo?', webSearch: false }
 const at = new Date('2026-12-01T10:00:00.000Z')
 
 afterEach(() => {
@@ -100,10 +100,10 @@ describe('beginAssistantTurn', () => {
     expect(fake.calls.filter(c => c.method === 'set').at(-1)!.args[0]).toEqual({ replyStartedAt: null })
   })
 
-  it('un reintento del mismo mensaje no lo duplica: el historial lo trae una vez', async () => {
-    const history = [{ id: MSG, role: 'user', parts: [{ type: 'text', text: turn.text }] }]
+  it.each([true, false])('al reintentar solo cuenta el texto y permiso guardado (%s)', async (webSearch) => {
+    const history = [{ id: MSG, role: 'user', webSearch, parts: [{ type: 'text', text: turn.text }] }]
     installNitro([[], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history])
-    expect((await beginAssistantTurn(turn)).map(m => m.id)).toEqual([MSG])
+    expect(await beginAssistantTurn({ ...turn, text: 'Otro texto', webSearch: !webSearch })).toEqual(history)
   })
 })
 
@@ -142,12 +142,13 @@ describe('lectura', () => {
     const fake = installNitro([
       [{ id: UUID, title: 'Hola', createdAt: at, lastMessageAt: at, replying: false }],
       [
-        { id: MSG, role: 'user', parts: [{ type: 'text', text: 'Hola' }], createdAt: at, rating: null },
+        { id: MSG, role: 'user', webSearch: true, parts: [{ type: 'text', text: 'Hola' }], createdAt: at, rating: null },
         { id: UUID2, role: 'assistant', parts: [{ type: 'text', text: '¡Hola!' }], createdAt: at, rating: 'up' },
       ],
     ])
     const thread = await getAssistantThread('u1', UUID)
     expect(thread).toMatchObject({ id: UUID, title: 'Hola', replying: false })
+    expect(thread!.messages[0]!.webSearch).toBe(true)
     expect(thread!.messages.map(m => [m.role, m.rating])).toEqual([['user', null], ['assistant', 'up']])
     // Ambas lecturas filtran por dueño (la de mensajes por el join con el chat propio).
     const joins = fake.calls.filter(c => c.method === 'innerJoin' || c.method === 'leftJoin').map(c => sqlText(c.args[1]))

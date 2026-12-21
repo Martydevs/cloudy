@@ -13,7 +13,8 @@ import type { LanguageModel, UIMessage, UIMessageChunk } from 'ai'
 import { convertToModelMessages, createUIMessageStreamResponse, isStepCount, LoadAPIKeyError, RetryError, streamText, toUIMessageStream } from 'ai'
 import { ASSISTANT_MAX_LOOKUPS, ASSISTANT_MESSAGES } from '#shared/constants/assistant'
 import type { AssistantLookups } from './tools'
-import { buildAssistantTools } from './tools'
+import { buildAssistantTools, webSchema } from './tools'
+import type { WebSearch } from './web-search'
 
 /** Tope de toda la respuesta, dentro de los 120 s de la función. */
 const HARD_CAP_MS = 110_000
@@ -40,6 +41,7 @@ export interface StreamAssistantReplyOptions {
   /** El historial guardado (partes de `UIMessage`), en orden, terminando en el mensaje de la persona. */
   history: { id: string, role: 'user' | 'assistant', parts: readonly object[] }[]
   lookups: AssistantLookups
+  web?: WebSearch
   /** Id (uuid) del mensaje de respuesta: el mismo con el que se guarda. */
   responseMessageId: string
   /** Se aborta cuando la persona pulsa «Detener» (el cliente cierra la conexión). */
@@ -97,9 +99,11 @@ export function hasReplyContent(parts: UIMessage['parts']): boolean {
 }
 
 export async function streamAssistantReply(options: StreamAssistantReplyOptions): Promise<Response> {
-  const tools = buildAssistantTools(options.lookups)
+  const tools = buildAssistantTools(options.lookups, ASSISTANT_MAX_LOOKUPS, options.web)
   const history = options.history as UIMessage[]
-  const messages = await convertToModelMessages(history, { tools, ignoreIncompleteToolCalls: true })
+  const messages = await convertToModelMessages(history, {
+    tools: { ...tools, buscarEnWeb: webSchema }, ignoreIncompleteToolCalls: true,
+  })
   const cap = AbortSignal.timeout(options.capMs ?? HARD_CAP_MS)
   const signal = options.abortSignal ? AbortSignal.any([options.abortSignal, cap]) : cap
   /** La persona pulsó «Detener» (o se fue). Cualquier otro corte es un tiempo agotado. */
@@ -117,10 +121,10 @@ export async function streamAssistantReply(options: StreamAssistantReplyOptions)
     timeout: { stepMs: STEP_TIMEOUT_MS },
     abortSignal: signal,
     // El error se informa una vez, en el flujo de UI (abajo); aquí solo se evita el registro por defecto con el detalle.
-    onError: () => {},
+    onError: () => { },
   })
   // Sin `await`: mantiene viva la llamada aunque el cliente deje de leer, así `onEnd` siempre llega.
-  void result.consumeStream({ onError: () => {} })
+  void result.consumeStream({ onError: () => { } })
 
   const stream = toUIMessageStream({
     stream: result.stream,

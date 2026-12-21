@@ -17,6 +17,8 @@ export const ASSISTANT_THREADS_PAGE = 30
 export const ASSISTANT_REPLY_SLOT_SECONDS = 130
 /** Consultas a Cloudy por respuesta; el paso siguiente debe contestar con lo que tiene. */
 export const ASSISTANT_MAX_LOOKUPS = 5
+/** Nombre de la herramienta de búsqueda web (Exa): la única cuyo resultado trae fuentes externas en vez de `pagina`. */
+export const ASSISTANT_WEB_SEARCH_TOOL = 'buscarEnWeb'
 
 export type AssistantRatingValue = 'up' | 'down'
 export const ASSISTANT_RATINGS = ['up', 'down'] as const satisfies readonly AssistantRatingValue[]
@@ -39,6 +41,8 @@ export const ASSISTANT_MESSAGES = {
   chatFull: `Este chat llegó a ${ASSISTANT_THREAD_MAX_MESSAGES} mensajes. Empieza un «Nuevo chat» para seguir.`,
   messageConflict: 'No se pudo enviar este mensaje. Recarga la página e inténtalo de nuevo.',
   notConfigured: 'El asistente no está disponible. Avisa a un administrador.',
+  webNotConfigured: 'La búsqueda web no está configurada. Pide ayuda a un administrador.',
+  webFailed: 'No se pudo consultar la web. Avisa del fallo y no atribuyas información a la búsqueda.',
   replyFailed: 'El asistente no pudo responder. Inténtalo de nuevo.',
   /** Se muestra en la fila de una consulta que el AI SDK rechazó (herramienta desconocida o datos de entrada no válidos). */
   lookupRejected: 'Esa consulta no está disponible.',

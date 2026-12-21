@@ -3,5 +3,5 @@ import type { AssistantStatus } from '#shared/types/api'
 
 export default defineEventHandler((event): AssistantStatus => {
   requireRole(event, 'editor')
-  return { available: assistantAvailable() }
+  return { available: assistantAvailable(), webSearchAvailable: Boolean(useRuntimeConfig().exaApikey?.trim()) }
 })

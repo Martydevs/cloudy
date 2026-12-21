@@ -162,6 +162,13 @@
       "when": 1797445450500,
       "tag": "0022_assistant_chat",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797780368903,
+      "tag": "0023_assistant_web_search",
+      "breakpoints": true
     }
   ]
 }

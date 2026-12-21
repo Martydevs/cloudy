@@ -1,6 +1,19 @@
 // Validadores y reglas puras del asistente (`/asistente`). Cliente y servidor usan las mismas; el servidor es la autoridad.
 import { ASSISTANT_MESSAGE_MAX, ASSISTANT_RATINGS, ASSISTANT_TITLE_MAX } from '../constants/assistant'
 import { maxMessage, object, oneOf, optional, str, uuid } from './core'
+import type { Field } from './core'
+
+// El consentimiento no admite las conversiones de bool() ni los nulos de optional().
+const webSearch: Field<boolean> = (input = false) => typeof input === 'boolean'
+  ? { ok: true, value: input }
+  : { ok: false, error: 'La búsqueda web debe ser verdadera o falsa' }
+
+/** Las fuentes externas se validan tanto al recibirlas como al pintar un chat guardado. */
+export function assistantSourceUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^https:\/\/[^/\\\s]/i.test(value) || /[\s\\]/.test(value) || !URL.canParse(value)) return null
+  const url = new URL(value)
+  return url.username || url.password ? null : url.href
+}
 
 /** Texto de un mensaje: sin espacios en los bordes, 1–4 000 caracteres. */
 export const assistantMessageText = str({ max: ASSISTANT_MESSAGE_MAX })
@@ -10,12 +23,13 @@ export const ASSISTANT_MESSAGE_TOO_LONG = maxMessage(ASSISTANT_MESSAGE_MAX)
 
 /**
  * Lo único que manda el navegador por envío: el chat (id generado al enviar el primero), el id del mensaje (así un
- * «Reintentar» nunca lo duplica) y su texto. El historial lo lee el servidor.
+ * «Reintentar» nunca lo duplica), su texto y el permiso de búsqueda. El historial lo lee el servidor.
  */
 export const assistantChatInput = object({
   threadId: uuid(),
   messageId: uuid(),
   text: assistantMessageText,
+  webSearch,
 })
 
 export const assistantRatingInput = object({

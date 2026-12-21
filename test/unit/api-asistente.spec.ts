@@ -18,9 +18,9 @@ const model = { modelId: '@preset/cloudy-assistant' }
 beforeEach(() => {
   ai.resolveAssistantChatModel.mockReset().mockReturnValue(model)
   ai.streamAssistantReply.mockReset().mockResolvedValue(new Response('stream'))
-  vi.spyOn(console, 'error').mockImplementation(() => {})
-  vi.spyOn(console, 'warn').mockImplementation(() => {})
-  vi.spyOn(console, 'info').mockImplementation(() => {})
+  vi.spyOn(console, 'error').mockImplementation(() => { })
+  vi.spyOn(console, 'warn').mockImplementation(() => { })
+  vi.spyOn(console, 'info').mockImplementation(() => { })
 })
 
 afterEach(() => {
@@ -45,6 +45,45 @@ describe('POST /api/asistente/chat', () => {
     expect(ai.streamAssistantReply).not.toHaveBeenCalled()
   })
 
+  it.each(['true', null, 1])('rechaza webSearch=%j antes de consultar o escribir', async (webSearch) => {
+    const fake = installNitro()
+    await expectStatus(send({ ...body, webSearch }), 422)
+    expect(fake.calls).toEqual([])
+    expect(ai.streamAssistantReply).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('sin clave de Exa rechaza antes de escribir (nuevo: %s)', async (fresh) => {
+    const fake = installNitro([fresh ? [] : [{ webSearch: true }]])
+    const failure = await expectStatus(send({ ...body, webSearch: fresh }), 503)
+    expect(failure.data).toEqual({ code: 'web_search_not_configured' })
+    expect(fake.calls.filter(c => ['insert', 'update', 'execute'].includes(c.method))).toEqual([])
+    expect(ai.streamAssistantReply).not.toHaveBeenCalled()
+  })
+
+  it('sin clave permite repetir un mensaje guardado sin permiso pese al cuerpo manipulado', async () => {
+    const history = [{ id: MSG, role: 'user', webSearch: false, parts: [{ type: 'text', text: 'Original' }] }]
+    installNitro([[{ webSearch: false }], [{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history])
+    await send({ ...body, webSearch: true })
+    expect(ai.streamAssistantReply.mock.calls[0]![0].web).toBeUndefined()
+  })
+
+  it('al ganar otro envío el mismo id, solo se busca el texto que quedó guardado', async () => {
+    const history = [{ id: MSG, role: 'user', webSearch: true, parts: [{ type: 'text', text: 'Original' }] }]
+    installNitro([[{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history], {
+      useRuntimeConfig: () => ({ exaApikey: 'prueba' }),
+    })
+    await send({ ...body, webSearch: false })
+    expect(ai.streamAssistantReply.mock.calls[0]![0].web).toEqual({ key: 'prueba', text: 'Original', baseURL: undefined })
+  })
+
+  it('sin clave, un conflicto concurrente con permiso libera el turno sin enviar al modelo', async () => {
+    const history = [{ id: MSG, role: 'user', webSearch: true, parts: [{ type: 'text', text: 'Original' }] }]
+    const fake = installNitro([[], [{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history, []])
+    expect((await expectStatus(send(), 503)).data).toEqual({ code: 'web_search_not_configured' })
+    expect(fake.calls.filter(c => c.method === 'set').at(-1)!.args[0]).toEqual({ replyStartedAt: null })
+    expect(ai.streamAssistantReply).not.toHaveBeenCalled()
+  })
+
   it('sin clave responde 503 not_configured sin contar el límite ni llamar a nadie', async () => {
     ai.resolveAssistantChatModel.mockReturnValue(null)
     const fake = installNitro()
@@ -55,7 +94,7 @@ describe('POST /api/asistente/chat', () => {
   })
 
   it('pasado el límite (61.º mensaje de la hora) responde 429 sin guardar nada ni llamar al modelo', async () => {
-    const fake = installNitro([[{ count: 61 }]])
+    const fake = installNitro([[], [{ count: 61 }]])
     const error = await expectStatus(Promise.resolve().then(() => send()), 429)
     expect((error.data as { retryAfter: number }).retryAfter).toBeGreaterThan(0)
     expect(fake.calls.find(c => c.method === 'values')!.args[0]).toMatchObject({ key: 'assistant:u1' })
@@ -64,20 +103,20 @@ describe('POST /api/asistente/chat', () => {
   })
 
   it('con una respuesta en curso responde 409 reply_in_progress sin llamar al modelo', async () => {
-    installNitro([[{ count: 1 }], [], [], [{ mine: true }]])
+    installNitro([[], [{ count: 1 }], [], [], [{ mine: true }]])
     const error = await expectStatus(Promise.resolve().then(() => send()), 409)
     expect(error.data).toEqual({ code: 'reply_in_progress' })
     expect(ai.streamAssistantReply).not.toHaveBeenCalled()
   })
 
   it('un chat ajeno responde 404, igual que uno inexistente', async () => {
-    installNitro([[{ count: 1 }], [], [], [{ mine: false }]])
+    installNitro([[], [{ count: 1 }], [], [], [{ mine: false }]])
     expect((await expectStatus(Promise.resolve().then(() => send()), 404)).data).toEqual({ code: 'thread_not_found' })
   })
 
   it('transmite la respuesta con el historial guardado y las consultas de quien pregunta', async () => {
     const history = [{ id: MSG, role: 'user', parts: [{ type: 'text', text: 'Hola' }] }]
-    installNitro([[{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history])
+    installNitro([[], [{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history])
     const response = await send() as Response
     expect(await response.text()).toBe('stream')
     const options = ai.streamAssistantReply.mock.calls[0]![0]
@@ -93,7 +132,7 @@ describe('POST /api/asistente/chat', () => {
   // Regresión: el cierre de la conexión se escuchaba después de las consultas a la base; un «Detener» temprano no se veía.
   it('si quien envió se fue antes de empezar, no llama al modelo y libera el turno', async () => {
     const history = [{ id: MSG, role: 'user', parts: [{ type: 'text', text: 'Hola' }] }]
-    const fake = installNitro([[{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history, []])
+    const fake = installNitro([[], [{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history, []])
     const handler = await loadHandler(FILE)
     const event = makeEvent({ body })
     const listeners = event.node.res.listenerCount('close')
@@ -110,7 +149,7 @@ describe('POST /api/asistente/chat', () => {
   // Regresión: el flujo se cerraba antes de guardar; valorar o enviar justo después fallaba (404 / 409).
   it('el flujo no termina hasta que la respuesta está guardada', async () => {
     const history = [{ id: MSG, role: 'user', parts: [{ type: 'text', text: 'Hola' }] }]
-    const fake = installNitro([[{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history, { rows: [] }, []])
+    const fake = installNitro([[], [{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history, { rows: [] }, []])
     await send()
     const { onEnd } = ai.streamAssistantReply.mock.calls[0]![0] as { onEnd: (end: AssistantReplyEnd) => Promise<void> }
     const batches = fake.db.batch.mock.calls.length
@@ -123,7 +162,7 @@ describe('POST /api/asistente/chat', () => {
   it('si falla antes de transmitir libera el turno y responde 502 reply_failed', async () => {
     ai.streamAssistantReply.mockRejectedValue(new Error('boom'))
     const history = [{ id: MSG, role: 'user', parts: [] }]
-    const fake = installNitro([[{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history, []])
+    const fake = installNitro([[], [{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history, []])
     expect((await expectStatus(Promise.resolve().then(() => send()), 502)).data).toEqual({ code: 'reply_failed' })
     expect(fake.calls.filter(c => c.method === 'set').at(-1)!.args[0]).toEqual({ replyStartedAt: null })
   })
@@ -177,9 +216,9 @@ describe('GET /api/asistente/estado', () => {
   it('available según haya clave; exige sesión de equipo', async () => {
     installNitro()
     const handler = await loadHandler('api/asistente/estado.get.ts')
-    expect(await handler(makeEvent())).toEqual({ available: true })
+    expect(await handler(makeEvent())).toEqual({ available: true, webSearchAvailable: false })
     ai.resolveAssistantChatModel.mockReturnValue(null)
-    expect(await handler(makeEvent())).toEqual({ available: false })
+    expect(await handler(makeEvent())).toEqual({ available: false, webSearchAvailable: false })
     await expectGuarded(handler)
   })
 })
@@ -224,7 +263,7 @@ describe('chats', () => {
 
 describe('valoraciones', () => {
   it('PUT valida la valoración antes de consultar y guarda la de quien pide', async () => {
-    const setAssistantRating = vi.fn(async () => {})
+    const setAssistantRating = vi.fn(async () => { })
     installNitro([], { setAssistantRating })
     const handler = await loadHandler('api/asistente/mensajes/[id]/valoracion.put.ts')
     await expectStatus(Promise.resolve().then(() => handler(makeEvent({ method: 'PUT', params: { id: UUID }, body: { rating: 'meh' } }))), 422)
@@ -237,7 +276,7 @@ describe('valoraciones', () => {
   })
 
   it('DELETE quita solo la valoración de quien pide', async () => {
-    const clearAssistantRating = vi.fn(async () => {})
+    const clearAssistantRating = vi.fn(async () => { })
     installNitro([], { clearAssistantRating })
     const handler = await loadHandler('api/asistente/mensajes/[id]/valoracion.delete.ts')
     expect(await handler(makeEvent({ method: 'DELETE', params: { id: UUID } }))).toBeNull()

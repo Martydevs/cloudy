@@ -580,6 +580,7 @@ export type AssistantMessagePart = { type: string } & Record<string, unknown>
 export interface AssistantStoredMessage {
   id: string
   role: 'user' | 'assistant'
+  webSearch: boolean
   parts: AssistantMessagePart[]
   createdAt: string
   /** Valoración de quien pide (solo en respuestas del asistente). */
@@ -594,4 +595,4 @@ export interface AssistantThreadDetail extends AssistantThreadSummary {
 }
 
 /** `available: false` = sin clave de OpenRouter: la caja se desactiva con el motivo. */
-export interface AssistantStatus { available: boolean }
+export interface AssistantStatus { available: boolean, webSearchAvailable: boolean }

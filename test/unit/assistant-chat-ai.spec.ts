@@ -1,6 +1,8 @@
 // Capa de IA del chat del asistente (`server/ai/assistant/`) con un `MockLanguageModelV4`: herramientas cerradas, tope de
 // consultas, códigos de error y qué recibe la capa de aplicación al terminar. Sin red ni proveedor real.
 import { APICallError } from 'ai'
+import Exa from 'exa-js'
+import type { StreamAssistantReplyOptions } from '../../server/ai/assistant/chat'
 import { MockLanguageModelV4 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AssistantReplyEnd } from '../../server/ai/assistant/chat'
@@ -60,11 +62,13 @@ function fakeLookups(): AssistantLookups & { calls: string[] } {
 
 const history = [{ id: 'u-1', role: 'user' as const, parts: [{ type: 'text', text: '¿Quién va el domingo?' }] }]
 
-async function run(model: MockLanguageModelV4, options: { lookups?: AssistantLookups, abortSignal?: AbortSignal } = {}) {
+async function run(model: MockLanguageModelV4, options: Partial<Pick<StreamAssistantReplyOptions, 'lookups' | 'abortSignal' | 'history' | 'web' | 'capMs'>> = {}) {
   const ends: AssistantReplyEnd[] = []
   const response = await streamAssistantReply({
     model,
-    history,
+    history: options.history ?? history,
+    web: options.web,
+    capMs: options.capMs,
     lookups: options.lookups ?? fakeLookups(),
     responseMessageId: 'r-1',
     abortSignal: options.abortSignal,
@@ -79,7 +83,7 @@ const apiError = (statusCode: number) =>
   new APICallError({ message: 'x', url: 'https://api.test', requestBodyValues: {}, statusCode, isRetryable: false })
 
 beforeEach(() => {
-  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(console, 'error').mockImplementation(() => { })
 })
 
 afterEach(() => {
@@ -93,6 +97,99 @@ describe('resolveAssistantChatModel', () => {
     expect(model).not.toBeNull()
     expect((model as { modelId: string }).modelId).toBe(OPENROUTER_ASSISTANT_CHAT_MODEL)
     expect(OPENROUTER_ASSISTANT_CHAT_MODEL).toBe('@preset/cloudy-assistant')
+  })
+})
+
+describe('búsqueda web por mensaje', () => {
+  const web = { key: 'clave-privada', text: '¿Qué clima hará mañana?' }
+  const result = { results: [{ url: 'https://example.org', title: 'Datos', highlights: ['Sol'] }] }
+  const spy = () => vi.spyOn(Exa.prototype, 'search').mockResolvedValue(result as never)
+
+  it('la consulta exacta no lleva nombres de Cloudy, historial ni resultados del mismo turno', async () => {
+    const search = spy()
+    const logs = [console.error, vi.spyOn(console, 'warn'), vi.spyOn(console, 'info')]
+    const lookups = fakeLookups()
+    lookups.consultarCalendario = async () => ({ dias: ['PRIVADO_CLOUDY'] })
+    const model = modelOf(call('consultarCalendario', {}, 'a'), call('buscarEnWeb', {}, 'b'), text('Sol.'))
+    const { end } = await run(model, {
+      web, lookups, history: [
+        ...history, { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'PRIVADO_ASISTENTE' }] },
+        { id: 'u2', role: 'user', parts: [{ type: 'text', text: web.text }] },
+      ]
+    })
+    expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).toContain('PRIVADO_CLOUDY')
+    expect(search).toHaveBeenCalledExactlyOnceWith(web.text, {
+      type: 'auto', objective: 'Find reliable sources that answer the user’s current question.', contents: { highlights: true },
+    }, { signal: expect.any(AbortSignal), timeout: 15000 })
+    expect(end.parts).toContainEqual(expect.objectContaining({ type: 'tool-buscarEnWeb', state: 'output-available' }))
+    expect(JSON.stringify(logs.map(log => vi.mocked(log).mock.calls))).not.toMatch(/PRIVADO|clima|clave-privada|example\\.org/)
+  })
+
+  it.each([{ query: 'otro' }, { objective: 'otro' }])('rechaza argumentos del modelo %j', async (input) => {
+    const search = spy()
+    const { end } = await run(modelOf(call('buscarEnWeb', input), text('Sin consulta.')), { web })
+    expect(search).not.toHaveBeenCalled()
+    expect(end.parts).toContainEqual(expect.objectContaining({ state: 'output-error' }))
+  })
+
+  it('limita por bytes incluso con texto multibyte y descarta las URL inseguras o demasiado largas', async () => {
+    spy().mockResolvedValue({
+      results: [
+        { url: 'javascript:alert(1)' },
+        { url: `https://example.org/${'x'.repeat(1024)}` },
+        { url: 'https://fuente.test/' },
+        ...Array.from({ length: 30 }, (_, n) => ({
+          url: `https://example.org/${n}`, title: 'Fuente', highlights: ['界'.repeat(500), '界'.repeat(500)],
+        })),
+      ]
+    } as never)
+    const { end } = await run(modelOf(call('buscarEnWeb', {}), text('Datos.')), { web })
+    const part = end.parts.find(p => p.type === 'tool-buscarEnWeb') as { output: { sources: { title: string }[] } }
+    expect(part.output.sources[0]).toEqual({ url: 'https://fuente.test/', title: 'fuente.test', highlights: [] })
+    expect(part.output.sources[1]!.title).toBe('Fuente')
+    expect(Buffer.byteLength(JSON.stringify(part.output))).toBeLessThanOrEqual(6000)
+  })
+
+  it('no entrega al modelo más de veinte fuentes aunque sean cortas', async () => {
+    spy().mockResolvedValue({ results: Array.from({ length: 25 }, (_, n) => ({ url: `https://fuente.test/${n}` })) } as never)
+    const { end } = await run(modelOf(call('buscarEnWeb', {}), text('Datos.')), { web })
+    const part = end.parts.find(p => p.type === 'tool-buscarEnWeb') as { output: { sources: unknown[] } }
+    expect(part.output.sources).toHaveLength(20)
+  })
+
+  it('autorizar no implica buscar ni mostrar fuentes', async () => {
+    const search = spy()
+    const { end } = await run(modelOf(text('Hola.')), { web })
+    expect(end.tools).toBe(0)
+    expect(search).not.toHaveBeenCalled()
+  })
+
+  it('cuenta juntas las consultas y los fallos en un paso, sin exponer el error externo', async () => {
+    const search = spy().mockRejectedValue(new Error('PRIVADO_EXA'))
+    const lookups = fakeLookups()
+    const many = [
+      { type: 'stream-start', warnings: [] },
+      ...Array.from({ length: 7 }, (_, i) => call(i % 2 ? 'buscarSonidos' : 'buscarEnWeb', {}, `c${i}`)[1]!),
+      finish('tool-calls'),
+    ]
+    const { body, end } = await run(modelOf(many, text('No pude consultar la web.')), { web, lookups })
+    expect(search).toHaveBeenCalledTimes(3)
+    expect(lookups.calls).toHaveLength(2)
+    expect(end.parts.filter(p => 'errorText' in p && p.errorText === ASSISTANT_MESSAGES.lookupLimit)).toHaveLength(2)
+    expect(end.status).toBe('completed')
+    expect(body).toContain(ASSISTANT_MESSAGES.webFailed)
+    expect(body).not.toMatch(/PRIVADO_EXA|"sources"/)
+  })
+
+  it('el plazo del turno cancela también la búsqueda', async () => {
+    const search = spy().mockImplementation(async (_, __, request) => {
+      const { promise, reject } = Promise.withResolvers<never>()
+      request!.signal!.addEventListener('abort', () => reject(request!.signal!.reason), { once: true })
+      return promise
+    })
+    const { end } = await run(modelOf(call('buscarEnWeb', {}), text('Sin datos.')), { web, capMs: 100 })
+    expect(search.mock.calls[0]![2]!.signal!.aborted).toBe(true)
+    expect(end.status).toBe('failed')
   })
 })
 

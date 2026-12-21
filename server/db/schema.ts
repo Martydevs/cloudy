@@ -3,6 +3,7 @@ import { relations, sql } from 'drizzle-orm'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 import {
   bigint,
+  boolean,
   check,
   date,
   index,
@@ -617,6 +618,7 @@ export const assistantMessages = pgTable('assistant_messages', {
   id: uuid('id').primaryKey(),
   threadId: uuid('thread_id').notNull().references(() => assistantThreads.id, { onDelete: 'cascade' }),
   role: assistantMessageRole('role').notNull(),
+  webSearch: boolean('web_search').notNull().default(false),
   parts: jsonb('parts').notNull(),
   /** Orden dentro del chat, desde 1. */
   seq: integer('seq').notNull(),

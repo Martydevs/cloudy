@@ -93,6 +93,7 @@ export async function getAssistantThread(userId: string, id: string): Promise<As
       id: assistantMessages.id,
       role: assistantMessages.role,
       parts: assistantMessages.parts,
+      webSearch: assistantMessages.webSearch,
       createdAt: assistantMessages.createdAt,
       rating: assistantFeedback.rating,
     })
@@ -112,6 +113,7 @@ export async function getAssistantThread(userId: string, id: string): Promise<As
       id: row.id,
       role: row.role,
       parts: parseParts(row.parts),
+      webSearch: row.webSearch,
       createdAt: toIso(row.createdAt),
       rating: row.role === 'assistant' ? row.rating ?? null : null,
     })),
@@ -125,11 +127,23 @@ export interface AssistantTurnInput {
   threadId: string
   messageId: string
   text: string
+  webSearch: boolean
+}
+
+/** Sin clave, rechazar antes de escribir. En reintentos manda el permiso guardado, no el del cuerpo. */
+export async function requiresAssistantSearch(input: AssistantTurnInput): Promise<boolean> {
+  const [stored] = await useDb().select({ webSearch: assistantMessages.webSearch })
+    .from(assistantMessages)
+    .innerJoin(assistantThreads, and(eq(assistantThreads.id, assistantMessages.threadId), eq(assistantThreads.userId, input.userId)))
+    .where(and(eq(assistantMessages.threadId, input.threadId), eq(assistantMessages.id, input.messageId), eq(assistantMessages.role, 'user')))
+    .limit(1)
+  return stored?.webSearch ?? input.webSearch
 }
 
 export interface AssistantHistoryMessage {
   id: string
   role: 'user' | 'assistant'
+  webSearch: boolean
   parts: AssistantMessagePart[]
 }
 
@@ -166,8 +180,8 @@ export async function beginAssistantTurn(input: AssistantTurnInput): Promise<Ass
   const parts: AssistantMessagePart[] = [{ type: 'text', text }]
   const [, , history] = await db.batch([
     db.execute(sql`
-      INSERT INTO assistant_messages (id, thread_id, role, parts, seq)
-      SELECT ${messageId}::uuid, ${threadId}::uuid, 'user', ${JSON.stringify(parts)}::jsonb, coalesce(max(m.seq), 0) + 1
+      INSERT INTO assistant_messages (id, thread_id, role, parts, web_search, seq)
+      SELECT ${messageId}::uuid, ${threadId}::uuid, 'user', ${JSON.stringify(parts)}::jsonb, ${input.webSearch}, coalesce(max(m.seq), 0) + 1
       FROM assistant_messages m
       WHERE m.thread_id = ${threadId}::uuid
       HAVING count(*) <= ${ASSISTANT_THREAD_MAX_MESSAGES - 2}
@@ -177,25 +191,30 @@ export async function beginAssistantTurn(input: AssistantTurnInput): Promise<Ass
     db.update(assistantThreads)
       .set({ lastMessageAt: sql`now()` })
       .where(and(eq(assistantThreads.id, threadId), eq(assistantThreads.userId, userId))),
-    db.select({ id: assistantMessages.id, role: assistantMessages.role, parts: assistantMessages.parts })
+    db.select({
+      id: assistantMessages.id,
+      role: assistantMessages.role,
+      parts: assistantMessages.parts,
+      webSearch: assistantMessages.webSearch,
+    })
       .from(assistantMessages)
       .innerJoin(assistantThreads, and(eq(assistantThreads.id, assistantMessages.threadId), eq(assistantThreads.userId, userId)))
       .where(eq(assistantMessages.threadId, threadId))
       .orderBy(asc(assistantMessages.seq)),
   ]).catch(async (error: unknown) => {
     // El turno ya está tomado (paso 1): si esto falla no puede quedarse así, o «Reintentar» recibiría 409 durante 130 s.
-    await releaseAssistantTurn(userId, threadId).catch(() => {})
+    await releaseAssistantTurn(userId, threadId).catch(() => { })
     throw error
   })
 
-  const messages = history.map(row => ({ id: row.id, role: row.role, parts: parseParts(row.parts) }))
+  const messages = history.map(row => ({ ...row, parts: parseParts(row.parts) }))
   const index = messages.findIndex(message => message.id === messageId)
   const problem = turnProblem(messages, index)
   if (problem) {
     await releaseAssistantTurn(userId, threadId)
     throw assistantError(problem)
   }
-  return messages.slice(0, index + 1)
+  return messages
 }
 
 /**
@@ -270,7 +289,7 @@ export async function clearAssistantRating(userId: string, messageId: string): P
 /** Borra, en lotes de 500, los chats sin mensajes en 30 días (mensajes y valoraciones por cascada). */
 export async function purgeInactiveAssistantThreads(days: number = ASSISTANT_RETENTION_DAYS): Promise<number> {
   let total = 0
-  for (;;) {
+  for (; ;) {
     const rows = await useDb().delete(assistantThreads)
       .where(sql`${assistantThreads.id} IN (
         SELECT t.id FROM assistant_threads t

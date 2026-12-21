@@ -28,6 +28,15 @@ describe('límites del asistente', () => {
 })
 
 describe('assistantChatInput', () => {
+  it.each(['true', 'false', '1', '', null, 0, 1, {}, []])('rechaza el permiso no booleano %j', (webSearch) => {
+    expect(assistantChatInput({ ...ids, text: 'Hola', webSearch }).ok).toBe(false)
+  })
+
+  it.each([true, false])('conserva el permiso %s', (webSearch) => {
+    const data = { ...ids, text: 'Hola', webSearch }
+    expect(assistantChatInput(data)).toEqual({ ok: true, data })
+  })
+
   it('acepta 4 000 caracteres y rechaza 4 001 nombrando el límite', () => {
     expect(assistantChatInput({ ...ids, text: 'a'.repeat(4000) }).ok).toBe(true)
     const result = assistantChatInput({ ...ids, text: 'a'.repeat(4001) })
@@ -37,7 +46,7 @@ describe('assistantChatInput', () => {
 
   it('rechaza un mensaje en blanco y recorta los bordes', () => {
     expect(assistantChatInput({ ...ids, text: '   ' }).ok).toBe(false)
-    expect(assistantChatInput({ ...ids, text: '  Hola \n' })).toEqual({ ok: true, data: { ...ids, text: 'Hola' } })
+    expect(assistantChatInput({ ...ids, text: '  Hola \n' })).toEqual({ ok: true, data: { ...ids, text: 'Hola', webSearch: false } })
   })
 
   it('exige ids de chat y de mensaje con forma de UUID (y los pasa a minúsculas)', () => {

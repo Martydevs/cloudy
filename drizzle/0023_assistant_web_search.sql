@@ -1,0 +1,1 @@
+ALTER TABLE "assistant_messages" ADD COLUMN "web_search" boolean DEFAULT false NOT NULL;

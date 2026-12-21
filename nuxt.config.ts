@@ -38,6 +38,8 @@ export default defineNuxtConfig({
     // Vacío en producción; los e2e usan `e2e/<runId>/` para aislar sus objetos.
     storageKeyPrefix: '',
     cronSecret: process.env.CRON_SECRET ?? '',
+    exaApikey: '',
+    exaBaseUrl: '',
     rateLimitSalt: '',
     public: {
       siteUrl: '',
@@ -101,6 +103,12 @@ export default defineNuxtConfig({
     'build:manifest'(manifest) {
       for (const chunk of Object.values(manifest)) {
         if (chunk.assets) chunk.assets = chunk.assets.filter(asset => !/(?:^|\/)sunset-\d+\./.test(asset));
+        // El prefetch del SSR adelanta el SDK y Shiki aunque no se usen, y duplica la descarga de Markdown
+        // cuando el hilo se hidrata sin caché. Los import() de Vite los cargan cuando corresponda.
+        if (chunk.dynamicImports) {
+          chunk.dynamicImports = chunk.dynamicImports.filter(id =>
+            !id.endsWith('utils/lazy/assistant-sdk.ts') && !/\/node_modules\/(?:shiki|marked|dompurify)\//.test(id));
+        }
       }
     },
   },
