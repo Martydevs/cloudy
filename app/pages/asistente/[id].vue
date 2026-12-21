@@ -8,6 +8,7 @@
 import type { AssistantStoredMessage, AssistantThreadDetail } from '#shared/types/api'
 import { isUuid } from '#shared/validation/core'
 import { assistantTitle } from '#shared/validation/assistant'
+import type { AssistantDraft } from '~/utils/assistant-chat'
 import { messageText } from '~/utils/assistant-chat'
 
 definePageMeta({ layout: 'assistant', access: 'private', roles: ['editor', 'admin'] })
@@ -22,7 +23,7 @@ const toast = useToast()
 const id = computed(() => String(route.params.id ?? ''))
 const valid = computed(() => isUuid(id.value))
 
-const { available } = useAssistantStatus()
+const { available, webSearchAvailable } = useAssistantStatus()
 const threads = useAssistantThreads()
 const ratings = useAssistantRatings()
 const assistant = useAssistantChat(() => (valid.value ? id.value : null))
@@ -66,14 +67,17 @@ const unrated = computed(() => {
   return assistant.error.value && last?.role === 'assistant' ? [last.id] : []
 })
 
-const draft = ref('')
+const { text: draft, webSearch, restore } = useAssistantDraft()
 const composer = useTemplateRef<{ focus: () => void }>('composer')
-// El texto que no llegó al modelo (límite, chat lleno…) vuelve a la caja, con el foco. Tras pintar (`post`): el primer
-// envío pudo fallar antes de que esta página montara la caja.
-watch(assistant.restored, (text) => {
-  if (text === null) return
-  draft.value = assistant.takeRestored() ?? draft.value
-  void nextTick(() => composer.value?.focus())
+// El envío que no llegó al modelo (límite, chat lleno…) vuelve a la caja con su permiso de búsqueda, y con el foco.
+function giveBack(returned: AssistantDraft) {
+  if (restore(returned)) void nextTick(() => composer.value?.focus())
+}
+// Tras pintar (`post`): el primer envío pudo fallar antes de que esta página montara la caja.
+watch(assistant.restored, (returned) => {
+  if (!returned) return
+  assistant.clearRestored()
+  giveBack(returned)
 }, { immediate: true, flush: 'post' })
 // Se llegó aquí desde el estado limpio con la respuesta en curso: el foco vuelve a la caja (la de `/asistente` ya no existe).
 onMounted(() => {
@@ -87,13 +91,13 @@ onMounted(() => {
   if (live.value) composer.value?.focus()
 })
 
-async function submit(text: string) {
+async function submit(sent: AssistantDraft) {
   try {
-    const started = await assistant.send(id.value, text, stored.value)
-    if (!started) draft.value = text
+    const started = await assistant.send(id.value, sent, stored.value)
+    if (!started) giveBack(sent)
   }
   catch {
-    draft.value = text
+    giveBack(sent)
     toast.show(messages.assistant.sendFailed, 'error')
   }
 }
@@ -147,6 +151,8 @@ async function retry() {
         <AssistantComposer
           ref="composer"
           v-model="draft"
+          v-model:web-search="webSearch"
+          :web-search-available="webSearchAvailable"
           :busy="assistant.busy.value"
           :locked="waiting"
           :disabled="!available"

@@ -87,9 +87,8 @@ vi.mock('@ai-sdk/vue', async () => {
       }
     }
 
-    async sendMessage({ text }: { text: string }) {
-      await Promise.resolve()
-      this.list.value = [...this.list.value, { id: this.init.generateId(), role: 'user', parts: [{ type: 'text', text }] }]
+    async sendMessage(message: FakeChatShape['messages'][number]) {
+      this.list.value = [...this.list.value, message]
       await this.respond('submit-message')
     }
 
@@ -142,8 +141,8 @@ function storedThread(overrides: Partial<AssistantThreadDetail> = {}): Assistant
     createdAt: '2026-12-16T10:00:00.000Z',
     replying: false,
     messages: [
-      { id: 'm1', role: 'user', parts: [{ type: 'text', text: '¿Quién va el domingo?' }], createdAt: '', rating: null },
-      { id: 'm2', role: 'assistant', parts: [{ type: 'text', text: 'Van **Luis** y Marta.' }], createdAt: '', rating: 'up' },
+      { id: 'm1', role: 'user', webSearch: false, parts: [{ type: 'text', text: '¿Quién va el domingo?' }], createdAt: '', rating: null },
+      { id: 'm2', role: 'assistant', webSearch: false, parts: [{ type: 'text', text: 'Van **Luis** y Marta.' }], createdAt: '', rating: 'up' },
     ],
     ...overrides,
   }
@@ -176,6 +175,44 @@ afterEach(() => {
 })
 
 describe('AssistantComposer', () => {
+  it('Herramientas conserva el foco dentro, Escape vuelve al botón y salir cierra sin enfocar la caja', async () => {
+    const page = await mountSuspended(AssistantComposer, { props: { webSearchAvailable: true }, attachTo: document.body })
+    const trigger = button(page, 'Herramientas')!
+    const el = trigger.element as HTMLButtonElement
+    const area = textarea(page)
+    el.focus()
+    await trigger.trigger('keydown', { key: 'Escape' })
+    await trigger.trigger('click')
+    const box = page.get('input[type="checkbox"]')
+    ;(box.element as HTMLInputElement).focus()
+    await box.trigger('pointerdown')
+    await box.setValue(true)
+    expect(document.activeElement).toBe(box.element)
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+    await box.trigger('keydown', { key: 'Escape' })
+    expect(document.activeElement).toBe(el)
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    await trigger.trigger('click')
+    area.focus()
+    await flush()
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    await trigger.trigger('click')
+    await page.get('textarea').trigger('pointerdown')
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(page.emitted('submit')).toBeUndefined()
+    page.unmount()
+  })
+
+  it('sin clave explica por qué no hay búsqueda y permite enviar el mensaje normal', async () => {
+    const wrapper = await mountSuspended(AssistantComposer, { props: { modelValue: 'Hola' } })
+    await button(wrapper, 'Herramientas')!.trigger('click')
+    expect(wrapper.text()).toContain(messages.assistant.webSearch.notConfigured)
+    expect(wrapper.get('input[type="checkbox"]').attributes('disabled')).toBeDefined()
+    await button(wrapper, 'Enviar')!.trigger('click')
+    expect(wrapper.emitted('submit')).toEqual([[{ text: 'Hola', webSearch: false }]])
+    wrapper.unmount()
+  })
+
   it('Intro envía el texto sin espacios y vacía la caja; Mayús+Intro y un texto en blanco no envían', async () => {
     const wrapper = await mountSuspended(AssistantComposer, { props: { modelValue: '' } })
     const area = wrapper.get('textarea')
@@ -188,7 +225,7 @@ describe('AssistantComposer', () => {
     await area.trigger('keydown', { key: 'Enter', shiftKey: true })
     expect(wrapper.emitted('submit')).toBeUndefined()
     await area.trigger('keydown', { key: 'Enter' })
-    expect(wrapper.emitted('submit')).toEqual([['Hola']])
+    expect(wrapper.emitted('submit')).toEqual([[{ text: 'Hola', webSearch: false }]])
     expect(wrapper.emitted('update:modelValue')!.at(-1)).toEqual([''])
     wrapper.unmount()
   })
@@ -255,6 +292,8 @@ describe('/asistente (estado limpio)', () => {
     expect(document.activeElement).toBe(textarea(wrapper))
     expect(sdk.instances).toHaveLength(0)
     expect(wrapper.text()).toContain('OpenRouter')
+    expect(wrapper.text()).toContain('Exa recibe el mensaje completo solo si activas la búsqueda web y se usa')
+    expect(wrapper.text()).toContain('No se comparte con Exa el historial ni los resultados de Cloudy')
     expect(wrapper.text()).toContain('30 días sin actividad')
     wrapper.unmount()
   })
@@ -282,7 +321,7 @@ describe('/asistente (estado limpio)', () => {
     expect(chat.id).toMatch(/^[0-9a-f-]{36}$/)
     await vi.waitFor(() => expect(useRouter().currentRoute.value.path).toBe(`/asistente/${chat.id}`))
     const user = chat.messages.find(m => m.role === 'user')!
-    expect(chat.bodies).toEqual([{ threadId: chat.id, messageId: user.id, text: '¿Quién está asignado el domingo?' }])
+    expect(chat.bodies).toEqual([{ threadId: chat.id, messageId: user.id, text: '¿Quién está asignado el domingo?', webSearch: false }])
     expect(useAssistantThreads().items.value[0]).toMatchObject({ id: chat.id, title: '¿Quién está asignado el domingo?' })
     wrapper.unmount()
 
@@ -304,8 +343,8 @@ describe('/asistente (estado limpio)', () => {
     const wrapper = await mountSuspended(AssistantIndex, { route: '/asistente' })
     await flush()
     const box = wrapper.findComponent(AssistantComposer)
-    box.vm.$emit('submit', 'Primera')
-    box.vm.$emit('submit', 'Segunda')
+    box.vm.$emit('submit', { text: 'Primera', webSearch: false })
+    box.vm.$emit('submit', { text: 'Segunda', webSearch: false })
     await vi.waitFor(() => expect(sdk.instances).toHaveLength(1))
     await flush()
     expect(sdk.instances).toHaveLength(1)
@@ -330,9 +369,12 @@ describe('/asistente (estado limpio)', () => {
 
 describe('/asistente/<id>: errores y reintentos', () => {
   it('429 en el primer envío: el aviso dice los minutos, el texto vuelve a la caja y el chat nuevo sale de Recientes', async () => {
+    mockApi('GET', '/api/asistente/estado', { available: true, webSearchAvailable: true })
     sdk.script.push({ error: httpError(429, { code: 'rate_limited', retryAfter: 600 }) })
     const index = await mountSuspended(AssistantIndex, { route: '/asistente' })
     await flush()
+    await button(index, 'Herramientas')!.trigger('click')
+    await index.get('input[type="checkbox"]').setValue(true)
     await index.get('textarea').setValue('Hola')
     await index.get('textarea').trigger('keydown', { key: 'Enter' })
     await flush()
@@ -345,9 +387,37 @@ describe('/asistente/<id>: errores y reintentos', () => {
     expect(alert.text()).toContain('unos 10 minutos')
     expect(alert.find('button').exists()).toBe(false)
     expect(textarea(page).value).toBe('Hola')
+    expect(chat.bodies[0]).toMatchObject({ webSearch: true })
+    await page.get('button[aria-expanded]').trigger('click')
+    expect((page.get('input[type="checkbox"]').element as HTMLInputElement).checked).toBe(true)
     expect(chat.messages).toHaveLength(0)
     expect(page.findAll('[data-role="user"]')).toHaveLength(0)
     expect(useAssistantThreads().items.value.some(item => item.id === chat.id)).toBe(false)
+    page.unmount()
+  })
+
+  it('si la búsqueda deja de estar disponible conserva el permiso para corregirlo sin perder el mensaje', async () => {
+    mockApi('GET', '/api/asistente/estado', { available: true, webSearchAvailable: true })
+    mockApi('GET', `/api/asistente/hilos/${T1}`, storedThread())
+    const page = await mountSuspended(AssistantThreadPage, { route: `/asistente/${T1}` })
+    await flush()
+    sdk.script.push({ error: httpError(503, { code: 'web_search_not_configured' }) })
+    await button(page, 'Herramientas')!.trigger('click')
+    await page.get('input[type="checkbox"]').setValue(true)
+    await page.get('input[type="checkbox"]').trigger('keydown', { key: 'Escape' })
+    await page.get('textarea').setValue('Actualidad')
+    await page.get('textarea').trigger('keydown', { key: 'Enter' })
+    await flush()
+    expect(page.get('[role="alert"]').text()).toContain(messages.assistant.webSearch.notConfigured)
+    expect(textarea(page).value).toBe('Actualidad')
+    await page.get('button[aria-expanded]').trigger('click')
+    const box = page.get('input[type="checkbox"]')
+    expect((box.element as HTMLInputElement).checked).toBe(true)
+    await box.setValue(false)
+    await page.get('textarea').trigger('keydown', { key: 'Enter' })
+    await flush()
+    expect(sdk.instances[0]!.bodies[1]).toMatchObject({ text: 'Actualidad', webSearch: false })
+    expect(page.text()).toContain('Respuesta lista')
     page.unmount()
   })
 
@@ -538,6 +608,31 @@ describe('/asistente/<id>: errores y reintentos', () => {
     expect(useAssistantRatings().ratingOf('m2')).toBeNull()
   })
 
+  it('otra sesión no recibe el borrador ni el permiso de un envío rechazado', async () => {
+    mockApi('GET', '/api/asistente/estado', { available: true, webSearchAvailable: true })
+    sdk.script.push({ error: httpError(503, { code: 'web_search_not_configured' }) })
+    const index = await mountSuspended(AssistantIndex, { route: '/asistente' })
+    await flush()
+    await button(index, 'Herramientas')!.trigger('click')
+    await index.get('input[type="checkbox"]').setValue(true)
+    await index.get('textarea').setValue('Privado')
+    await index.get('textarea').trigger('keydown', { key: 'Enter' })
+    await flush()
+    const chat = sdk.instances[0]!
+    expect(chat.bodies[0]).toMatchObject({ webSearch: true })
+    index.unmount()
+    useMe().clearMe()
+    useMe().me.value = me
+    mockApi('GET', `/api/asistente/hilos/${chat.id}`, storedThread({ id: chat.id, messages: [] }))
+    const page = await mountSuspended(AssistantThreadPage, { route: `/asistente/${chat.id}` })
+    await flush()
+    expect(textarea(page).value).toBe('')
+    await button(page, 'Herramientas')!.trigger('click')
+    expect((page.get('input[type="checkbox"]').element as HTMLInputElement).checked).toBe(false)
+    expect(page.text()).not.toContain(messages.assistant.webSearch.notConfigured)
+    page.unmount()
+  })
+
   it('otra sesión olvida los chats de la anterior', async () => {
     const index = await mountSuspended(AssistantIndex, { route: '/asistente' })
     await flush()
@@ -695,8 +790,8 @@ describe('/asistente/<id>: chat guardado', () => {
     const page = await mountSuspended(AssistantThreadPage, { route: `/asistente/${T1}` })
     await flush()
     const box = page.findComponent(AssistantComposer)
-    box.vm.$emit('submit', 'Primera')
-    box.vm.$emit('submit', 'Segunda')
+    box.vm.$emit('submit', { text: 'Primera', webSearch: false })
+    box.vm.$emit('submit', { text: 'Segunda', webSearch: false })
     await vi.waitFor(() => expect(sdk.instances).toHaveLength(1))
     await flush()
     expect(sdk.instances[0]!.triggers).toEqual(['submit-message'])
@@ -708,8 +803,9 @@ describe('/asistente/<id>: chat guardado', () => {
     page.unmount()
   })
 
-  it('un último mensaje sin respuesta (falló y se recargó) ofrece «Reintentar»', async () => {
-    mockApi('GET', `/api/asistente/hilos/${T1}`, storedThread({ messages: storedThread().messages.slice(0, 1) }))
+  it.each([true, false])('al recargar, «Reintentar» conserva el permiso %s del mensaje sin respuesta', async (webSearch) => {
+    const message = { ...storedThread().messages[0]!, webSearch }
+    mockApi('GET', `/api/asistente/hilos/${T1}`, storedThread({ messages: [message] }))
     const page = await mountSuspended(AssistantThreadPage, { route: `/asistente/${T1}` })
     await flush()
     expect(page.text()).toContain('Tu último mensaje se quedó sin respuesta')
@@ -717,7 +813,7 @@ describe('/asistente/<id>: chat guardado', () => {
     await flush()
     const chat = sdk.instances[0]!
     expect(chat.triggers).toEqual(['regenerate-message'])
-    expect(chat.bodies[0]).toEqual({ threadId: T1, messageId: 'm1', text: '¿Quién va el domingo?' })
+    expect(chat.bodies[0]).toEqual({ threadId: T1, messageId: 'm1', text: '¿Quién va el domingo?', webSearch })
     expect(page.findAll('[data-role="user"]')).toHaveLength(1)
     expect(page.get('[data-role="assistant"]').text()).toContain('Respuesta lista')
     page.unmount()
@@ -726,6 +822,28 @@ describe('/asistente/<id>: chat guardado', () => {
 
 describe('AssistantThread y AssistantMessage', () => {
   const tool = (name: string, state: string, output?: unknown) => ({ type: `tool-${name}`, toolCallId: `c-${name}-${state}`, state, input: {}, output })
+
+  it('pinta la búsqueda en curso y solo enlaces HTTPS sin credenciales al terminar; nunca pagina ni errores crudos', async () => {
+    const message = { id: 'a', role: 'assistant' as const, parts: [tool('buscarEnWeb', 'input-available')] }
+    const row = await mountSuspended(AssistantMessage, { props: { message, streaming: true } })
+    expect(row.text()).toContain('Buscando en la web')
+    const output = {
+      pagina: '/calendario',
+      sources: [
+        { title: '<b>Texto</b>', url: 'https://example.org/dato' },
+        ...['javascript:alert(1)', '//otra.test', 'http://otra.test', 'https://usuario@otra.test', 'https://['].map(url => ({ title: 'Peligro', url })),
+      ],
+    }
+    await row.setProps({ streaming: false, message: { ...message, parts: [tool('buscarEnWeb', 'output-available', output)] } })
+    expect(row.findAll('a')).toHaveLength(1)
+    expect(row.get('a').text()).toBe('<b>Texto</b>')
+    expect(row.get('a').attributes()).toMatchObject({ href: 'https://example.org/dato', target: '_blank', rel: 'noopener noreferrer' })
+    await row.setProps({ message: { ...message, parts: [{ ...tool('buscarEnWeb', 'output-error', output), errorText: 'privado' }] } })
+    expect(row.find('a').exists()).toBe(false)
+    expect(row.text()).toContain(messages.assistant.webSearch.failed)
+    expect(row.text()).not.toContain('privado')
+    row.unmount()
+  })
 
   it('una consulta es una fila con su resumen y el enlace a la página; dos o más van agrupadas', async () => {
     const one = await mountSuspended(AssistantThread, {

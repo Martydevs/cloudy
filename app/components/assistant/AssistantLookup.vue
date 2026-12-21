@@ -2,6 +2,8 @@
 // Fila de una consulta del asistente a los datos de Cloudy: `ChatTool` con el nombre en español de la consulta (con brillo
 // mientras corre), su resumen cuando terminó («3 días de trabajo») y, si trae `pagina`, el enlace a la página de Cloudy de
 // donde salió. El enlace va fuera del botón del desplegable (un enlace dentro de un botón no se puede usar).
+// La búsqueda web (`view.web`) es una fila fija con sus fuentes externas, que `toolViews` ya validó: se abren en otra
+// pestaña y nunca son un enlace interno.
 import type { AssistantToolView } from '~/utils/assistant-chat'
 import type { ChatToolPart } from '~/utils/chatbot'
 
@@ -26,7 +28,26 @@ const toolPart = computed<ChatToolPart>(() => ({
 
 <template>
   <div class="flex min-w-0 flex-col items-start gap-1" :data-lookup="view.name" :data-state="view.state">
-    <ChatTool :tool-part="toolPart" class="w-full">
+    <!-- La búsqueda web no se despliega (su entrada va vacía y el resultado son las fuentes): una fila y sus enlaces. -->
+    <template v-if="view.web">
+      <div class="flex min-h-11 w-full items-center gap-2 rounded-box border border-base-300 px-3 text-sm" role="status">
+        <Icon name="lucide:globe" class="size-4 shrink-0" aria-hidden="true" />
+        <ChatTextShimmer v-if="running">{{ view.label }}</ChatTextShimmer>
+        <span v-else>{{ view.label }}</span>
+      </div>
+      <a
+        v-for="source in view.sources"
+        :key="source.url"
+        :href="source.url"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="link link-primary inline-flex min-h-11 items-center gap-2 text-sm [overflow-wrap:anywhere]"
+      >
+        <Icon name="lucide:external-link" class="size-4 shrink-0" aria-hidden="true" />
+        {{ source.title }}
+      </a>
+    </template>
+    <ChatTool v-else :tool-part="toolPart" class="w-full">
       <template #title>
         <!-- Sin `truncate`: a 360 px el estado ocupa media fila y el resumen se perdería; el título baja de línea. -->
         <ChatTextShimmer v-if="running" class="min-w-0 text-sm">{{ view.label }}</ChatTextShimmer>

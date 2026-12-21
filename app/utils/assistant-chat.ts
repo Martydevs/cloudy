@@ -1,14 +1,24 @@
 // Reglas puras del chat del asistente en el navegador (change `assistant-chat-foundation`): qué manda cada envío, cómo se
 // traduce un error a un aviso y cómo se leen las partes de un mensaje (texto, razonamiento, consultas). Sin Vue ni red,
 // así se prueban solas.
+import { ASSISTANT_WEB_SEARCH_TOOL } from '#shared/constants/assistant'
 import type { AssistantMessagePart } from '#shared/types/api'
+import { assistantSourceUrl } from '#shared/validation/assistant'
 import { messages } from './messages'
 
 /** Mensaje tal como lo pinta el hilo: el guardado y el que transmite el AI SDK tienen la misma forma. */
 export interface AssistantViewMessage {
   id: string
   role: 'user' | 'assistant' | 'system'
+  /** En un mensaje de la persona: `{ webSearch }`, el permiso de búsqueda web con el que se envió. */
+  metadata?: unknown
   parts: readonly AssistantMessagePart[] | readonly { type: string }[]
+}
+
+/** Lo que la persona envía: el texto y su permiso de búsqueda web (vale solo para ese mensaje). */
+export interface AssistantDraft {
+  text: string
+  webSearch: boolean
 }
 
 /** Texto de un mensaje: sus partes de texto, juntas. */
@@ -24,13 +34,15 @@ export function messageText(message: Pick<AssistantViewMessage, 'parts'>): strin
  * no puede inventar turnos anteriores; un «Reintentar» manda el mismo `messageId` y el servidor no lo duplica.
  */
 export function assistantRequestBody(threadId: string, history: readonly AssistantViewMessage[]) {
-  const last = [...history].reverse().find(message => message.role === 'user')
+  const last = history.findLast(message => message.role === 'user')
   if (!last) throw new Error('No hay mensaje que enviar')
-  return { threadId, messageId: last.id, text: messageText(last) }
+  const metadata = last.metadata as { webSearch?: unknown } | undefined
+  return { threadId, messageId: last.id, text: messageText(last), webSearch: metadata?.webSearch === true }
 }
 
 export type AssistantChatErrorCode =
   | 'not_configured'
+  | 'web_search_not_configured'
   | 'rate_limited'
   | 'reply_in_progress'
   | 'chat_full'
@@ -47,7 +59,7 @@ export interface AssistantChatError {
 }
 
 /** El envío no llegó al modelo: el texto vuelve a la caja y el mensaje sale del hilo (el servidor no lo guardó). */
-export const RESTORE_TEXT_CODES: readonly AssistantChatErrorCode[] = ['rate_limited', 'reply_in_progress', 'chat_full', 'too_long']
+export const RESTORE_TEXT_CODES: readonly AssistantChatErrorCode[] = ['rate_limited', 'reply_in_progress', 'chat_full', 'too_long', 'web_search_not_configured']
 
 interface ErrorBody { data?: { code?: unknown, retryAfter?: unknown } }
 
@@ -77,7 +89,7 @@ export function assistantChatError(error: unknown): AssistantChatError {
     if (statusCode === 404) return { code: 'thread_not_found', retryAfter: null }
     // `message_conflict`: ese mensaje ya tiene respuesta guardada (la conexión se cortó antes de verla). Reintentar no
     // sirve; quien llama vuelve a leer el chat (`useAssistantChat`).
-    if (code === 'not_configured' || code === 'reply_in_progress' || code === 'chat_full' || code === 'message_conflict') return { code, retryAfter: null }
+    if (code === 'not_configured' || code === 'web_search_not_configured' || code === 'reply_in_progress' || code === 'chat_full' || code === 'message_conflict') return { code, retryAfter: null }
     return { code: 'reply_failed', retryAfter: null }
   }
   if (message === 'not_configured') return { code: 'not_configured', retryAfter: null }
@@ -88,6 +100,7 @@ export function assistantChatError(error: unknown): AssistantChatError {
 export function assistantErrorMessage(error: AssistantChatError): string {
   switch (error.code) {
     case 'not_configured': return messages.assistant.notConfigured
+    case 'web_search_not_configured': return messages.assistant.webSearch.notConfigured
     case 'rate_limited': return messages.assistant.rateLimited(error.retryAfter ? Math.max(1, Math.ceil(error.retryAfter / 60)) : null)
     case 'reply_in_progress': return messages.assistant.replyInProgress
     case 'chat_full': return messages.assistant.chatFull
@@ -111,8 +124,18 @@ export interface AssistantToolView {
   label: string
   /** Resumen legible del resultado (p. ej. «3 días»), o `null`. */
   summary: string | null
-  /** Ruta de Cloudy de donde sale el resultado (`pagina`), o `null`. */
+  /** Ruta de Cloudy de donde sale el resultado (`pagina`), o `null`. Una búsqueda web nunca la tiene. */
   page: string | null
+  /** Es la búsqueda web: se pinta con sus fuentes externas, no como una consulta a Cloudy. */
+  web: boolean
+  /** Fuentes de una búsqueda web terminada; vacío en cualquier otro caso. */
+  sources: AssistantSource[]
+}
+
+/** Fuente externa de una búsqueda web: enlace `https` ya validado y el título que se muestra. */
+export interface AssistantSource {
+  url: string
+  title: string
 }
 
 const isToolPart = (part: { type: string }) => part.type.startsWith('tool-') || part.type === 'dynamic-tool'
@@ -145,6 +168,23 @@ export function toolSummary(name: string, output: unknown): string | null {
   return n === 0 ? 'Sin resultados' : count(n, rule[1], rule[2])
 }
 
+/**
+ * Fuentes de una búsqueda web: solo enlaces `https` sin credenciales (`assistantSourceUrl`), cada uno una vez; el resto
+ * se descarta. Sin título, se muestra el dominio.
+ */
+export function webSources(output: unknown): AssistantSource[] {
+  const list = (output as { sources?: unknown } | null | undefined)?.sources
+  if (!Array.isArray(list)) return []
+  const seen = new Set<string>()
+  return list.flatMap((source: { url?: unknown, title?: unknown } | null) => {
+    const url = assistantSourceUrl(source?.url)
+    if (!url || seen.has(url)) return []
+    seen.add(url)
+    const title = typeof source?.title === 'string' && source.title.trim() ? source.title.trim() : new URL(url).hostname
+    return [{ url, title }]
+  })
+}
+
 /** Las consultas de un mensaje, listas para pintar (nombre en español, estado, resumen y página de origen). */
 export function toolViews(message: Pick<AssistantViewMessage, 'parts'>): AssistantToolView[] {
   return message.parts.filter(isToolPart).map((raw, index) => {
@@ -154,13 +194,16 @@ export function toolViews(message: Pick<AssistantViewMessage, 'parts'>): Assista
       .find(s => s === part.state) ?? 'input-available'
     const labels = messages.assistant.tools[name] ?? messages.assistant.unknownTool
     const done = state === 'output-available'
+    const web = name === ASSISTANT_WEB_SEARCH_TOOL
     return {
       key: part.toolCallId ?? `${name}-${index}`,
       name,
       state,
       label: state === 'output-error' ? labels.failed : done ? labels.done : labels.running,
       summary: done ? toolSummary(name, part.output) : null,
-      page: done ? internalPage((part.output as { pagina?: unknown } | undefined)?.pagina) : null,
+      page: done && !web ? internalPage((part.output as { pagina?: unknown } | undefined)?.pagina) : null,
+      web,
+      sources: done && web ? webSources(part.output) : [],
     }
   })
 }

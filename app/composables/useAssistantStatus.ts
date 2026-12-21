@@ -4,5 +4,8 @@ import type { AssistantStatus } from '#shared/types/api'
 
 export function useAssistantStatus() {
   const { data } = useApiFetch<AssistantStatus>('/api/asistente/estado', { key: 'assistant-status', dedupe: 'defer' })
-  return { available: computed(() => data.value?.available !== false) }
+  return {
+    available: computed(() => data.value?.available !== false),
+    webSearchAvailable: computed(() => data.value?.webSearchAvailable === true),
+  }
 }

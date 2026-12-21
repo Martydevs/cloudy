@@ -21,6 +21,8 @@ export function pluralize(n: number, singular: string, plural: string): string {
 
 const RETRY = 'Inténtalo de nuevo.'
 const CONNECTION = 'Revisa tu conexión.'
+/** La fila de una búsqueda web fallida y su aviso dicen lo mismo. */
+const WEB_SEARCH_FAILED = 'No se pudo consultar la web. Inténtalo de nuevo o continúa sin búsqueda web.'
 
 export const messages = {
   common: {
@@ -1069,9 +1071,9 @@ export const messages = {
     deleteError: `No pudimos eliminar el chat. ${RETRY}`,
     greeting: (name: string) => `Hola, ${name}`,
     greetingFallback: 'Hola',
-    greetingHelp: '¿En qué te ayudo hoy con Cloudy?',
+    greetingHelp: '¿En qué te ayudo hoy?',
     promptLabel: 'Mensaje para el asistente',
-    promptPlaceholder: 'Pregunta sobre el calendario, canciones, sonidos o YouTube…',
+    promptPlaceholder: 'Pregunta sobre Cloudy o cualquier otro tema…',
     unavailablePlaceholder: 'El asistente no está disponible',
     send: 'Enviar',
     stop: 'Detener',
@@ -1082,7 +1084,16 @@ export const messages = {
       'Busca sonidos de aplausos en el soundboard',
       '¿Qué listas de YouTube tenemos?',
     ],
-    privacyProcessor: 'Una IA externa (OpenRouter) procesa tus mensajes.',
+    privacyProcessor: 'OpenRouter procesa tus mensajes.',
+    privacySearch: 'Exa recibe el mensaje completo solo si activas la búsqueda web y se usa.',
+    privacyContext: 'No se comparte con Exa el historial ni los resultados de Cloudy.',
+    webSearch: {
+      tools: 'Herramientas',
+      label: 'Buscar en la web',
+      disclosure: 'Si se realiza la búsqueda, se enviará a Exa todo este mensaje. Incluye el contexto necesario y evita datos privados.',
+      notConfigured: 'La búsqueda web no está configurada. Pide ayuda a un administrador.',
+      failed: WEB_SEARCH_FAILED,
+    },
     privacyRetention: `Chat privado. Se borra tras ${ASSISTANT_RETENTION_DAYS} días sin actividad.`,
     tooLong: `El mensaje puede tener como máximo ${ASSISTANT_MESSAGE_MAX.toLocaleString('es-MX')} caracteres.`,
     counter: (n: number) => `${n.toLocaleString('es-MX')} de ${ASSISTANT_MESSAGE_MAX.toLocaleString('es-MX')} caracteres`,
@@ -1108,7 +1119,8 @@ export const messages = {
     notUseful: 'No útil',
     ratingError: `No pudimos guardar tu valoración. ${RETRY}`,
     reasoning: 'Razonamiento',
-    lookups: (n: number) => `${pluralize(n, 'consulta', 'consultas')} a Cloudy`,
+    /** Título del grupo de consultas; «a Cloudy» solo si ninguna es la búsqueda web. */
+    lookups: (n: number, web: boolean) => `${pluralize(n, 'consulta', 'consultas')}${web ? '' : ' a Cloudy'}`,
     lookupSource: 'Ver en Cloudy',
     missingTitle: 'Este chat ya no está',
     missingHelp: 'Puede que se haya borrado o que el enlace no sea tuyo. Empieza un chat nuevo.',
@@ -1117,6 +1129,7 @@ export const messages = {
     assistantName: 'Asistente',
     /** Nombre de cada consulta en su fila (en curso / hecha / fallida). */
     tools: {
+      buscarEnWeb: { running: 'Buscando en la web', done: 'Búsqueda web completada', failed: WEB_SEARCH_FAILED },
       consultarCalendario: { running: 'Consultando el calendario', done: 'Calendario consultado', failed: 'No se pudo consultar el calendario' },
       buscarCanciones: { running: 'Buscando canciones', done: 'Canciones encontradas', failed: 'No se pudieron buscar canciones' },
       listarColeccionesDeCanciones: { running: 'Revisando colecciones de canciones', done: 'Colecciones de canciones revisadas', failed: 'No se pudieron revisar las colecciones' },

@@ -12,7 +12,7 @@
 import type { UIMessage } from 'ai'
 import type { AssistantStoredMessage, AssistantThreadDetail } from '#shared/types/api'
 import { assistantTitle } from '#shared/validation/assistant'
-import type { AssistantChatError } from '~/utils/assistant-chat'
+import type { AssistantChatError, AssistantDraft } from '~/utils/assistant-chat'
 import { assistantChatError, assistantRequestBody, messageText, RESTORE_TEXT_CODES } from '~/utils/assistant-chat'
 
 type ChatInstance = InstanceType<typeof import('@ai-sdk/vue')['Chat']>
@@ -20,8 +20,8 @@ type Sdk = { Chat: typeof import('@ai-sdk/vue')['Chat'], DefaultChatTransport: t
 
 interface ThreadUi {
   error: AssistantChatError | null
-  /** Texto que vuelve a la caja cuando el envío no llegó al modelo (límite, chat lleno, respuesta en curso, muy largo). */
-  restored: string | null
+  /** Envío (texto y permiso de búsqueda) que vuelve a la caja cuando no llegó al modelo (límite, chat lleno, respuesta en curso, muy largo). */
+  restored: AssistantDraft | null
   stoppedAt: number
   /** Hay un envío en marcha desde que se pulsó hasta que su respuesta terminó (el `Chat` tarda unos instantes en decirlo). */
   sending: boolean
@@ -57,7 +57,12 @@ function uiOf(id: string): ThreadUi {
 
 /** Lo guardado, como mensajes del AI SDK (misma forma). */
 export function toUiMessages(stored: readonly AssistantStoredMessage[]): UIMessage[] {
-  return stored.map(message => ({ id: message.id, role: message.role, parts: message.parts as UIMessage['parts'] }))
+  return stored.map(message => ({
+    id: message.id,
+    role: message.role,
+    parts: message.parts as UIMessage['parts'],
+    metadata: { webSearch: message.webSearch },
+  }))
 }
 
 /** Título de un chat como lo pone el servidor: su primer mensaje, acortado. Vacío si todavía no tiene mensajes. */
@@ -122,16 +127,20 @@ export function useAssistantChat(threadId: MaybeRefOrGetter<string | null>) {
     }
   })
 
-  async function ensureChat(id: string, initial: UIMessage[]): Promise<ChatInstance> {
+  async function ensureChat(id: string, stored: readonly AssistantStoredMessage[]) {
     const existing = lookup(id)
     if (existing) return existing
+    const state = uiOf(id)
     const { Chat, DefaultChatTransport } = await loadSdk()
+    // Mientras se cargaba el SDK cambió la sesión o se borró el chat: este envío ya no es de nadie.
+    syncEpoch()
+    if (ui.get(id) !== state) return null
     // Otra llamada pudo crearlo mientras se cargaba el SDK.
     const raced = lookup(id)
     if (raced) return raced
     const instance = new Chat({
       id,
-      messages: initial,
+      messages: toUiMessages(stored),
       generateId: () => crypto.randomUUID(),
       transport: new DefaultChatTransport({
         api: '/api/asistente/chat',
@@ -139,6 +148,7 @@ export function useAssistantChat(threadId: MaybeRefOrGetter<string | null>) {
       }),
       onFinish: ({ isError }) => {
         // Solo si sigue siendo el chat de esta sesión: uno borrado o de la sesión anterior no vuelve a «Recientes».
+        syncEpoch()
         if (!isError && chats.get(id) === instance) threads.touch({ id, title: titleOf(instance) })
       },
     })
@@ -148,33 +158,34 @@ export function useAssistantChat(threadId: MaybeRefOrGetter<string | null>) {
   }
 
   /** Tras un error que no llegó al modelo: el mensaje sale del hilo y su texto vuelve a la caja. */
-  function restore(id: string, instance: ChatInstance, text: string) {
-    const lastUser = [...instance.messages].reverse().find(message => message.role === 'user')
+  function restore(id: string, instance: ChatInstance, draft: AssistantDraft) {
+    const lastUser = instance.messages.findLast(message => message.role === 'user')
     if (lastUser) instance.messages = instance.messages.filter(message => message.id !== lastUser.id)
     // Un chat nuevo cuyo primer mensaje no llegó no existe en el servidor: sale de «Recientes».
     if (instance.messages.length === 0) threads.forget(id)
-    uiOf(id).restored = text
+    uiOf(id).restored = draft
   }
 
-  async function run(id: string, instance: ChatInstance, action: () => Promise<void>, text: string | null) {
+  async function run(id: string, instance: ChatInstance, action: () => Promise<void>, draft: AssistantDraft | null) {
     const state = uiOf(id)
     state.error = null
     instance.clearError()
     await action()
-    if (instance.status !== 'error' || !instance.error) return
+    if (lookup(id) !== instance || instance.status !== 'error' || !instance.error) return
     let failure = assistantChatError(instance.error)
     // Justo después de «Detener», el turno puede seguir tomado un instante: se reintenta una vez.
     if (failure.code === 'reply_in_progress' && Date.now() - state.stoppedAt < STOP_SETTLE_MS) {
       await new Promise(resolve => setTimeout(resolve, RESEND_DELAY_MS))
+      if (lookup(id) !== instance) return
       instance.clearError()
       await instance.regenerate()
-      if (instance.status !== 'error' || !instance.error) return
+      if (lookup(id) !== instance || instance.status !== 'error' || !instance.error) return
       failure = assistantChatError(instance.error)
     }
     // El mensaje ya tenía respuesta guardada (la conexión se cortó antes de verla): se muestra lo guardado. Reintentar
     // de nuevo solo gastaría envíos del límite.
     if (failure.code === 'message_conflict' && await showStored(id, instance)) return
-    if (text !== null && RESTORE_TEXT_CODES.includes(failure.code)) restore(id, instance, text)
+    if (draft && RESTORE_TEXT_CODES.includes(failure.code)) restore(id, instance, draft)
     state.error = failure
   }
 
@@ -193,11 +204,12 @@ export function useAssistantChat(threadId: MaybeRefOrGetter<string | null>) {
   }
 
   /**
-   * Envía `text` al chat `id` (que puede ser nuevo). `stored` son los mensajes ya guardados de ese chat (para un chat que se
-   * abrió sin `Chat` todavía). Resuelve en cuanto el envío empezó (el `Chat` ya está en el mapa) con `finished`, que
-   * resuelve cuando la respuesta terminó, se detuvo o falló; `null` si ya había una respuesta en curso.
+   * Envía `draft` (texto y permiso de búsqueda web) al chat `id` (que puede ser nuevo). `stored` son los mensajes ya
+   * guardados de ese chat (para un chat que se abrió sin `Chat` todavía). Resuelve en cuanto el envío empezó (el `Chat` ya
+   * está en el mapa) con `finished`, que resuelve cuando la respuesta terminó, se detuvo o falló; `null` si ya había una
+   * respuesta en curso o el chat dejó de ser de esta sesión.
    */
-  async function send(id: string, text: string, stored: readonly AssistantStoredMessage[] = []): Promise<{ finished: Promise<void> } | null> {
+  async function send(id: string, draft: AssistantDraft, stored: readonly AssistantStoredMessage[] = []): Promise<{ finished: Promise<void> } | null> {
     const state = uiOf(id)
     // Un segundo envío mientras el primero carga el cliente del chat (o antes de que el `Chat` diga que está ocupado)
     // empezaría dos peticiones a la vez en el mismo chat.
@@ -205,13 +217,20 @@ export function useAssistantChat(threadId: MaybeRefOrGetter<string | null>) {
     state.sending = true
     try {
       state.restored = null
-      const instance = await ensureChat(id, toUiMessages(stored))
-      if (instance.status === 'submitted' || instance.status === 'streaming') {
+      // El permiso viaja en el propio mensaje (`metadata`): un «Reintentar» manda el del mensaje original.
+      const message: UIMessage = {
+        id: crypto.randomUUID(),
+        role: 'user',
+        parts: [{ type: 'text', text: draft.text }],
+        metadata: { webSearch: draft.webSearch },
+      }
+      const instance = await ensureChat(id, stored)
+      if (!instance || instance.status === 'submitted' || instance.status === 'streaming') {
         state.sending = false
         return null
       }
-      threads.touch({ id, title: titleOf(instance) || assistantTitle(text) })
-      const finished = run(id, instance, () => instance.sendMessage({ text }), text).finally(() => { state.sending = false })
+      threads.touch({ id, title: titleOf(instance) || assistantTitle(draft.text) })
+      const finished = run(id, instance, () => instance.sendMessage(message), draft).finally(() => { state.sending = false })
       return { finished }
     }
     catch (error) {
@@ -224,8 +243,8 @@ export function useAssistantChat(threadId: MaybeRefOrGetter<string | null>) {
   async function retry(stored: readonly AssistantStoredMessage[] = []) {
     const id = toValue(threadId)
     if (!id) return
-    const instance = chat.value ?? await ensureChat(id, toUiMessages(stored))
-    if (instance.status === 'submitted' || instance.status === 'streaming') return
+    const instance = await ensureChat(id, stored)
+    if (!instance || instance.status === 'submitted' || instance.status === 'streaming') return
     await run(id, instance, () => instance.regenerate(), null)
   }
 
@@ -240,15 +259,11 @@ export function useAssistantChat(threadId: MaybeRefOrGetter<string | null>) {
     if (id && ui.has(id)) uiOf(id).error = null
   }
 
-  /** La caja ya tomó el texto devuelto. */
-  function takeRestored(): string | null {
-    const id = toValue(threadId)
-    if (!id || !ui.has(id)) return null
-    const entry = uiOf(id)
-    const text = entry.restored
-    entry.restored = null
-    return text
+  /** La caja ya tomó el envío devuelto. */
+  function clearRestored() {
+    const entry = current.value
+    if (entry) entry.restored = null
   }
 
-  return { chat, messages: chatMessages, status, busy, error, restored, announcement, send, retry, stop, dismissError, takeRestored }
+  return { chat, messages: chatMessages, status, busy, error, restored, announcement, send, retry, stop, dismissError, clearRestored }
 }

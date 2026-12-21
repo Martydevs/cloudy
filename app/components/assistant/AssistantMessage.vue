@@ -30,6 +30,7 @@ const tools = computed(() => toolViews({ parts: toolParts.value }))
 /** Todavía no llegó nada que mostrar: los puntos de «escribiendo». */
 const empty = computed(() => !text.value && !reasoning.value && tools.value.length === 0)
 const stepsOpen = ref(true)
+const stepsLabel = computed(() => messages.assistant.lookups(tools.value.length, tools.value.some(tool => tool.web)))
 
 const RATINGS = [
   { value: 'up', label: messages.assistant.useful, icon: 'lucide:thumbs-up' },
@@ -51,7 +52,7 @@ const RATINGS = [
       </LazyChatReasoning>
       <AssistantLookup v-if="tools.length === 1" :view="tools[0]!" :part="toolParts[0]!" />
       <LazyChatSteps v-else-if="tools.length > 1" v-model:open="stepsOpen">
-        <LazyChatStepsTrigger icon="lucide:search">{{ messages.assistant.lookups(tools.length) }}</LazyChatStepsTrigger>
+        <LazyChatStepsTrigger icon="lucide:search">{{ stepsLabel }}</LazyChatStepsTrigger>
         <LazyChatStepsContent>
           <LazyChatStepsItem v-for="(tool, index) in tools" :key="tool.key">
             <AssistantLookup :view="tool" :part="toolParts[index]!" />

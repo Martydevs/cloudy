@@ -2,13 +2,19 @@
 // Caja de mensaje del asistente (change `assistant-chat-foundation`, D7): `ChatPromptInput` con su texto y una fila de
 // acciones. Intro envía, Mayús+Intro hace un salto de línea, un texto en blanco no se envía. Mientras responde, «Enviar» se
 // vuelve «Detener» y un nuevo envío no se acepta. Sin adjuntos ni búsqueda en el drive (llegan en `assistant-attachments`).
+// «Herramientas» (`AssistantTools`) guarda el permiso de búsqueda web del mensaje que se está escribiendo: sale con el
+// envío y vuelve a apagarse.
 // Alto mínimo fijo (texto de una línea + fila de acciones), así nada se mueve cuando llega «Recientes» o el contador.
 import { ASSISTANT_MESSAGE_MAX } from '#shared/constants/assistant'
+import type { AssistantDraft } from '~/utils/assistant-chat'
 
 const value = defineModel<string>({ default: '' })
+const webSearch = defineModel<boolean>('webSearch', { default: false })
 const props = withDefaults(defineProps<{
   /** Hay una respuesta en curso: el botón es «Detener». */
   busy?: boolean
+  /** Hay clave de Exa: sin ella «Buscar en la web» se muestra desactivada, con el motivo. */
+  webSearchAvailable?: boolean
   /** El asistente no está disponible: la caja no se usa (el motivo lo muestra quien la usa). */
   disabled?: boolean
   /**
@@ -16,8 +22,8 @@ const props = withDefaults(defineProps<{
    * curso la transmite otra pestaña.
    */
   locked?: boolean
-}>(), { busy: false, disabled: false, locked: false })
-const emit = defineEmits<{ submit: [text: string], stop: [] }>()
+}>(), { busy: false, webSearchAvailable: false, disabled: false, locked: false })
+const emit = defineEmits<{ submit: [draft: AssistantDraft], stop: [] }>()
 
 /** El contador aparece al acercarse al límite (90 %), para no distraer en mensajes normales. */
 const COUNTER_FROM = Math.floor(ASSISTANT_MESSAGE_MAX * 0.9)
@@ -32,9 +38,11 @@ const root = useTemplateRef<HTMLElement>('root')
 
 function submit() {
   if (!canSend.value) return
-  const text = value.value.trim()
+  const draft: AssistantDraft = { text: value.value.trim(), webSearch: webSearch.value && props.webSearchAvailable }
+  // El permiso vale para un solo mensaje: el siguiente empieza sin búsqueda.
   value.value = ''
-  emit('submit', text)
+  webSearch.value = false
+  emit('submit', draft)
 }
 
 /** Lleva el foco al texto (tras elegir una sugerencia, o al abrir un chat). */
@@ -66,6 +74,7 @@ defineExpose({ focus })
         :aria-invalid="tooLong || undefined"
       />
       <ChatPromptInputActions class="justify-between pt-1">
+        <AssistantTools v-model="webSearch" :available="webSearchAvailable" :disabled="disabled" />
         <!-- El contador vive en la misma fila que el botón: aparecer no cambia el alto de la caja. -->
         <span
           :id="counterId"

@@ -12,6 +12,7 @@ import {
   RESTORE_TEXT_CODES,
   toolSummary,
   toolViews,
+  webSources,
 } from '../../app/utils/assistant-chat'
 import { messages } from '../../app/utils/messages'
 
@@ -20,13 +21,13 @@ const httpError = (statusCode: number, body?: unknown) => ({ statusCode, respons
 describe('assistantRequestBody', () => {
   it('manda solo el último mensaje de la persona (id y texto), nunca el historial', () => {
     const history = [
-      { id: 'u1', role: 'user' as const, parts: [{ type: 'text', text: 'Hola' }] },
+      { id: 'u1', role: 'user' as const, metadata: { webSearch: true }, parts: [{ type: 'text', text: 'Hola' }] },
       { id: 'a1', role: 'assistant' as const, parts: [{ type: 'text', text: '¡Hola!' }] },
       { id: 'u2', role: 'user' as const, parts: [{ type: 'text', text: '¿Quién ' }, { type: 'text', text: 'va?' }] },
     ]
-    expect(assistantRequestBody('t1', history)).toEqual({ threadId: 't1', messageId: 'u2', text: '¿Quién va?' })
+    expect(assistantRequestBody('t1', history)).toEqual({ threadId: 't1', messageId: 'u2', text: '¿Quién va?', webSearch: false })
     // «Reintentar» (regenerate) con la respuesta fallida ya quitada: el mismo mensaje.
-    expect(assistantRequestBody('t1', history.slice(0, 1))).toEqual({ threadId: 't1', messageId: 'u1', text: 'Hola' })
+    expect(assistantRequestBody('t1', history.slice(0, 1))).toEqual({ threadId: 't1', messageId: 'u1', text: 'Hola', webSearch: true })
   })
 
   it('sin mensaje de la persona no hay envío', () => {
@@ -92,7 +93,10 @@ describe('assistantErrorMessage, isRetryable y RESTORE_TEXT_CODES', () => {
     expect(isRetryable({ code: 'reply_failed', retryAfter: null })).toBe(true)
     expect(isRetryable({ code: 'not_configured', retryAfter: null })).toBe(false)
     expect(isRetryable({ code: 'rate_limited', retryAfter: 1 })).toBe(false)
-    expect(RESTORE_TEXT_CODES).toEqual(['rate_limited', 'reply_in_progress', 'chat_full', 'too_long'])
+    const failure = assistantChatError(httpError(503, { data: { code: 'web_search_not_configured' } }))
+    expect(assistantErrorMessage(failure)).toBe(messages.assistant.webSearch.notConfigured)
+    expect(RESTORE_TEXT_CODES).toContain(failure.code)
+    expect(isRetryable(failure)).toBe(false)
   })
 })
 
@@ -119,6 +123,41 @@ describe('consultas', () => {
     expect(toolSummary('buscarVideos', null)).toBeNull()
   })
 
+  it('webSources: solo enlaces https sin credenciales, una vez cada uno; sin título, el dominio', () => {
+    expect(webSources({
+      sources: [
+        { title: ' Fuente ', url: 'https://example.org/dato' },
+        { title: 'Repetida', url: 'https://example.org/dato' },
+        { title: '  ', url: 'https://sin-titulo.test/a?b=1' },
+        { url: 'https://otro.test' },
+        null,
+        'https://texto.test',
+        ...['javascript:alert(1)', '//otra.test', 'http://otra.test', 'https://usuario@otra.test', 'https://[', 7].map(url => ({ title: 'Peligro', url })),
+      ],
+    })).toEqual([
+      { url: 'https://example.org/dato', title: 'Fuente' },
+      { url: 'https://sin-titulo.test/a?b=1', title: 'sin-titulo.test' },
+      { url: 'https://otro.test/', title: 'otro.test' },
+    ])
+    for (const output of [null, undefined, 'x', {}, { sources: 'no' }]) expect(webSources(output)).toEqual([])
+  })
+
+  it('toolViews: la búsqueda web trae sus fuentes solo al terminar y nunca una página interna', () => {
+    const output = { pagina: '/calendario', sources: [{ title: 'Fuente', url: 'https://example.org/dato' }] }
+    const views = toolViews({
+      parts: [
+        { type: 'tool-buscarEnWeb', toolCallId: 'w1', state: 'input-available', input: {} },
+        { type: 'tool-buscarEnWeb', toolCallId: 'w2', state: 'output-available', output },
+        { type: 'tool-buscarEnWeb', toolCallId: 'w3', state: 'output-error', output, errorText: 'privado' },
+      ],
+    })
+    expect(views).toEqual([
+      { key: 'w1', name: 'buscarEnWeb', state: 'input-available', label: 'Buscando en la web', summary: null, page: null, web: true, sources: [] },
+      { key: 'w2', name: 'buscarEnWeb', state: 'output-available', label: 'Búsqueda web completada', summary: null, page: null, web: true, sources: [{ url: 'https://example.org/dato', title: 'Fuente' }] },
+      { key: 'w3', name: 'buscarEnWeb', state: 'output-error', label: messages.assistant.webSearch.failed, summary: null, page: null, web: true, sources: [] },
+    ])
+  })
+
   it('toolViews: nombre en español por estado, resumen y página solo al terminar', () => {
     const views = toolViews({
       parts: [
@@ -132,12 +171,12 @@ describe('consultas', () => {
       ],
     })
     expect(views).toEqual([
-      { key: 'c1', name: 'consultarCalendario', state: 'input-available', label: 'Consultando el calendario', summary: null, page: null },
-      { key: 'c2', name: 'buscarCanciones', state: 'output-available', label: 'Canciones encontradas', summary: '2 canciones', page: '/canciones' },
-      { key: 'c3', name: 'buscarSonidos', state: 'output-error', label: 'No se pudieron buscar sonidos', summary: null, page: null },
-      { key: 'borrarArchivos-3', name: 'borrarArchivos', state: 'output-error', label: 'Esa consulta no está disponible', summary: null, page: null },
-      { key: 'c5', name: 'buscarVideos', state: 'output-available', label: 'Videos encontrados', summary: 'Sin resultados', page: null },
-      { key: 'c6', name: 'listarPacksDeSonidos', state: 'input-available', label: 'Revisando packs de sonidos', summary: null, page: null },
+      { key: 'c1', name: 'consultarCalendario', state: 'input-available', label: 'Consultando el calendario', summary: null, page: null, web: false, sources: [] },
+      { key: 'c2', name: 'buscarCanciones', state: 'output-available', label: 'Canciones encontradas', summary: '2 canciones', page: '/canciones', web: false, sources: [] },
+      { key: 'c3', name: 'buscarSonidos', state: 'output-error', label: 'No se pudieron buscar sonidos', summary: null, page: null, web: false, sources: [] },
+      { key: 'borrarArchivos-3', name: 'borrarArchivos', state: 'output-error', label: 'Esa consulta no está disponible', summary: null, page: null, web: false, sources: [] },
+      { key: 'c5', name: 'buscarVideos', state: 'output-available', label: 'Videos encontrados', summary: 'Sin resultados', page: null, web: false, sources: [] },
+      { key: 'c6', name: 'listarPacksDeSonidos', state: 'input-available', label: 'Revisando packs de sonidos', summary: null, page: null, web: false, sources: [] },
     ])
   })
 })
