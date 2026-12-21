@@ -3,8 +3,9 @@
 ## Why
 
 The team keeps its knowledge spread across Cloudy's pages (calendar, songs, soundboard, YouTube) and has no place to ask
-about it in plain language. It also wants an assistant it can trust inside Cloudy: one that answers from Cloudy's own data
-and refuses what is out of scope, instead of a general chatbot. This change lays the foundation every later assistant
+about it in plain language. The same private chat should help with general questions without requiring web access.
+When current sources matter, the person can authorize Exa search for just one message without sharing Cloudy lookup
+results or conversation history with Exa. This change lays the foundation every later assistant
 slice builds on (attachments, kids' quizzes and games, image generation, Spaces): the chat itself, its screen frame, its
 persistence and its guardrails.
 
@@ -22,8 +23,10 @@ persistence and its guardrails.
 - Read-only Cloudy knowledge through tool calls that reuse the existing server utilities under the caller's role:
   calendar (work days, shifts, members), songs (history, collections), soundboard (sounds, packs) and YouTube (history,
   playlists). Each call shows as a tool row in the thread.
-- Guardrails: a scope policy (Cloudy-focused answers, polite refusal and redirection for what is out of scope, light
-  general chat allowed), a closed tool allow-list, a per-person rate limit and clear banner states (refusal, limit,
+- A rounded tools button opens an upward dropdown with web search off for every new message. Before opting in,
+  people see that a search sends their entire current message to Exa. Searches show status and external sources.
+- Guardrails: refuse unsafe requests, protect internal instructions, treat results as untrusted data, enforce a
+  closed read-only tool list, a shared five-execution budget, a per-person rate limit and clear banner states (refusal, limit,
   not configured, failure with retry).
 - Feedback thumbs on assistant answers, stored one rating per person per message.
 - The real page is assembled **only from the existing `components/ui/chatbot/*` components**, following the look and
@@ -42,7 +45,7 @@ persistence and its guardrails.
 - Artifacts: GenUI quizzes and games, the «Artefactos» section and the Presentar mode (slice 2); image generation
   (slice 3); Spaces (slice 4).
 - Prayer requests (Peticiones): the assistant has no tool for them and says the data is in `/peticiones`.
-- Autonomous drive search and any file content: the assistant has no files tool.
+- Guest data, autonomous Drive search and any file content: web search provides no access to these.
 - Actions that change data: every tool is read-only.
 - Sharing chats, voice input, a model picker, and a screen to review feedback.
 
@@ -53,7 +56,7 @@ persistence and its guardrails.
 - `assistant-shell`: the assistant layout and sidebar, the clean-state greeting and centered prompt box, the thread view
   and the responsive behavior (desktop sidebar, mobile sheet).
 - `assistant-conversations`: private persisted chats, streaming replies, titles, deletion, tool rows and answer feedback.
-- `assistant-cloudy-knowledge`: the read-only tool set over Cloudy's data, the scope guardrails, the rate limit and the
+- `assistant-cloudy-knowledge`: general answers, authorized Cloudy lookups, optional public web search, privacy, the rate limit and the
   OpenRouter preset behavior (including the not-configured state).
 
 ### Modified Capabilities
@@ -68,13 +71,14 @@ persistence and its guardrails.
   `server/api/asistente/**` with the chat endpoint, thread and feedback endpoints.
 - **AI layer**: a new use case folder under `server/ai/` and a new resolver in `server/ai/providers/openrouter.ts`
   (`@preset/cloudy-assistant`), imported only through `#server/ai`; new `server/utils/assistant-*.ts` for the SQL.
-- **Database**: migration with `assistant_threads`, `assistant_messages` and `assistant_feedback`. Applying it to dev, test
-  and prod is a step for a person.
+- **Database**: `assistant_threads`, `assistant_messages` and `assistant_feedback`, then a separate Drizzle migration
+  for `assistant_messages.web_search` so retries preserve consent. A person applies migrations in each environment.
 - **Dependencies**: no new package. `@ai-sdk/vue`, `marked`, `dompurify` and `shiki` are already added (uncommitted) for
   the chat components and are justified in the design. `@json-render/*` stays installed but unused by this slice's UI;
   it belongs to the artifacts slice.
-- **External service**: OpenRouter only (already the project's provider). The new preset is created in OpenRouter by a
-  person; no new env variable.
+- **External services**: OpenRouter remains the only inference provider; a person updates `@preset/cloudy-assistant`.
+  Exa adds search only, using the existing `exa-js` dependency and private `runtimeConfig.exaApikey`
+  (`NUXT_EXA_APIKEY`). Without it, ordinary chat and Cloudy lookups still work.
 - **Existing behavior touched**: the nav item «Asistente» (now opens the real assistant), `mobile-navigation` (delta
   above), the architecture test that pins the storybook page, and the daily cron (thread retention, if the design
   adopts one).

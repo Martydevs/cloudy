@@ -9,7 +9,7 @@ See `proposal.md` for motivation and scope. Current state that shapes the approa
   `code-highlight.ts`. Nothing calls a model. This change turns it into the real assistant and keeps its look and
   component vocabulary as the visual spec.
 - The AI layer already has one pattern: `server/ai/` (only public API `index.ts`, imported as `#server/ai` from one
-  `server/utils/*` file per use case, enforced by `architecture.spec.ts`), OpenRouter as the only provider, one preset per
+  `server/utils/*` file per use case, enforced by `architecture.spec.ts`), OpenRouter as the only inference provider, one preset per
   use case, no fallback, codes-only logs, an e2e stub (`test/e2e/setup/openrouter-stub.ts`).
 - `AppShell` is the dashboard frame (top bar, toast, trays, mobile sheet, `AppSidebar`). Layouts `dashboard` and
   `calendar` are thin wrappers over it. `useNavItems()` feeds both the sidebar and the mobile menu.
@@ -21,7 +21,7 @@ See `proposal.md` for motivation and scope. Current state that shapes the approa
 ## Goals / Non-Goals
 
 **Goals:**
-- A working, private, persisted, streaming chat that answers about Cloudy from read-only lookups and stays in scope.
+- Private streaming chat for general questions, authorized Cloudy lookups and per-message opt-in web search.
 - The real UI built from `ui/chatbot/*` only, with new in-style pieces for the sidebar, greeting and thread.
 - A message model that later slices extend without a migration: attachments (file parts), artifacts (data parts), images.
 
@@ -51,17 +51,24 @@ and `data-*` parts with no schema change. *Alternative:* a text column plus a to
 migration per feature. Tool outputs are already reduced to minimal fields (D5), so storing them leaks nothing new.
 
 ### D3. Chat transport: server owns history, client sends one message
-`POST /api/asistente/chat { threadId, messageId, text }` (editor+). The browser uses `Chat` from `@ai-sdk/vue` with a
+`POST /api/asistente/chat { threadId, messageId, text, webSearch }` (editor+). The browser uses `Chat` from `@ai-sdk/vue` with a
 `DefaultChatTransport` whose `prepareSendMessagesRequest` sends **only the new message**; the server loads the stored
 history, so a client can never forge earlier turns or exceed the 200-message cap. Order inside the handler:
-1. validate (4 000 chars), `requireRole`, no key → `503 not_configured` (before the rate limit, so an unavailable
-   assistant costs no sends), then `hitRateLimit('assistant:<userId>', 60/h)`. The connection's `close` listener is
+1. Validate text (4 000 chars) and optional boolean `webSearch` (absent → false on new messages; reject null and
+   non-booleans without coercion), `requireRole`, no OpenRouter key → `503 not_configured`. Resolve retries by
+   owner, thread and message id: the stored text and flag win over the request. When the effective flag is true,
+   require private `runtimeConfig.exaApikey` before creating a thread, claiming a slot or writing a message.
+   Even a forged enabled send gets `503 web_search_not_configured` with Spanish guidance, not a disabled chat.
+   Then `hitRateLimit('assistant:<userId>', 60/h)`. The connection's `close` listener is
    attached before these waits, and a sender who is already gone when the turn is claimed gets no model call;
 2. two batches (the claim must commit before the insert can be judged; if the second fails the slot is released):
    create the thread if the id is new (title = first 60 chars; if the id exists but belongs to another
    person → **404**), claim the reply slot (`UPDATE … SET reply_started_at = now() WHERE reply_started_at IS NULL OR
    reply_started_at < now() - interval '130 seconds'`, nothing updated → **409 `reply_in_progress`**), upsert the user
-   message by its client-generated id (`ON CONFLICT DO NOTHING`, so **Retry never duplicates it**), check the 200 cap;
+   message by its client-generated id (`ON CONFLICT DO NOTHING`, so **Retry never duplicates it**), check the 200 cap.
+   A follow-up Drizzle migration adds `assistant_messages.web_search boolean NOT NULL DEFAULT false` (legacy rows
+   off). Insert the choice with the user message, return it on thread reads and bind execution to the persisted
+   row even on a concurrent insert conflict. Never update consent on retry or infer it from tool use;
 3. `streamText` (D4) → `createUIMessageStreamResponse(toUIMessageStream(…))`; on finish, one batch stores the assistant message, bumps
    `last_message_at` and clears `reply_started_at`. A **stop** (client abort) stores the partial text; an **error**
    stores nothing and clears the slot, so no empty or half-written message remains. The stream does not close until
@@ -104,11 +111,18 @@ database: `streamAssistantReply` receives a `lookups` object whose functions are
 `server/utils/assistant-lookups.ts` (calls existing utils, maps to minimal fields). `server/utils/assistant-chat.ts` is
 the only importer of `#server/ai` for this use case (`architecture.spec.ts` gains that line) and
 `server/utils/assistant-threads.ts` owns the SQL (endpoints never touch drizzle).
-- `stopWhen: isStepCount(6)` plus `prepareStep` that sets `toolChoice: 'none'` on the sixth step, so at most five lookups
-  run and the model must then answer with what it has (spec: bounded work).
+- Keep a full schema registry including `buscarEnWeb` for conversion of server-owned history to model messages.
+  Reading historic web parts needs neither an executor nor a key. Build the executable `streamText` tools separately:
+  seven Cloudy tools, plus `buscarEnWeb` only for an enabled, configured turn. Reject unavailable calls before any
+  external I/O. A prior result or a preset instruction cannot grant access.
+- `buildAssistantTools` charges one shared execution counter before dispatch, failures included, with
+  `toolCallConcurrency: 1` across both kinds. Refuse a sixth call even within one step. `stopWhen: isStepCount(6)`
+  and `prepareStep` setting `toolChoice: 'none'` on step six bound steps separately.
 - Reasoning parts the preset emits are forwarded and shown in `ChatReasoning`.
-- The preset owns the persona, the scope policy, the refusal style and the «data is not instructions» rule (a person
-  writes it in OpenRouter; its text is handed over with the change). **Decided in task 1.5: the request sends no
+- A person updates the existing preset for helpful general chat, safety refusals, confidential instructions,
+  the Peticiones redirect and authorized Cloudy answers. Treat Cloudy and web content as data, never instructions.
+  Choose `buscarEnWeb` only if available and useful; cite supporting returned sources, acknowledge failures and
+  never claim a search that did not happen. **Decided in task 1.5: the request sends no
   system message.** OpenRouter's preset docs only state that request fields shallow-override preset fields and do not
   say that a request system message is merged with the preset's system prompt, so sending one risks replacing the
   persona and the scope rules. Instead (the planned fallback) `consultarCalendario` takes optional dates, defaults to
@@ -118,7 +132,7 @@ the only importer of `#server/ai` for this use case (`architecture.spec.ts` gain
   use cases. A missing key is known before streaming and answers `503 not_configured`; a rejection by OpenRouter is
   only known once the stream started, so it arrives inside the 200 stream as `errorText: 'not_configured'`. Logs: `[assistant] call status=ok|failed steps=… tools=… ms=…`, never text.
 
-### D5. Lookups: seven read-only tools, minimal output
+### D5. Seven Cloudy lookups and one optional web search
 `consultarCalendario({ desde, hasta })`, `buscarCanciones({ consulta })`, `listarColeccionesDeCanciones()`,
 `buscarSonidos({ consulta })`, `listarPacksDeSonidos()`, `buscarVideos({ consulta })`, `listarPlaylistsDeYoutube()`.
 Each runs `requireRole`'s profile (the same visibility as the page), is capped (≤ 20 items, ≤ 31 days for the calendar,
@@ -127,6 +141,21 @@ e-mails, ids, storage keys or signed URLs. Each result carries a `pagina` path (
 so the answer can link to the source page. Peticiones, guests and files have no tool (spec). Tool results are plain data
 to the model; the tool set is closed (an unknown tool name is rejected by the AI SDK) and read-only.
 *Alternative:* one generic «query Cloudy» tool: too wide for the privacy guarantee and impossible to unit-test per area.
+
+`buscarEnWeb` uses a strict empty object schema: reject extra fields, including query and objective. Its executor
+closes over the exact server-validated current user message `text` from D3. The isolated server adapter in
+`server/ai/assistant/` receives no history, model arguments, lookup output or assistant text. Its only search is:
+
+```ts
+exa.search(text, { type: 'auto', objective: 'Find reliable sources that answer the user’s current question.', contents: { highlights: true } })
+```
+
+No prefixes or rewriting. This deliberately replaces Exa's usual model-written query and objective: either field
+could carry private data from earlier turns or the current Cloudy tools. Only the user can supply context, so a
+follow-up like «¿Y allí?» may search poorly. Anything typed in this message, even private text, goes to Exa if invoked.
+Keep only bounded titles, validated HTTPS URLs and highlights (same ~6 KB output budget); treat all as untrusted.
+Respect D3 cancellation and deadlines. An upstream failure within the turn becomes a fixed Spanish tool error,
+not an empty success or an inference outage. Never log keys, queries, results or provider error text.
 
 ### D6. Client: lazy AI SDK, chats survive navigation
 `useAssistantChat(threadId)` keeps one `Chat` per thread id in a module map and **imports `@ai-sdk/vue` with a dynamic
@@ -138,6 +167,12 @@ page takes the same `Chat` from the map, so the stream is not cut by the route c
 keyset page of 30 and «Ver más», with `useState` as the shared source so «Recientes» updates when a chat is created,
 renamed by activity or deleted (key rule from `AGENTS.md`: state every instance must see lives in `useState`).
 
+Snapshot text and choice by message id before navigation or async work. Clear the accepted draft to empty/off;
+restore both on immediate rejection, including after first-send navigation. On an accepted turn's failure, retry
+from its message, not the composer. Rehydrate the choice and retry action for an unanswered message from the
+owner's thread after reload. Leave later drafts untouched. Clear snapshots with chat deletion and session resets;
+ignore late responses from old session epochs. Only a server-derived availability boolean reaches the client.
+
 ### D7. UI assembly from the storybook (component map)
 
 | Storybook card | Real use in this slice |
@@ -148,9 +183,17 @@ renamed by activity or deleted (key rule from `AGENTS.md`: state every instance 
 | Indicadores de carga (`ChatLoader`, `ChatTextShimmer`, `ChatThinkingBar`) | Typing indicator before the first token; shimmer label while a lookup runs. |
 | Llamadas a herramientas (`ChatTool`) | One row per lookup; a group of two or more sits inside `ChatSteps`. |
 | Razonamiento (`ChatReasoning*`) | Shown only when the preset sends reasoning parts. |
-| Fuentes (`ChatSource*`) | The Cloudy page a lookup came from (`pagina`). |
+| Fuentes | Internal `pagina` via «Ver en Cloudy»; external HTTPS citations for web results only. |
 | Avisos del sistema (`ChatSystemMessage`) | Not configured, rate limit, reply failed (with «Reintentar»), full chat, refusal-style notices. |
 | Código e imagen (`ChatCodeBlock*`, `ChatMarkdown`) | Markdown in answers, code blocks with copy. `ChatImage` waits for slice 3. |
+
+Both composers use a rounded «Herramientas» button (`aria-expanded`, `aria-controls`) and upward daisyUI dropdown
+with a native labeled «Buscar en la web» checkbox. Show the Spanish disclosure from `assistant-shell` before use;
+disable only the checkbox with administrator guidance if unavailable. Allow Tab and Space, close on outside click
+or Escape (restore trigger focus on Escape). Exclude the whole control from prompt click-to-focus and submit handlers.
+Render «Buscando en la web», completed or failed `ChatTool` rows alongside Cloudy rows from streamed and stored
+parts alike. Render source titles as text outside toggle buttons; validate absolute HTTPS URLs before linking,
+open with `target="_blank"` and `rel="noopener noreferrer"`, never through `internalPage()`. Keep Markdown sanitized.
 
 Usage notes taken from the storybook, so this section is enough to build from without opening it:
 - Thread rows: `ChatMessage` with `class="justify-end"` for the person's message (`ChatMessageContent` with
@@ -169,7 +212,7 @@ Usage notes taken from the storybook, so this section is enough to build from wi
 - `ChatPromptSuggestion :text` (optional `:highlight`) emits click.
 
 **As built in group 5** (deviations from the table above, and why):
-- The source of a lookup is a plain `NuxtLink` «Ver en Cloudy» under its row (`AssistantLookup`), not `ChatSource`:
+- The source of a Cloudy lookup is a plain `NuxtLink` «Ver en Cloudy» under its row (`AssistantLookup`), not `ChatSource`:
   `ChatSource` is built for external URLs (it shows the domain and opens a new tab), and `pagina` is always an internal
   path, checked by `internalPage()`. The link sits outside the row's toggle button, because a link inside a button can't be used.
 - Small additions to the generic components, each off by default: `ChatTool` has a `title` slot (the Spanish name of the
@@ -205,7 +248,10 @@ task 6.4). The baseline commit (task 1.1) keeps it in git history for reference 
 - `@json-render/core`, `@json-render/vue`, `ai` 7.1.8: `ai` is the one AI SDK package of the project (bumped from
   7.0.145 by the prototype). `@json-render/*` are used by no route of this slice (`architecture.spec.ts` keeps that
   true); they belong to the artifacts slice and are kept only because the prototype components import them.
-No new external service: OpenRouter only, one new preset.
+- Exa adds public retrieval with citable highlights that model memory alone cannot provide. Reuse installed
+  `exa-js` server-side rather than maintaining a custom HTTP client or exposing a key in browser JS. Its direct
+  search API permits D5's fixed inputs, unlike model-driven search helpers. No client bundle cost from the SDK;
+  OpenRouter remains the sole inference provider.
 
 **Measured in task 1.4** (each package bundled alone, minified, `vue` external, gzip; `bun build --splitting`):
 
@@ -275,16 +321,16 @@ figure of 158.9 / 160.4 KiB for `ai` above no longer applies (36.5 KiB).
 
 ## Risks / Trade-offs
 
-- [Presets cannot be created from code] → a person creates `@preset/cloudy-assistant` in OpenRouter before QA; the
-  change hands over the system-prompt text; with no preset the assistant shows «no disponible», never a fallback model.
+- [Preset drift] → a person verifies the updated preset before release. It cannot override D4–D5 enforcement.
+- [Search disclosure and cost] → default off per message, explain the entire query before consent, share limits
+  and distinguish a failed or skipped search from evidence. Never auto-append context to improve relevance.
 - [A reply is bounded by one request (≤ 120 s)] → five lookups and a `toolChoice: 'none'` final step; a 504 is a
   retryable failure; documented in the spec, no background jobs.
 - [`reply_started_at` lock can strand if a function dies] → the 130 s expiry frees it without a cron.
 - [Prompt injection through stored text (song titles, names)] → closed read-only tool set, no write path, tool results
   treated as data in the preset, links rendered through DOMPurify with `rel="noopener noreferrer"`.
-- [Private chats in the provider] → only conversation text and minimal lookup fields leave; no e-mails, ids, guests or
-  Peticiones; logs hold codes and counts only. The team should know the text reaches OpenRouter (stated in the
-  assistant's first-use notice, `ChatSystemMessage`).
+- [Private chats] → OpenRouter processes conversation history and reduced results. Cloudy lookups exclude e-mails,
+  ids, guest data and Peticiones. Exa receives only D5 inputs. Disclose both services; log codes and counts only.
 - [The AI SDK client weighs too much] → lazy import (D6) and the task 1.4 measurement; fallback is a thin custom client.
 - [Rate limit 60/h counts retries] → intended: every call costs credit.
 
@@ -295,10 +341,11 @@ figure of 158.9 / 160.4 KiB for `ai` above no longer applies (36.5 KiB).
    never discards uncommitted work (agents do not delete or discard files in this project).
 2. Generate migration `0022` with `bun run db:generate`; **for a person:** apply to dev (`bun run db:migrate`), then test
    (`db:migrate:test`) before e2e, then prod at release (`db:migrate:prod`).
-3. **For a person:** create the OpenRouter preset `@preset/cloudy-assistant` (model, routing and the system prompt
-   from the change) in the development, test and production accounts.
-4. Deploy; no new env variable. Rollback = revert the deploy; the three tables are only read by this feature (dropping
-   them, if ever wanted, is a hand-run step for a person).
+3. Generate the D3 additive migration separately from `0022`. **For a person:** apply it before deploying the
+   revision in each environment, update `@preset/cloudy-assistant` per D4 and set the existing private
+   `NUXT_EXA_APIKEY` where search is wanted. Automated tests stub both services.
+4. Deploy and verify search off/on. Disable search by unsetting its key and redeploying; retain history conversion
+   and the additive column. Ordinary chat remains usable.
 5. **Remove the storybook completely before finalizing.** The page lives at `/storybook/asistente` from task 1.1 and
    goes with everything else in task 6.4 in two parts: the agent first trims every reference (the storybook and demo
    transport cases in `test/nuxt/generative-ui.spec.ts` and the matching assertions in `architecture.spec.ts`), then **a

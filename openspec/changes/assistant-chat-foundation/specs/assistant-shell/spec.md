@@ -74,6 +74,32 @@ end the reply, keeping the part already received. The box SHALL NOT offer attach
 - **WHEN** the box holds only spaces and the person presses Enter
 - **THEN** nothing is sent
 
+### Requirement: Tools for one message
+Both composers SHALL have a rounded «Herramientas» button exposing its expanded state. Its upward dropdown SHALL
+contain a labeled «Buscar en la web» checkbox exposing its checked state, initially off for each new message.
+Interacting with the button, label or dropdown SHALL NOT trigger textarea focus or send a message.
+
+#### Scenario: Disclosure before selection
+- **WHEN** the person opens the dropdown
+- **THEN** visible text explains «Si se realiza la búsqueda, se enviará a Exa todo este mensaje. Incluye el contexto necesario y evita datos privados.»
+
+#### Scenario: Keyboard and dismissal
+- **WHEN** the person opens «Herramientas» with Enter or Space, tabs to the checkbox and presses Space
+- **THEN** the dropdown opens above the button, the checkbox toggles with visible focus and the button reports expanded
+- **AND** Escape closes it, reports collapsed and returns focus to the button; clicking outside also closes it
+
+#### Scenario: Accepted send
+- **WHEN** the person sends a message with search checked and it is accepted
+- **THEN** that message captures the selection and the next draft starts unchecked, including on the first transition to a thread
+
+#### Scenario: Immediate rejection
+- **WHEN** the send is refused before acceptance, for example at the hourly limit
+- **THEN** the composer restores both text and search selection for correction
+
+#### Scenario: No Exa key
+- **WHEN** OpenRouter is available but Exa is not configured
+- **THEN** only search is disabled with «La búsqueda web no está configurada. Pide ayuda a un administrador.» and the person can send ordinary messages
+
 ### Requirement: Thread view
 An open chat SHALL show its messages in order, the person's on one side and the assistant's on the other, with the
 prompt box fixed at the bottom of the content area. The view SHALL follow the newest text while the person has not

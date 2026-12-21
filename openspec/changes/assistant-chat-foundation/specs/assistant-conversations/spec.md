@@ -37,6 +37,23 @@ conversation.
 - **WHEN** the person stops a reply after some text arrived and reloads
 - **THEN** the thread shows that partial text as the assistant's message
 
+### Requirement: Search choice belongs to the stored user message
+Each accepted user message SHALL retain its own search choice. An omitted `webSearch` on a new message and legacy
+messages SHALL mean false. Non-boolean values SHALL be rejected before storage or provider calls. Retrying SHALL
+use the original stored text and choice, never overwrite them or change the next draft.
+
+#### Scenario: Retry after leaving
+- **WHEN** an enabled message is saved, the reply fails and the person navigates away, reloads the chat and retries
+- **THEN** the same message remains enabled even if the retry omits the flag, without duplicating it or enabling the next message
+
+#### Scenario: Retry cannot grant permission
+- **WHEN** a retry supplies true for a stored search-off message
+- **THEN** the message stays off and Exa is not called
+
+#### Scenario: Invalid choice
+- **WHEN** a person submits `webSearch` as `"true"`, null or a number
+- **THEN** the request is rejected without starting a turn
+
 ### Requirement: Message and chat limits
 A message SHALL hold at most 4 000 characters and a chat at most 200 messages. A message over the limit SHALL be
 refused with a Spanish message naming the limit, and a full chat SHALL tell the person to start a new one. Neither
@@ -74,6 +91,20 @@ explanation and SHALL NOT end the reply.
 #### Scenario: Failed lookup
 - **WHEN** a lookup fails
 - **THEN** its row shows the failure and the assistant still gives an answer that says the data could not be read
+
+### Requirement: Web search progress and sources
+Each web search SHALL appear alongside Cloudy lookups as a Spanish row showing progress, completion or failure.
+Completed and failed rows and their safe sources SHALL survive reload without another search. External sources SHALL
+use plain-text labels and validated absolute HTTPS links opening in a new tab without opener or referrer, separate
+from internal Cloudy `pagina` links. Unfinished calls SHALL NOT appear as running after reload.
+
+#### Scenario: Search with mixed links
+- **WHEN** a search streams, finishes with a valid HTTPS source and a script URL, and the person reloads
+- **THEN** the running row becomes completed and only the safe source remains clickable before and after reload
+
+#### Scenario: Failed search with a finished answer
+- **WHEN** Exa fails but the assistant finishes its reply
+- **THEN** a Spanish failure row remains after reload without fabricated evidence or raw provider details
 
 ### Requirement: Answers render as safe text
 The assistant's text SHALL be shown with basic formatting (paragraphs, lists, tables, emphasis, links and code blocks

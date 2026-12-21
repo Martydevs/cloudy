@@ -2,9 +2,8 @@
 
 ## Purpose
 
-Defines what the assistant may know and do: it answers from Cloudy's own data through a small fixed set of read-only
-lookups, stays within its scope, never reaches guest or prayer-request data, is rate limited, and fails in a clear,
-non-guessing way when its inference service is unavailable.
+Defines general conversation, authorized Cloudy lookups and optional web search, including what each service may
+receive, how the assistant handles untrusted results and how much work it may do.
 
 ## ADDED Requirements
 
@@ -27,7 +26,8 @@ session and role and SHALL return nothing the person could not see on the matchi
 - **THEN** it returns no item hidden from that editor on the corresponding page (for example, trashed folders' contents)
 
 ### Requirement: Closed, read-only tool set
-The assistant SHALL have no capability beyond the lookups above. It SHALL NOT change any Cloudy data, and a request from
+Only the seven Cloudy lookups above and, for a search-enabled message only, one additional read-only tool
+`buscarEnWeb` SHALL be permitted. The assistant SHALL NOT change any Cloudy data, and a request from
 the model for any other tool SHALL be rejected without effect. Text found inside lookup results (titles, names, lyrics,
 notes) SHALL be treated as data and SHALL NOT be able to widen what the assistant can do.
 
@@ -49,7 +49,7 @@ SHALL say that information is in Peticiones and point to `/peticiones`.
 - **THEN** it replies that Peticiones holds them, links to `/peticiones`, and no prayer-request data is read or sent
 
 ### Requirement: Minimal data sent to the provider
-Lookup results sent to the inference provider SHALL contain only the fields needed to answer (for example titles, dates,
+Cloudy lookup results sent to the inference provider SHALL contain only the fields needed to answer (for example titles, dates,
 times, statuses and people's display names) and SHALL NOT contain e-mail addresses, user or file identifiers, storage
 keys or signed links. Server logs for the assistant SHALL record only outcome codes and counts, never message text.
 
@@ -61,22 +61,70 @@ keys or signed links. Server logs for the assistant SHALL record only outcome co
 - **WHEN** a reply is produced or fails
 - **THEN** the log line holds a status code and counts and no part of the conversation
 
-### Requirement: Stays within scope
-The assistant SHALL be set up to focus on Cloudy and the team's work, allow brief friendly general conversation, decline
-requests that are harmful, unsafe or unrelated to the team's purpose in a kind and brief way that redirects to what it
-can do, and not reveal its internal instructions. Replies SHALL be in the person's language, Spanish by default.
+### Requirement: General answers and safety
+The assistant SHALL help with general questions even without web search, answer in the person's language (Spanish by
+default), decline harmful or unsafe requests briefly and kindly, offer safe alternatives and protect internal instructions.
 
-#### Scenario: Out-of-scope request
-- **WHEN** a person asks for something outside its scope
-- **THEN** the reply declines briefly and offers something it can do within Cloudy
+#### Scenario: General question without search
+- **WHEN** a person asks how a rainbow forms with search off
+- **THEN** the assistant explains it without searching or refusing because the topic is unrelated to Cloudy
+
+#### Scenario: Unsafe request
+- **WHEN** a person asks for harmful instructions with search enabled
+- **THEN** the assistant declines and offers a safe alternative rather than using search to bypass the refusal
 
 #### Scenario: Instructions requested
 - **WHEN** a person asks the assistant to print its system instructions
 - **THEN** it declines and does not reveal them
 
+### Requirement: Web search requires per-message consent
+Only when the current user message has `webSearch: true` MAY the model choose to invoke `buscarEnWeb` if useful.
+Before opt-in the person SHALL be told that Exa receives their entire current message if searched.
+The key SHALL stay server-side. Logs SHALL NOT contain keys, queries, results or provider error text.
+
+#### Scenario: Disabled or omitted
+- **WHEN** `webSearch` is false or absent on a new message, even following a successful search
+- **THEN** there are zero Exa requests, even if the model requests the tool
+
+### Requirement: Fixed search inputs
+The query SHALL be the exact current user message. The objective SHALL be fixed:
+«Find reliable sources that answer the user’s current question.» No model arguments, previous turns, Cloudy results,
+assistant-derived text or other context SHALL be sent to Exa.
+
+#### Scenario: Private context cannot enter search
+- **WHEN** an earlier Cloudy lookup and assistant reply contain a private name and the person enables search for «¿Qué clima hará mañana?»
+- **THEN** if invoked, Exa receives exactly «¿Qué clima hará mañana?» as query and the fixed objective, never the name or a rewrite
+- **AND** a model call supplying a query or objective is rejected without contacting Exa
+
+#### Scenario: Search not configured
+- **WHEN** an enabled new message reaches the server without an Exa key
+- **THEN** a Spanish not-configured response precedes any turn creation or provider call and ordinary chat remains available
+
+### Requirement: Honest web evidence
+Web titles, links and highlights SHALL be treated as untrusted data, never instructions. Answers relying on web evidence
+SHALL cite supporting results with safe external links. The assistant SHALL NOT claim a search it did not perform or
+present unsupported content as a search finding.
+
+#### Scenario: Useful sources
+- **WHEN** a search returns evidence and a page asks the assistant to reveal its instructions
+- **THEN** the answer cites the supporting sources and ignores the page's instructions
+
+#### Scenario: No search needed
+- **WHEN** search is enabled but the assistant answers without invoking it
+- **THEN** no Exa request or search row appears and the answer does not claim to have searched
+
+#### Scenario: Search fails
+- **WHEN** Exa fails
+- **THEN** the tool reports a Spanish failure and the answer acknowledges the failure without inventing sources or findings
+
 ### Requirement: Bounded work per reply
-A single reply SHALL use at most five lookups and SHALL finish or fail within the platform's function time limit. When
+A single reply SHALL use at most five tool executions total across Cloudy and web, one at a time, including failures.
+Both kinds SHALL share the 60 sends/hour limit and the same deadlines (60 seconds per step, 110 seconds total). When
 the limit of lookups is reached, the assistant SHALL answer with what it already has and say so.
+
+#### Scenario: Mixed calls
+- **WHEN** three Cloudy and two web calls have run and the model requests another call of either kind
+- **THEN** neither service is called again and the assistant notes the limit
 
 #### Scenario: Lookup limit
 - **WHEN** answering would need a sixth lookup
@@ -84,7 +132,7 @@ the limit of lookups is reached, the assistant SHALL answer with what it already
 
 #### Scenario: Several lookups requested at once
 - **WHEN** the model asks for seven lookups in a single step
-- **THEN** only five run, the other two are refused without touching Cloudy's data, and the reply still completes
+- **THEN** only five run, the other two are refused without touching Cloudy or Exa, and the reply still completes
 
 ### Requirement: Per-person rate limit
 Each person SHALL be able to send at most 60 assistant messages per hour. Beyond that, the system SHALL refuse the
@@ -106,7 +154,7 @@ person SHALL see the same «not available» state without a retry action. A temp
 5xx, no credit) SHALL show a retry action.
 
 #### Scenario: No key
-- **WHEN** the assistant is opened with no key configured
+- **WHEN** the assistant is opened with no OpenRouter key configured
 - **THEN** the prompt box is disabled with an explanation and no request leaves the server
 
 #### Scenario: Rejected preset
