@@ -50,6 +50,7 @@
     "daisyui": "^5.7.50",
     "dompurify": "3.5.1",
     "drizzle-orm": "^0.45.4",
+    "exa-js": "^2.31.0",
     "heic-to": "^1.6.6",
     "howler": "2.2.4",
     "marked": "18.4.2",
