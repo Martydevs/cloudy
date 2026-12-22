@@ -95,9 +95,10 @@ function choose(key: string) {
     >
       <Icon name="lucide:ellipsis" class="size-5" aria-hidden="true" />
     </button>
-    <Teleport to="body" :disabled="!floating">
+    <!-- El `<Teleport>` solo se monta con el menú abierto: así no deja anclas en `body` durante el SSR (que se
+         desordenaban respecto a las de `AppSidebar` cuando la lista cargaba en `onServerPrefetch`). -->
+    <Teleport v-if="open" to="body" :disabled="!floating">
       <ul
-        v-if="open"
         :id="menuId"
         ref="panel"
         role="menu"

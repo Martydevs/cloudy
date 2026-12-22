@@ -12,7 +12,7 @@ import {
 } from '#shared/constants/songs'
 import { PRAYER_IMAGE_RETENTION_DAYS, PRAYER_MAX_SELECTION } from '#shared/constants/prayers'
 import { CALENDAR_MESSAGES, USUAL_WORK_DAY_HINT, WORK_DAY_MAX_MEMBERS, WORK_DAY_MAX_SLOTS } from '#shared/constants/calendar'
-import { ASSISTANT_MESSAGE_MAX, ASSISTANT_RETENTION_DAYS, ASSISTANT_THREAD_MAX_MESSAGES } from '#shared/constants/assistant'
+import { ASSISTANT_MESSAGE_MAX, ASSISTANT_RETENTION_DAYS, ASSISTANT_THREAD_MAX_MESSAGES, ASSISTANT_WEB_SEARCH_TOOL } from '#shared/constants/assistant'
 
 /** «1 elemento» / «4 elementos». */
 export function pluralize(n: number, singular: string, plural: string): string {
@@ -1129,7 +1129,7 @@ export const messages = {
     assistantName: 'Asistente',
     /** Nombre de cada consulta en su fila (en curso / hecha / fallida). */
     tools: {
-      buscarEnWeb: { running: 'Buscando en la web', done: 'Búsqueda web completada', failed: WEB_SEARCH_FAILED },
+      [ASSISTANT_WEB_SEARCH_TOOL]: { running: 'Buscando en la web', done: 'Búsqueda web completada', failed: WEB_SEARCH_FAILED },
       consultarCalendario: { running: 'Consultando el calendario', done: 'Calendario consultado', failed: 'No se pudo consultar el calendario' },
       buscarCanciones: { running: 'Buscando canciones', done: 'Canciones encontradas', failed: 'No se pudieron buscar canciones' },
       listarColeccionesDeCanciones: { running: 'Revisando colecciones de canciones', done: 'Colecciones de canciones revisadas', failed: 'No se pudieron revisar las colecciones' },

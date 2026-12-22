@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { ASSISTANT_WEB_SEARCH_TOOL } from '../../../shared/constants/assistant'
 
 /** Preset de la generación (`OPENROUTER_PRAY_REQUESTS_MODEL`). */
 export const PRAYER_PRESET = '@preset/pray-requests-image-generation'
@@ -338,7 +339,7 @@ export async function startAiStub(): Promise<{ url: string, close: () => Promise
         let finish = 'stop'
         const web = has('web') || has('web-falla')
         if ((web || has('consulta')) && call.roles.at(-1) === 'user') {
-          const name = web ? 'buscarEnWeb' : 'consultarCalendario'
+          const name = web ? ASSISTANT_WEB_SEARCH_TOOL : 'consultarCalendario'
           deltas.push({ role: 'assistant', tool_calls: [{ index: 0, id: `call_${n}`, type: 'function', function: { name, arguments: '{}' } }] })
           finish = 'tool_calls'
         }

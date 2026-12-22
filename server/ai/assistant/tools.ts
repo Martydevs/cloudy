@@ -5,7 +5,7 @@
 // archivos.
 import { tool } from 'ai'
 import { z } from 'zod'
-import { ASSISTANT_MAX_LOOKUPS, ASSISTANT_MESSAGES } from '#shared/constants/assistant'
+import { ASSISTANT_MAX_LOOKUPS, ASSISTANT_MESSAGES, ASSISTANT_WEB_SEARCH_TOOL } from '#shared/constants/assistant'
 import { searchWeb, type WebSearch } from './web-search'
 
 export const webSchema = tool({
@@ -67,7 +67,7 @@ function limitLookups(source: AssistantLookups, max: number) {
       return source[name](input)
     }) as AssistantLookups[N]
   return {
-    buscarEnWeb(web: WebSearch, signal?: AbortSignal) {
+    [ASSISTANT_WEB_SEARCH_TOOL](web: WebSearch, signal?: AbortSignal) {
       charge()
       return searchWeb(web, signal)
     },
@@ -89,10 +89,10 @@ export function buildAssistantTools(source: AssistantLookups, max: number = ASSI
   const lookups = limitLookups(source, max)
   return {
     ...(web && {
-      buscarEnWeb: tool({
+      [ASSISTANT_WEB_SEARCH_TOOL]: tool({
         description: webSchema.description,
         inputSchema: webSchema.inputSchema,
-        execute: (_, { abortSignal }) => lookups.buscarEnWeb(web, abortSignal),
+        execute: (_, { abortSignal }) => lookups[ASSISTANT_WEB_SEARCH_TOOL](web, abortSignal),
       }),
     }),
     consultarCalendario: tool({

@@ -166,6 +166,7 @@ files: set the same names per environment in the project settings.
 `NUXT_NEON_AUTH_COOKIE_SECRET`, `NUXT_AWS_ENDPOINT_URL_S3`, `NUXT_AWS_ACCESS_KEY_ID`,
 `NUXT_AWS_SECRET_ACCESS_KEY`, `NUXT_AWS_REGION`, `NUXT_S3_BUCKET`, `NUXT_PUBLIC_SITE_URL`,
 `NUXT_OPENROUTER_APIKEY` (empty = Peticiones and Asistente report that AI is unavailable), `NUXT_OPENROUTER_BASE_URL` (empty = OpenRouter; e2e only),
+`NUXT_EXA_APIKEY` (optional Exa web search in Asistente; empty = search disabled, ordinary chat works), `NUXT_EXA_BASE_URL` (empty = Exa; e2e only),
 `NUXT_CLOUDY_API_URL` + `NUXT_CLOUDY_API_KEY` (YouTube downloads, lyrics extraction and lyrics presentations; empty = the pages answer "not configured"; e2e point the URL
 at `test/e2e/setup/cloudy-api-stub.ts`), `CRON_SECRET`, `NUXT_RATE_LIMIT_SALT`. `NUXT_NEON_JWKS_URL` is present but intentionally unused in v1. There is no Neon Realtime
 config: "realtime" is client polling (`/api/realtime/pulse`).
@@ -227,7 +228,15 @@ Never print or commit their values.
   call; mock `POST /api/asistente/chat` with `page.route` in browser QA. The stub supports `consulta`, `razonamiento`, `asistente-falla`, `sin-credito`,
   `clave-rechazada` and `falla-una-vez`, with `assistantDelayMs` for streamed chunks and `assistantText` to choose the
   reply (hostile Markdown for the sanitizer e2e). `assistantCalls()` exposes the recorded model calls, with `toolContent`
-  (what the model read from the lookups). `E2E_BUILD=1` (set by the e2e global setup) builds with hidden source maps so
+  (what the model read from the lookups). **Optional web search** (group 8, migration `0023` adds `web_search` on
+  `assistant_messages`): `buscarEnWeb` (`ASSISTANT_WEB_SEARCH_TOOL` in `shared/constants/assistant.ts`) is isolated in
+  `server/ai/assistant/web-search.ts` (`exa-js`, 15 s timeout, strict empty input schema, shared serial five-call cap
+  with the Cloudy lookups). It receives only the authorized current message text and a fixed objective — never history
+  or model arguments — and returns up to 20 HTTPS sources without credentials (`assistantSourceUrl`). An empty
+  `NUXT_EXA_APIKEY` disables search (forged `webSearch: true` sends return 503 `web_search_not_configured` before DB
+  writes, while ordinary chat still works). In e2e, `NUXT_EXA_BASE_URL` points at the stub, which adds scenarios
+  `web` (returns a valid source and an unsafe link the UI must drop) and `web-falla` (500 on `/search`);
+  `searchCalls()` exposes recorded Exa requests. `E2E_BUILD=1` (set by the e2e global setup) builds with hidden source maps so
   `performance.spec.ts` can tell which packages each chunk holds. `test/nuxt/assistant-chat.spec.ts` mocks `@ai-sdk/vue` and `ai` with a fake `Chat`.
 - Regle: `useRegleSchema` only exposes `$validate`/`$pending` at the root (fields keep `$touch`, `$reset`, `$errors`). The plugin
   `@regle/nuxt` registers loads normally, so Regle travels in the shared entry chunk of every route (heaviest route ≈ 158 KiB gzip).

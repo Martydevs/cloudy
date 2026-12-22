@@ -273,9 +273,8 @@ useEventListener('scroll', closeAccountMenu, { passive: true, capture: true })
       </button>
     </div>
 
-    <Teleport to="body">
+    <Teleport v-if="accountMenu" to="body">
       <ul
-        v-if="accountMenu"
         ref="accountMenuEl"
         role="menu"
         aria-label="Cuenta"
@@ -306,9 +305,8 @@ useEventListener('scroll', closeAccountMenu, { passive: true, capture: true })
       </ul>
     </Teleport>
 
-    <Teleport to="body">
+    <Teleport v-if="tip" to="body">
       <div
-        v-if="tip"
         class="pointer-events-none fixed z-50 -translate-y-1/2 rounded-field bg-neutral px-2 py-1 text-sm font-normal leading-tight text-neutral-content"
         :style="{ top: `${tip.top}px`, left: `${tip.left}px` }"
         aria-hidden="true"

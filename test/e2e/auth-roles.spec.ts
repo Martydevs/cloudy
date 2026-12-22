@@ -50,7 +50,7 @@ describe('US2 · registro y acceso por rol', () => {
     await page.waitForURL(url => url.pathname === '/login')
     await page.goto(`${E2E_URL}/archivos`)
     await page.waitForURL(url => url.pathname === '/login')
-    expect(new URL(page.url()).search).toBe('?redirect=%2Farchivos')
+    expect(new URL(page.url()).searchParams.get('redirect')).toBe('/archivos')
     await page.close()
   })
 

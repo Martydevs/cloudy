@@ -11,7 +11,7 @@
 // - Se consume el flujo en el servidor (`consumeStream`): si el cliente se va sin avisar, la respuesta se guarda igual.
 import type { LanguageModel, UIMessage, UIMessageChunk } from 'ai'
 import { convertToModelMessages, createUIMessageStreamResponse, isStepCount, LoadAPIKeyError, RetryError, streamText, toUIMessageStream } from 'ai'
-import { ASSISTANT_MAX_LOOKUPS, ASSISTANT_MESSAGES } from '#shared/constants/assistant'
+import { ASSISTANT_MAX_LOOKUPS, ASSISTANT_MESSAGES, ASSISTANT_WEB_SEARCH_TOOL } from '#shared/constants/assistant'
 import type { AssistantLookups } from './tools'
 import { buildAssistantTools, webSchema } from './tools'
 import type { WebSearch } from './web-search'
@@ -102,7 +102,7 @@ export async function streamAssistantReply(options: StreamAssistantReplyOptions)
   const tools = buildAssistantTools(options.lookups, ASSISTANT_MAX_LOOKUPS, options.web)
   const history = options.history as UIMessage[]
   const messages = await convertToModelMessages(history, {
-    tools: { ...tools, buscarEnWeb: webSchema }, ignoreIncompleteToolCalls: true,
+    tools: { ...tools, [ASSISTANT_WEB_SEARCH_TOOL]: webSchema }, ignoreIncompleteToolCalls: true,
   })
   const cap = AbortSignal.timeout(options.capMs ?? HARD_CAP_MS)
   const signal = options.abortSignal ? AbortSignal.any([options.abortSignal, cap]) : cap
