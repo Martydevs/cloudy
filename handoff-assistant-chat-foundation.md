@@ -1,60 +1,68 @@
-# Handoff: assistant-chat-foundation (web search review pass)
+# Handoff: assistant-chat-foundation (local verification & follow-up)
 
 Branch `assistant-chat-foundation`, change `openspec/changes/assistant-chat-foundation/`. Read `AGENTS.md` first
-(rules, definition of done, no destructive commands). **Nothing from this session is committed.**
+(rules, definition of done, no destructive commands).
 
 ## State of the working tree
 
-Uncommitted work = group 8 of `tasks.md` (general chat + optional Exa web search, tasks 8.2–8.7 ticked) plus a
-review/refactor pass over its frontend and spec files. Also untracked and not reviewed: `EXA_WEB_SEARCH_PLAN.md`,
-`.agents/skills/build-with-exa/`, `.mcp.json.lock`, `drizzle/0023_assistant_web_search.sql` (+ snapshot),
-`server/ai/assistant/web-search.ts`.
+- HEAD is `c1ea606` (`fix(asistente): documentar búsqueda web, usar constante y corregir regresiones e2e`), **1 commit
+  ahead of `origin/assistant-chat-foundation`** (not pushed yet).
+- Group 8 of `tasks.md` (general chat + optional Exa web search, tasks 8.1–8.7 all ticked) and the follow-up fixes below
+  are committed. Uncommitted changes in the working tree: `test/db/soundboard-upload-race.spec.ts`, `test/db/target.ts`,
+  `test/unit/db-test-target.spec.ts`, `vitest.config.ts`, `AGENTS.md`, `openspec/changes/assistant-chat-foundation/tasks.md`,
+  and this handoff file.
 
-## What the review pass changed (frontend only)
+## What was done since the last handoff
 
-- `app/utils/assistant-chat.ts`: `AssistantDraft { text, webSearch }`, `AssistantSource`, `webSources()` (https only,
-  no credentials, deduped, trimmed title or hostname); `toolViews` rows now carry `web` and `sources`.
-- `shared/constants/assistant.ts`: `ASSISTANT_WEB_SEARCH_TOOL = 'buscarEnWeb'` (used in `app/`; `server/ai/assistant/`
-  still uses the literal).
-- `app/composables/useAssistantDraft.ts` (new): draft text + permission and `restore(draft)`, shared by
-  `pages/asistente/index.vue` and `[id].vue`.
-- `useAssistantChat`: `send(id, draft, stored)`, `clearRestored()` (was `takeRestored`).
-- `AssistantComposer` emits `submit: [draft]`; `AssistantLookup` reads `view.web` / `view.sources`;
-  `AssistantMessage` uses a `stepsLabel` computed; `AssistantTools.vue` documented and reformatted.
-- `messages.ts`: one `WEB_SEARCH_FAILED` text for the failed web row and its label (the label was shorter before).
-- Specs: new unit cases for `webSources` and web rows in `test/unit/assistant-chat-client.spec.ts`; composer `submit`
-  payloads updated in `test/nuxt/assistant-chat.spec.ts`; formatter damage fixed in `test/e2e/setup/fixtures.ts`,
-  `openrouter-stub.ts`, `assistant-chat-ai.spec.ts`.
+- **Replaced `'buscarEnWeb'` literals with `ASSISTANT_WEB_SEARCH_TOOL`** (`shared/constants/assistant.ts`) in
+  `server/ai/assistant/chat.ts`, `server/ai/assistant/tools.ts`, `app/utils/messages.ts`, and
+  `test/e2e/setup/openrouter-stub.ts`.
+- **Updated `AGENTS.md`**: added `NUXT_EXA_APIKEY` / `NUXT_EXA_BASE_URL` to the environment variable list and
+  documented optional web search (`buscarEnWeb`, `server/ai/assistant/web-search.ts`, migration `0023`, stub scenarios
+  `web` / `web-falla`, `searchCalls()`) in the Asistente gotcha.
+- **Fixed two E2E regressions** surfaced by the full `bun run test:e2e` run (after the Nuxt 4.7.1 / Vue 3.5.48 bump):
+  - `test/e2e/auth-roles.spec.ts`: asserted `searchParams.get('redirect') === '/archivos'` (matching the rest of the
+    E2E specs) because Nuxt 4.7.1 + Vue Router 5.7.6 normalize SSR `navigateTo()` query strings leaving `/` unencoded.
+  - `app/components/ui/ActionMenu.vue` and `app/components/app/AppSidebar.vue`: moved `v-if` onto `<Teleport to="body">`
+    so closed menus/tooltips emit no SSR teleport anchors, fixing the `/youtube` hydration mismatch when async
+    `YoutubeHistoryList` rendered after `AppSidebar`.
+- **Switched `test:db` to `.env.test`'s `NUXT_DATABASE_URL`** (uncommitted): updated
+  `test/db/soundboard-upload-race.spec.ts`, `test/db/target.ts`, `test/unit/db-test-target.spec.ts`, `vitest.config.ts`,
+  and `AGENTS.md` to read `NUXT_DATABASE_URL` from `.env.test` (refusing `.env.development` and `.env`, pooled or
+  direct) and strip `-pooler` for WebSocket sessions so `pg_backend_pid()` stays stable across transactions.
 
 ## Verified
 
-- `bun run typecheck`: clean.
-- `bun run test:coverage` (unit + nuxt): 212 files, 3602 tests, gates hold (96.84 / 92.05 / 95.05 / 97.92).
-- `bunx vitest run --project e2e test/e2e/assistant.spec.ts`: 15 passed. Its global setup applied pending migrations
-  (including `0023`) to the **test** branch.
-- `oxlint` ad hoc over changed files: clean (the repo has no linter script).
-- Latest env-free check (no `.env`): `bun run test:unit` (94 files, 1861 tests) and `bun run typecheck` passed.
+- `nuxt typecheck`: passed (58.0s).
+- `vitest run --project nuxt`: 118 files, 1,741 tests passed (46.34s).
+- `vitest run --project unit --project nuxt --coverage`: 212 files, 3,602 tests passed; gates hold
+  (96.84% statements / 92.05% branches / 95.05% functions / 97.92% lines; threshold 92%).
+- `nuxt build`: passed (25.9s; client 6.39 MB / 1.88 MB gzip, server 1.77 MB, nitro 16.02 MB).
+- `bun run test:db`: 1 file, 3/3 tests passed (10.24s) against `.env.test`'s Neon branch; `test/unit/db-test-target.spec.ts`
+  10/10 passed.
+- Full `bun run test:e2e`: 30/32 files passed (354/356 tests) on the initial run; the 2 failures were fixed and
+  re-verified individually:
+  - `test/e2e/youtube-history.spec.ts`: 6/6 passed (0 hydration errors).
+  - `test/e2e/auth-roles.spec.ts`: 5/5 passed.
+- `vitest run --project e2e test/e2e/assistant.spec.ts test/e2e/assistant-api.spec.ts` (after the constant + `AGENTS.md`
+  changes): 2 files, 27/27 tests passed (93.31s).
 
 ## Not done
 
-- **Run remaining tests locally (require `.env` / DB, not run in remote env):**
-  - `bun run test:nuxt` (loads `.env.test`)
-  - `bun run test:coverage` (unit + nuxt, loads `.env.test`)
-  - Full `bun run test:e2e` (requires `.env.test`; leave ~5 min between e2e runs: auth lockout)
-  - `bun run test:db` (skips unless `CLOUDY_DB_TEST_URL` points to a disposable migrated database)
-  - Standalone `bun run build`
-- Browser pass at 360 px and ≥ 1280 px, both themes. Mock `POST /api/asistente/chat` with `page.route`: a real send
-  in dev is a paid OpenRouter call.
+- Browser pass at 360 px and ≥ 1280 px, both themes (mock `POST /api/asistente/chat` with `page.route`: a real send in
+  dev is a paid OpenRouter call).
 - Review of the server side of group 8 (`server/ai/assistant/*`, `server/utils/assistant-*`, `server/api/asistente/*`)
-  and of the branch's committed work against `main` (399 files, ~250 frontend/spec).
-- Open tasks in `tasks.md`: 6.5, 7.10–7.13, 8.1 (mostly "for a person": preset update, Exa key, dev/prod migration).
-- `AGENTS.md` does not yet describe web search (`buscarEnWeb`, `NUXT_EXA_APIKEY`, `NUXT_EXA_BASE_URL`, migration
-  `0023`, stub scenarios `web` / `web-falla`, `searchCalls()`).
+  and of the branch's committed work against `main`.
+- Open tasks in `openspec/changes/assistant-chat-foundation/tasks.md`: 6.5, 7.10, 7.13 (7.11, 7.12, and all of group 8
+  are marked done).
+- Push `assistant-chat-foundation` (and commit or remove this handoff file when done).
 
 ## Suggested next steps
 
-1. Run the rest of the tests locally (`test:nuxt`, `test:coverage`, `test:e2e`, `test:db`, and `build`) and report any failures.
-2. Review `server/` files of group 8 with the same criteria; switch the literal to `ASSISTANT_WEB_SEARCH_TOOL`.
-3. Update the Asistente gotcha in `AGENTS.md` for web search.
-4. Do the browser pass; report before ticking 6.5.
-5. Ask before committing (Conventional Commits, e.g. `feat(asistente): búsqueda web opcional con Exa`).
+1. Do the browser pass at 360 px and ≥ 1280 px in both themes (stubbing `POST /api/asistente/chat`), then report before
+   ticking 6.5.
+2. Review the server side of group 8 (`server/ai/assistant/*`, `server/utils/assistant-*`, `server/api/asistente/*`) and
+   the overall branch diff against `main`.
+3. Run `openspec validate assistant-chat-foundation --strict` and complete the remaining manual tasks (7.10, 7.13,
+   dev/prod migrations).
+4. Push `assistant-chat-foundation` when ready.

@@ -40,8 +40,8 @@ export default defineConfig({
         },
       }),
       {
-        // Regresiones que necesitan un PostgreSQL de verdad (sesiones concurrentes). Sin `CLOUDY_DB_TEST_URL` (una base
-        // desechable, nunca las de la app) se saltan solas.
+        // Regresiones que necesitan un PostgreSQL de verdad (sesiones concurrentes). Usa `NUXT_DATABASE_URL` de `.env.test`
+        // (nunca desarrollo ni producción); sin ella se saltan solas.
         resolve: {
           alias: {
             '#shared': fileURLToPath(new URL('./shared', import.meta.url)),

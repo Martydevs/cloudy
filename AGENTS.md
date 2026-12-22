@@ -47,7 +47,7 @@ bun run test:unit        # test/unit — pure logic
 bun run test:nuxt        # test/nuxt — components (happy-dom, loads .env.test)
 bun run test:e2e         # test/e2e — real browser against the test branch (.env.test)
 bun run test:coverage    # unit + nuxt with coverage thresholds
-bun run test:db          # test/db — regressions that need a real PostgreSQL; skipped unless CLOUDY_DB_TEST_URL is a disposable migrated database
+bun run test:db          # test/db — regressions that need a real PostgreSQL; uses NUXT_DATABASE_URL from .env.test (refuses dev/prod)
 bun run db:generate      # new Drizzle migration from server/db/schema.ts
 bun run db:migrate       # development branch · db:migrate:test · db:migrate:prod
 bun run storage:setup    # bucket CORS, development · storage:setup:test · storage:setup:prod
@@ -594,8 +594,8 @@ Never print or commit their values.
   **first statement of the same `db.batch`** as the statement that decides. An `EXISTS` in each statement is not mutual exclusion (both passed at once and left a
   registered sound with its audio in the trash), and the lock must not move into the deciding statement: a statement that waits for a lock keeps the snapshot it
   took before waiting; the next statement of a `READ COMMITTED` transaction takes a new one. The lock is the file's row, so other files never wait.
-  `test/db/soundboard-upload-race.spec.ts` (`bun run test:db`) runs both orderings on two real sessions behind a barrier transaction; it needs
-  `CLOUDY_DB_TEST_URL` (a disposable migrated database; it refuses the app's three env files' databases and the process's own `NUXT_DATABASE_URL`, pooled or direct, checked in `test/db/target.ts` before any connection and covered offline by `test/unit/db-test-target.spec.ts`; a missing env file is skipped, but one that exists and cannot be read stops the run (`readEnvFileIfPresent` in `scripts/env.ts`), because an unknown protected database cannot be ruled out; it deletes nothing and leaves rows tagged `race-<run>`). Stopping a send (cancel, leaving, or a full board) also releases rows still waiting for their audio to be read, the folder or the ticket
+  `test/db/soundboard-upload-race.spec.ts` (`bun run test:db`) runs both orderings on two real sessions behind a barrier transaction; it uses
+  `NUXT_DATABASE_URL` from `.env.test` (refusing `.env.development` and `.env`, pooled or direct, checked in `test/db/target.ts` before any connection and covered offline by `test/unit/db-test-target.spec.ts`; a missing env file is skipped, but a protected one that exists and cannot be read stops the run (`readEnvFileIfPresent` in `scripts/env.ts`), because an unknown protected database cannot be ruled out; it deletes nothing and leaves rows tagged `race-<run>`). Stopping a send (cancel, leaving, or a full board) also releases rows still waiting for their audio to be read, the folder or the ticket
   (`SubmitControl`: `halted()` is rechecked after every wait, so no PUT starts on a stopped send; the folder and ticket requests are awaited through
   `unlessStopped`, so the row is released **while the request is still pending**: a late folder asks for no ticket, a late ticket releases its reservation once,
   also when it arrives during the next send); a full board does not abort PUTs already running. A row

@@ -10,13 +10,12 @@
 // fila por orden de llegada (el primero espera a la transacción, el segundo al turno de la fila), y eso es lo que fija
 // quién gana.
 //
-// **No corre sola**: necesita `CLOUDY_DB_TEST_URL`, la URL de una base desechable con las migraciones aplicadas (por
-// ejemplo, una rama de Neon creada para esto). Se niega a usar las bases de `.env`, `.env.development` y `.env.test` y la
-// de `NUXT_DATABASE_URL` del entorno del proceso (`./target.ts`, que se comprueba antes de abrir ninguna conexión). No
-// borra nada: deja unas filas marcadas con `race-<id de la corrida>` (un perfil, tres archivos de audio sin objeto en el
-// bucket, un sonido o dos y, si faltaba, la carpeta «Soundboard»).
+// Usa `NUXT_DATABASE_URL` de `.env.test` (o del entorno si no existe `.env.test`), con las migraciones aplicadas. Se
+// niega a usar las bases de `.env.development` y `.env` (`./target.ts`, que se comprueba antes de abrir ninguna
+// conexión). No borra nada: deja unas filas marcadas con `race-<id de la corrida>` (un perfil, tres archivos de audio
+// sin objeto en el bucket, un sonido o dos y, si faltaba, la carpeta «Soundboard»).
 //
-//   CLOUDY_DB_TEST_URL=postgres://… bun run test:db
+//   bun run test:db
 //
 // Las sesiones usan el cliente WebSocket de `@neondatabase/serverless` (ya instalado). La app usa el controlador HTTP,
 // que no tiene sesiones; su `db.batch` es una transacción `BEGIN … COMMIT` con el aislamiento por defecto, y eso mismo
@@ -32,9 +31,10 @@ import * as schema from '../../server/db/schema'
 import type { Db } from '../../server/utils/db'
 import { discardSoundUpload, listSounds, registerSound } from '../../server/utils/sounds'
 import { SOUNDBOARD_FOLDER_KEY } from '../../shared/constants/soundboard'
+import { readEnvFileIfPresent } from '../../scripts/env'
 import { assertDisposableTarget } from './target'
 
-const url = process.env.CLOUDY_DB_TEST_URL ?? ''
+const url = readEnvFileIfPresent('test')?.NUXT_DATABASE_URL ?? process.env.NUXT_DATABASE_URL ?? ''
 const wsProxy = process.env.CLOUDY_DB_TEST_WS_PROXY ?? ''
 
 /** La base ya se comprobó (no es una de la app): sin eso no se abre ninguna conexión. */
@@ -49,9 +49,16 @@ interface Session {
 const sessions: Session[] = []
 const current = new AsyncLocalStorage<Db>()
 
+/** Quita `-pooler` del endpoint de Neon: el pooler (PgBouncer por transacción) cambia `pg_backend_pid()` entre sentencias. */
+function directUrl(raw: string): string {
+  const parsed = new URL(raw.trim())
+  parsed.hostname = parsed.hostname.replace(/^([^.]+)-pooler(?=\.|$)/i, '$1')
+  return parsed.toString()
+}
+
 async function open(): Promise<Session> {
   if (!verified) throw new Error('La base de la prueba no se ha comprobado: no se abre la conexión.')
-  const client = new Client(url)
+  const client = new Client(directUrl(url))
   await client.connect()
   const db = drizzle({ client, schema })
   /** Como el `db.batch` del controlador HTTP: todas las sentencias, en orden, en una transacción. */
