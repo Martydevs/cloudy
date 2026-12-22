@@ -84,6 +84,62 @@ describe('POST /api/asistente/chat', () => {
     expect(ai.streamAssistantReply).not.toHaveBeenCalled()
   })
 
+  const invalidPartsCases = [true, false].flatMap(webSearch => ([
+    { webSearch, label: 'en blanco', parts: [{ type: 'text', text: '   ' }] },
+    { webSearch, label: 'vacío', parts: [] },
+    { webSearch, label: 'JSON corrupto', parts: '{malformado' },
+    { webSearch, label: 'texto no string', parts: [{ type: 'text', text: 123 }] },
+  ]))
+
+  it.each(invalidPartsCases)(
+    'sin texto válido (webSearch=$webSearch, parts=$label) libera el turno, registra el fallo y responde 502',
+    async ({ webSearch, parts }) => {
+      const history = [{ id: MSG, role: 'user', webSearch, parts }]
+      const fake = installNitro(
+        webSearch
+          ? [[{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history, []]
+          : [[], [{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history, []],
+        webSearch ? { useRuntimeConfig: () => ({ exaApikey: 'prueba' }) } : {},
+      )
+      expect((await expectStatus(send({ ...body, text: 'Secreto de usuario', webSearch }), 502)).data).toEqual({ code: 'reply_failed' })
+      expect(fake.calls.filter(c => c.method === 'set').at(-1)!.args[0]).toEqual({ replyStartedAt: null })
+      expect(ai.streamAssistantReply).not.toHaveBeenCalled()
+      const warn = vi.mocked(console.warn).mock.calls.flat().join(' ')
+      expect(warn).toBe('[assistant] call status=failed code=reply_failed steps=0 tools=0 ms=0')
+      expect(warn).not.toContain('Secreto')
+    },
+  )
+
+  it('concatena y recorta múltiples partes de texto al enviar la consulta a Exa', async () => {
+    const history = [{
+      id: MSG,
+      role: 'user',
+      webSearch: true,
+      parts: [
+        { type: 'text', text: '   ' },
+        { type: 'text', text: 'Pregunta ' },
+        { type: 'text', text: 'real' },
+      ],
+    }]
+    installNitro([[{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history], {
+      useRuntimeConfig: () => ({ exaApikey: 'prueba' }),
+    })
+    await send({ ...body, webSearch: true })
+    expect(ai.streamAssistantReply.mock.calls[0]![0].web).toEqual({
+      key: 'prueba',
+      baseURL: undefined,
+      text: 'Pregunta real',
+    })
+  })
+
+  it('un fallo al liberar el turno en el guard !lastText no impide responder 502 reply_failed ni registrar el aviso', async () => {
+    const history = [{ id: MSG, role: 'user', webSearch: false, parts: [] }]
+    installNitro([[], [{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history, new Error('neon')])
+    expect((await expectStatus(send(), 502)).data).toEqual({ code: 'reply_failed' })
+    expect(ai.streamAssistantReply).not.toHaveBeenCalled()
+    expect(vi.mocked(console.warn).mock.calls.flat().join(' ')).toBe('[assistant] call status=failed code=reply_failed steps=0 tools=0 ms=0')
+  })
+
   it('sin clave responde 503 not_configured sin contar el límite ni llamar a nadie', async () => {
     ai.resolveAssistantChatModel.mockReturnValue(null)
     const fake = installNitro()
@@ -161,10 +217,20 @@ describe('POST /api/asistente/chat', () => {
 
   it('si falla antes de transmitir libera el turno y responde 502 reply_failed', async () => {
     ai.streamAssistantReply.mockRejectedValue(new Error('boom'))
-    const history = [{ id: MSG, role: 'user', parts: [] }]
+    const history = [{ id: MSG, role: 'user', parts: [{ type: 'text', text: 'Hola' }] }]
     const fake = installNitro([[], [{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history, []])
     expect((await expectStatus(Promise.resolve().then(() => send()), 502)).data).toEqual({ code: 'reply_failed' })
+    expect(ai.streamAssistantReply).toHaveBeenCalledOnce()
     expect(fake.calls.filter(c => c.method === 'set').at(-1)!.args[0]).toEqual({ replyStartedAt: null })
+    expect(vi.mocked(console.warn).mock.calls.flat().join(' ')).toBe('[assistant] call status=failed code=reply_failed steps=0 tools=0 ms=0')
+  })
+
+  it('un fallo al liberar el turno en el catch antes de transmitir no impide responder 502 reply_failed ni registrar el aviso', async () => {
+    ai.streamAssistantReply.mockRejectedValue(new Error('boom'))
+    const history = [{ id: MSG, role: 'user', webSearch: false, parts: [{ type: 'text', text: 'Hola' }] }]
+    installNitro([[], [{ count: 1 }], [], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history, new Error('neon')])
+    expect((await expectStatus(send(), 502)).data).toEqual({ code: 'reply_failed' })
+    expect(vi.mocked(console.warn).mock.calls.flat().join(' ')).toBe('[assistant] call status=failed code=reply_failed steps=0 tools=0 ms=0')
   })
 })
 

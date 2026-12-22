@@ -43,10 +43,23 @@ const slotFree = () =>
 
 const toIso = (value: Date | string) => new Date(value).toISOString()
 
-/** El conductor puede devolver el JSON ya leído o como texto. */
+/** El conductor puede devolver el JSON ya leído o como texto; entradas corruptas o sin `type` válido se descartan. */
 function parseParts(value: unknown): AssistantMessagePart[] {
-  const parts = typeof value === 'string' ? JSON.parse(value) as unknown : value
-  return Array.isArray(parts) ? parts as AssistantMessagePart[] : []
+  let parts: unknown = value
+  if (typeof value === 'string') {
+    try {
+      parts = JSON.parse(value) as unknown
+    }
+    catch {
+      return []
+    }
+  }
+  if (!Array.isArray(parts)) return []
+  return parts.filter((part): part is AssistantMessagePart => {
+    if (part === null || typeof part !== 'object' || Array.isArray(part)) return false
+    const type = (part as { type?: unknown }).type
+    return typeof type === 'string' && type.length > 0
+  })
 }
 
 function toSummary(row: { id: string, title: string, lastMessageAt: Date }): AssistantThreadSummary {

@@ -11,15 +11,27 @@
 // - Se consume el flujo en el servidor (`consumeStream`): si el cliente se va sin avisar, la respuesta se guarda igual.
 import type { LanguageModel, UIMessage, UIMessageChunk } from 'ai'
 import { convertToModelMessages, createUIMessageStreamResponse, isStepCount, LoadAPIKeyError, RetryError, streamText, toUIMessageStream } from 'ai'
-import { ASSISTANT_MAX_LOOKUPS, ASSISTANT_MESSAGES, ASSISTANT_WEB_SEARCH_TOOL } from '#shared/constants/assistant'
+import {
+  ASSISTANT_HISTORY_KEEP_TOOL_TURNS,
+  ASSISTANT_MAX_LOOKUPS,
+  ASSISTANT_MESSAGES,
+  ASSISTANT_MODEL_HISTORY_MAX_CHARS,
+  ASSISTANT_WEB_SEARCH_TOOL,
+} from '#shared/constants/assistant'
 import type { AssistantLookups } from './tools'
-import { buildAssistantTools, webSchema } from './tools'
+import { ASSISTANT_TOOL_NAMES, buildAssistantTools, webSchema } from './tools'
 import type { WebSearch } from './web-search'
 
 /** Tope de toda la respuesta, dentro de los 120 s de la función. */
 const HARD_CAP_MS = 110_000
 /** Cada intento de llamada al modelo (un paso). */
 const STEP_TIMEOUT_MS = 60_000
+/** Sustituto de salidas de herramientas antiguas: ahorra contexto sin tocar lo guardado ni la UI. */
+export const OMITTED_TOOL_OUTPUT = {
+  omitido: true,
+  nota: 'Resultado anterior omitido para ahorrar contexto; vuelve a consultar si lo necesitas.',
+} as const
+const ALLOWED_MODEL_TOOLS = new Set<string>([...ASSISTANT_TOOL_NAMES, ASSISTANT_WEB_SEARCH_TOOL])
 
 /** `not_configured`: OpenRouter rechazó la clave o el preset (sin «Reintentar»). `reply_failed`: fallo pasajero. */
 export type AssistantReplyErrorCode = 'not_configured' | 'reply_failed'
@@ -98,12 +110,114 @@ export function hasReplyContent(parts: UIMessage['parts']): boolean {
   return parts.some(part => (part.type === 'text' && part.text.trim() !== '') || isToolPart(part))
 }
 
+export interface PrepareHistoryOptions {
+  /** Cuántas respuestas recientes del asistente conservan intactas las salidas de sus herramientas. */
+  keepToolTurns?: number
+  /** Presupuesto máximo (en caracteres JSON) del historial que recibe el modelo. */
+  maxChars?: number
+}
+
+function sanitizeHistoryPart(
+  part: unknown,
+  role: 'user' | 'assistant',
+): UIMessage['parts'][number] | null {
+  if (!part || typeof part !== 'object' || Array.isArray(part)) return null
+  const record = part as Record<string, unknown>
+  const type = record.type
+  if (typeof type !== 'string') return null
+  if (type === 'text') {
+    return typeof record.text === 'string' && record.text.trim() !== ''
+      ? { type: 'text', text: record.text } as UIMessage['parts'][number]
+      : null
+  }
+  if (role === 'user') return null
+  if (type === 'step-start') return { type: 'step-start' } as UIMessage['parts'][number]
+  if (type === 'reasoning') return null
+  if (!type.startsWith('tool-')) return null
+  if (!ALLOWED_MODEL_TOOLS.has(type.slice('tool-'.length))) return null
+  if (typeof record.toolCallId !== 'string' || record.toolCallId.trim() === '') return null
+  const input = record.input && typeof record.input === 'object' && !Array.isArray(record.input) ? record.input : {}
+  if (record.state === 'output-available') {
+    return {
+      type,
+      toolCallId: record.toolCallId,
+      state: 'output-available',
+      input,
+      output: record.output,
+    } as UIMessage['parts'][number]
+  }
+  if (record.state === 'output-error') {
+    const errorText = typeof record.errorText === 'string' ? shownToolError(record.errorText) : ASSISTANT_MESSAGES.lookupRejected
+    return {
+      type,
+      toolCallId: record.toolCallId,
+      state: 'output-error',
+      input,
+      errorText,
+    } as UIMessage['parts'][number]
+  }
+  return null
+}
+
+/**
+ * Endurece y compacta el historial antes de pasarlo al modelo (sin mutar lo guardado ni la UI):
+ * - Seguridad: solo roles `user`/`assistant`, partes permitidas con lista blanca de campos, herramientas cerradas con
+ *   `toolCallId` no vacío e `input` objeto, y errores pasados por `shownToolError`.
+ * - Optimización (C4 / 2B): omite salidas de herramientas fuera de las últimas `keepToolTurns` respuestas sobrevivientes
+ *   del asistente, descarta razonamientos previos y, si aun así se pasa de `maxChars`, recorta desde el inicio empezando
+ *   siempre en un `user`.
+ */
+export function prepareHistoryForModel(
+  history: StreamAssistantReplyOptions['history'],
+  options: PrepareHistoryOptions = {},
+): UIMessage[] {
+  const keepToolTurns = Math.max(0, options.keepToolTurns ?? ASSISTANT_HISTORY_KEEP_TOOL_TURNS)
+  const maxChars = Math.max(1, options.maxChars ?? ASSISTANT_MODEL_HISTORY_MAX_CHARS)
+  const valid = history.filter(message => message.role === 'user' || message.role === 'assistant')
+  // Primera pasada: sanea partes (manteniendo `output`) y conserva solo mensajes con contenido real (no solo `step-start`).
+  const sanitized = valid.flatMap((message) => {
+    const rawParts = Array.isArray(message.parts) ? message.parts : []
+    const parts = rawParts
+      .map(part => sanitizeHistoryPart(part, message.role))
+      .filter((part): part is UIMessage['parts'][number] => part !== null)
+    if (!parts.some(part => part.type !== 'step-start')) return []
+    return [{ id: message.id, role: message.role, parts } as UIMessage]
+  })
+  // Segunda pasada: cuenta los turnos de asistente sobre los mensajes sobrevivientes y omite salidas antiguas sin mutar.
+  const assistantIndices = sanitized.flatMap((message, index) => (message.role === 'assistant' ? [index] : []))
+  const keepFrom = new Set(assistantIndices.slice(Math.max(0, assistantIndices.length - keepToolTurns)))
+  const compacted = sanitized.map((message, index) => {
+    if (message.role !== 'assistant' || keepFrom.has(index)) return message
+    const parts = message.parts.map(part =>
+      part.type.startsWith('tool-') && (part as { state?: string }).state === 'output-available'
+        ? { ...part, output: OMITTED_TOOL_OUTPUT } as UIMessage['parts'][number]
+        : part,
+    )
+    return { ...message, parts }
+  })
+  let start = 0
+  if (compacted.length > 1) {
+    const sizes = compacted.map(message => JSON.stringify(message).length)
+    let total = 2 + sizes.reduce((sum, size) => sum + size, 0) + Math.max(0, compacted.length - 1)
+    while (start < compacted.length - 1 && total > maxChars) {
+      total -= sizes[start]! + 1
+      start++
+    }
+  }
+  while (start < compacted.length && compacted[start]!.role !== 'user') start++
+  return start > 0 ? compacted.slice(start) : compacted
+}
+
 export async function streamAssistantReply(options: StreamAssistantReplyOptions): Promise<Response> {
   const tools = buildAssistantTools(options.lookups, ASSISTANT_MAX_LOOKUPS, options.web)
   const history = options.history as UIMessage[]
-  const messages = await convertToModelMessages(history, {
+  const modelHistory = prepareHistoryForModel(options.history)
+  const messages = await convertToModelMessages(modelHistory, {
     tools: { ...tools, [ASSISTANT_WEB_SEARCH_TOOL]: webSchema }, ignoreIncompleteToolCalls: true,
   })
+  if (messages.length === 0 || modelHistory.at(-1)?.role !== 'user') {
+    throw new Error('empty_history')
+  }
   const cap = AbortSignal.timeout(options.capMs ?? HARD_CAP_MS)
   const signal = options.abortSignal ? AbortSignal.any([options.abortSignal, cap]) : cap
   /** La persona pulsó «Detener» (o se fue). Cualquier otro corte es un tiempo agotado. */

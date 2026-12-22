@@ -105,6 +105,21 @@ describe('beginAssistantTurn', () => {
     installNitro([[], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history])
     expect(await beginAssistantTurn({ ...turn, text: 'Otro texto', webSearch: !webSearch })).toEqual(history)
   })
+
+  it('parseParts tolera JSON corrupto, valores no arreglo y descarta entradas sin objeto o con type vacío', async () => {
+    const history = [
+      { id: 'a1', role: 'assistant', parts: '{malformado' },
+      { id: 'a2', role: 'assistant', parts: '{}' },
+      { id: UUID2, role: 'assistant', parts: null },
+      { id: MSG, role: 'user', parts: [null, 'x', [], {}, { type: 42 }, { type: '' }, { type: 'text', text: turn.text }] },
+    ]
+    installNitro([[], [{ id: UUID }], [{ mine: true }], { rows: [] }, [], history])
+    const result = await beginAssistantTurn(turn)
+    expect(result[0]!.parts).toEqual([])
+    expect(result[1]!.parts).toEqual([])
+    expect(result[2]!.parts).toEqual([])
+    expect(result[3]!.parts).toEqual([{ type: 'text', text: turn.text }])
+  })
 })
 
 describe('saveAssistantReply', () => {
@@ -153,6 +168,25 @@ describe('lectura', () => {
     // Ambas lecturas filtran por dueño (la de mensajes por el join con el chat propio).
     const joins = fake.calls.filter(c => c.method === 'innerJoin' || c.method === 'leftJoin').map(c => sqlText(c.args[1]))
     expect(joins.every(text => text.includes('"user_id" = $'))).toBe(true)
+  })
+
+  it('getAssistantThread aplica parseParts a partes corruptas, no arreglo o con type vacío', async () => {
+    installNitro([
+      [{ id: UUID, title: 'Hola', createdAt: at, lastMessageAt: at, replying: false }],
+      [
+        { id: 'm1', role: 'user', webSearch: false, parts: '{malformado', createdAt: at, rating: null },
+        { id: 'm2', role: 'assistant', webSearch: false, parts: '{}', createdAt: at, rating: null },
+        { id: 'm3', role: 'assistant', webSearch: false, parts: null, createdAt: at, rating: null },
+        { id: MSG, role: 'user', webSearch: false, parts: JSON.stringify([null, 'x', [], {}, { type: 42 }, { type: '' }, { type: 'text', text: 'Hola' }]), createdAt: at, rating: null },
+      ],
+    ])
+    const thread = await getAssistantThread('u1', UUID)
+    expect(thread!.messages.map(m => m.parts)).toEqual([
+      [],
+      [],
+      [],
+      [{ type: 'text', text: 'Hola' }],
+    ])
   })
 })
 

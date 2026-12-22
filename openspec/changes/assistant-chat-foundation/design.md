@@ -359,16 +359,25 @@ figure of 158.9 / 160.4 KiB for `ai` above no longer applies (36.5 KiB).
 
 - `ChatChainOfThought*` and `ChatImage` ship unused in this slice and are kept for later slices (decided: only
   `ChatResponseStream` and `ChatFeedbackBar` are pruned, see Migration plan step 5).
-- **Open after the release audit:** with the storybook gone, more ports have no consumer in the product:
-  `ChatFileUpload*` (3), `ChatSource*` (3), `ChatThinkingBar`, `ChatGenerativeMessage`, `ChatGenerativeUi`,
-  `app/utils/generative-ui.ts`, `shared/generative-ui.ts`, and with them the runtime dependencies `@json-render/core`
-  and `@json-render/vue`. They are kept for the attachments and artifacts slices, like the two groups above, but
-  `AGENTS.md` principle IV says no dead code: the team decides whether they stay until those slices or are removed now
-  and ported again later. Until then `architecture.spec.ts` asserts that no page, layout or assistant component uses
-  the generative UI, so none of it can reach a route.
-- **Open after the release audit:** every turn sends the whole stored history, old lookup results included (up to
-  5 × 6 KB per reply). Cost grows with the length of a chat, and a chat that outgrows the model's context fails with
-  `reply_failed` on every retry. Bounding what is sent (old lookup outputs replaced by a stub, or a character budget
-  that answers `chat_full`) is not summarization, but it is a behaviour decision and was left out of the audit fixes.
+- **Decided (task 7.13, option 1A):** the unused chatbot ports (`ChatFileUpload*`, `ChatSource*`, `ChatThinkingBar`,
+  `ChatGenerativeMessage`, `ChatGenerativeUi`, `ChatChainOfThought*`, `ChatImage`, `ChatStepsBar`),
+  `app/utils/generative-ui.ts`, `shared/generative-ui.ts` and the dependencies `@json-render/core` and
+  `@json-render/vue` stay in the repo for the upcoming attachments and artifacts slices. `architecture.spec.ts` keeps
+  them out of every route, layout and assistant component.
+- **Decided (task 7.13, option 2B + hardening):** `prepareHistoryForModel` in `server/ai/assistant/chat.ts` compacts
+  and sanitizes stored history before `convertToModelMessages` without mutating what is stored or rendered:
+  - only `user`/`assistant` roles, valid object parts with string `type`, allowed tool names (the seven Cloudy lookups
+    plus `buscarEnWeb`), `toolCallId` present and settled states (`output-available` / `output-error`, old `errorText`
+    passed through `shownToolError`);
+  - full tool outputs are kept only for the last `ASSISTANT_HISTORY_KEEP_TOOL_TURNS` (2) assistant messages; older
+    `output-available` outputs are replaced by a short Spanish stub (`OMITTED_TOOL_OUTPUT`), and prior `reasoning`
+    parts are dropped;
+  - if the serialized history still exceeds `ASSISTANT_MODEL_HISTORY_MAX_CHARS` (120 000 chars), oldest messages are
+    trimmed from the front starting on a `user` turn while preserving the current message.
+  `parseParts` in `server/utils/assistant-threads.ts` tolerates malformed JSON/entries safely, and
+  `replyInAssistantThread` extracts the authorized `text` part for Exa defensively (releasing the turn with 502 if
+  missing/blank).
+  The SQL query in `beginAssistantTurn` still reads the full thread so `turnProblem` can distinguish `chat_full` from
+  `message_conflict`.
 - Exact suggestion chip texts (draft in `messages.ts`, adjusted in review).
 - Which model the preset routes to is the team's choice in OpenRouter; nothing in code depends on it.

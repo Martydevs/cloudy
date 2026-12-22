@@ -110,6 +110,18 @@ export async function replyInAssistantThread(event: H3Event, profile: Pick<Profi
     return new Response(null, { status: 204 })
   }
 
+  const lastText = last.parts
+    .filter((part): part is { type: 'text', text: string } => part.type === 'text' && typeof part.text === 'string')
+    .map(part => part.text)
+    .join('')
+    .trim()
+  if (!lastText) {
+    // Un mensaje `user` sin texto válido (p. ej. `parts` corruptas en base) no debe llegar al modelo ni a Exa.
+    await releaseAssistantTurn(profile.userId, input.threadId).catch(() => { })
+    console.warn(assistantLogLine({ status: 'failed', error: 'reply_failed', steps: 0, tools: 0 }, 0))
+    throw createError({ statusCode: 502, statusMessage: 'Bad Gateway', message: ASSISTANT_MESSAGES.replyFailed, data: { code: 'reply_failed' } })
+  }
+
   const startedAt = Date.now()
   const ids = { userId: profile.userId, threadId: input.threadId, responseMessageId: randomUUID() }
   try {
@@ -117,7 +129,7 @@ export async function replyInAssistantThread(event: H3Event, profile: Pick<Profi
       model,
       history,
       lookups: createAssistantLookups(profile),
-      web: last.webSearch && key ? { key, baseURL: config.exaBaseUrl || undefined, text: last.parts[0]!.text as string } : undefined,
+      web: last.webSearch && key ? { key, baseURL: config.exaBaseUrl || undefined, text: lastText } : undefined,
       responseMessageId: ids.responseMessageId,
       abortSignal: controller.signal,
       // Se espera a guardar antes de cerrar el flujo: cuando el navegador ve la respuesta terminada, ya se puede valorar
@@ -131,8 +143,8 @@ export async function replyInAssistantThread(event: H3Event, profile: Pick<Profi
   }
   catch {
     // Falló antes de transmitir (p. ej. al convertir el historial): nada que guardar.
-    await releaseAssistantTurn(profile.userId, input.threadId)
-    console.warn('[assistant] call status=failed code=reply_failed steps=0 tools=0')
+    await releaseAssistantTurn(profile.userId, input.threadId).catch(() => { })
+    console.warn(assistantLogLine({ status: 'failed', error: 'reply_failed', steps: 0, tools: 0 }, 0))
     throw createError({ statusCode: 502, statusMessage: 'Bad Gateway', message: ASSISTANT_MESSAGES.replyFailed, data: { code: 'reply_failed' } })
   }
 }

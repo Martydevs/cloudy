@@ -17,6 +17,10 @@ export const ASSISTANT_THREADS_PAGE = 30
 export const ASSISTANT_REPLY_SLOT_SECONDS = 130
 /** Consultas a Cloudy por respuesta; el paso siguiente debe contestar con lo que tiene. */
 export const ASSISTANT_MAX_LOOKUPS = 5
+/** Respuestas recientes del asistente cuyos resultados de herramientas se envían completos al modelo. */
+export const ASSISTANT_HISTORY_KEEP_TOOL_TURNS = 2
+/** Presupuesto máximo aproximado (en caracteres JSON) del historial enviado al modelo por turno. */
+export const ASSISTANT_MODEL_HISTORY_MAX_CHARS = 120_000
 /** Nombre de la herramienta de búsqueda web (Exa): la única cuyo resultado trae fuentes externas en vez de `pagina`. */
 export const ASSISTANT_WEB_SEARCH_TOOL = 'buscarEnWeb'
 
